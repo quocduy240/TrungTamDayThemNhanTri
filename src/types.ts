@@ -297,6 +297,12 @@ export interface Student {
   eveningMakeupSlot?: string;
   enrolledSubjects: string[];
   status: 'ACTIVE' | 'PAUSED';
+  /** Ví buổi học bù tích lũy khi nghỉ có phép / trùng thể dục */
+  makeupCredits?: number;
+  /** Số dư học phí bảo lưu (VNĐ) chuyển sang kỳ sau */
+  tuitionCreditBalance?: number;
+  /** Năm học hiện tại của hồ sơ (VD: "2026-2027") */
+  academicYear?: string;
 }
 
 export type SmartImportEntityType = 'STUDENTS' | 'TEACHERS' | 'SCORES' | 'TIMETABLE';
@@ -462,6 +468,10 @@ export interface TuitionRecord {
   paymentMethod?: 'VIETQR' | 'MOMO' | 'ZALOPAY' | 'CASH';
   paidAt?: string;
   remindersSent: number;
+  /** Mã biên lai điện tử (VD: BL-202611-001) & mã xác thực công khai */
+  receiptCode?: string;
+  receiptVerifyToken?: string;
+  bankTxRef?: string;
 }
 
 export interface ExpenseRecord {
@@ -757,6 +767,64 @@ export interface TimetableSpecialBlock {
   updatedBy?: string;
 }
 
+export interface ProgressReport {
+  id: string;
+  shareToken: string;
+  studentId: string;
+  studentName: string;
+  studentCode: string;
+  centerClass: string;
+  periodLabel: string;
+  attendancePresent: number;
+  attendanceLate: number;
+  attendanceAbsent: number;
+  avgScore: number | null;
+  scoreTrendDelta: number | null;
+  quickTags: string[];
+  teacherComment: string;
+  homeworkSummary: string;
+  tuitionStatusLabel: string;
+  createdBy: string;
+  createdAt: string;
+  parentViewedAt?: string;
+  parentViewCount: number;
+}
+
+export interface HomeworkSubmission {
+  studentId: string;
+  studentName: string;
+  studentCode?: string;
+  status: 'NOT_STARTED' | 'SUBMITTED' | 'NEEDS_REVIEW' | 'COMPLETED';
+  score?: number;
+  weakTopics?: string[];
+  tutorNote?: string;
+  updatedAt?: string;
+}
+
+export interface HomeworkAssignment {
+  id: string;
+  title: string;
+  centerClass: string;
+  subject: string;
+  dueDate: string;
+  examId?: string;
+  description: string;
+  assignedBy: string;
+  assignedByRole: UserRole;
+  createdAt: string;
+  status: 'OPEN' | 'CLOSED';
+  submissions: HomeworkSubmission[];
+}
+
+export interface AutoBackupEntry {
+  key: string;
+  filename: string;
+  createdAt: string;
+  sizeBytes: number;
+  storage: 'R2' | 'LOCAL';
+  checksumSha256?: string;
+}
+
 export interface DatabaseState {
   courses: CoursePackage[];
   rooms: Room[];
@@ -785,6 +853,9 @@ export interface DatabaseState {
   classCheckins: ClassCheckInRecord[];
   reminderDispatchLogs: ReminderDispatchLog[];
   printTemplates?: PrintTemplate[];
+  progressReports?: ProgressReport[];
+  homeworkAssignments?: HomeworkAssignment[];
+  reconciledTxRefs?: string[];
   timetableUpdatedAt?: string;
   timetableVersion?: number;
   timetableChanges?: TimetableChangeEvent[];

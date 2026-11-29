@@ -19,6 +19,7 @@ import {
   evaluateSlotConstraints,
   getTimeRangeForShift,
   MULTI_SUBJECT_SUPPORT_LABEL,
+  resolveCampusFromRoom,
   sanitizeCampuses,
   sanitizeTeachableGrades,
   studentBelongsToClass,
@@ -682,12 +683,16 @@ export function smartSyncTimetable(
         typeof row.roomId === 'string' ? row.roomId : undefined,
       ) || db.rooms[0];
 
+    const groupLabel = String(row.groupLabel || '').trim() || undefined;
+    const campus = matchedRoom ? resolveCampusFromRoom(matchedRoom) : undefined;
+
     const existingIdx = working.findIndex(
       (sl) =>
         sl.day === day &&
         sl.period === period &&
         sl.shift === shift &&
-        normalizeVn(sl.centerClass) === normalizeVn(centerClass),
+        normalizeVn(sl.centerClass) === normalizeVn(centerClass) &&
+        normalizeVn(sl.groupLabel || '') === normalizeVn(groupLabel || ''),
     );
 
     if (existingIdx >= 0 && mode === 'APPEND') {
@@ -706,11 +711,13 @@ export function smartSyncTimetable(
       timeRange,
       day,
       centerClass,
+      groupLabel,
       subject,
       teacherId: matchedTeacher ? matchedTeacher.id : 't-man',
       teacherName: matchedTeacher ? matchedTeacher.shortName : String(row.teacherName || 'Chưa phân công'),
       roomId: matchedRoom?.id,
       room: matchedRoom ? matchedRoom.name : String(row.room || 'Phòng 1'),
+      campus,
       slotType,
       status: 'SCHEDULED',
       note: String(row.note || '').trim() || undefined,

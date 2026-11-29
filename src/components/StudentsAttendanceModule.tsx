@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   Image as ImageIcon,
   KeyRound,
+  Layers,
   Pencil,
   Printer,
   QrCode,
@@ -21,6 +22,7 @@ import {
   UserCheck,
   UserPlus,
   X,
+  Zap,
 } from 'lucide-react';
 import type { PrintTemplate, SiteConfig, StudentAccessStatus, StudentRecord } from '../types';
 import { apiRequest, type WorkspacePayload } from '../lib/api';
@@ -210,6 +212,20 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
   const [classQrPrintHtml, setClassQrPrintHtml] = useState<string | null>(null);
   const [buildingClassQr, setBuildingClassQr] = useState(false);
+
+  // Fast Multi-Select Bulk Edit & 1-Row Quick Add
+  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkMoveClass, setBulkMoveClass] = useState('');
+  const [bulkTeacherId, setBulkTeacherId] = useState('');
+  const [quickStu, setQuickStu] = useState({
+    fullName: '',
+    centerClass: 'Lớp 7A1',
+    parentPhone: '',
+    hasBoarding: true,
+    hasShuttle: false,
+  });
+  const [quickStuBusy, setQuickStuBusy] = useState(false);
 
   const previewSmartCode = useMemo(
     () =>
@@ -515,6 +531,77 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
     }
   }
 
+  const toggleSelectStudent = (id: string) => {
+    setSelectedStudentIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const allFilteredStudentsSelected =
+    filteredStudents.length > 0 && filteredStudents.every((s) => selectedStudentIds.includes(s.id));
+
+  const toggleSelectAllFilteredStudents = () => {
+    if (allFilteredStudentsSelected) {
+      const fSet = new Set(filteredStudents.map((s) => s.id));
+      setSelectedStudentIds((prev) => prev.filter((id) => !fSet.has(id)));
+    } else {
+      setSelectedStudentIds((prev) => Array.from(new Set([...prev, ...filteredStudents.map((s) => s.id)])));
+    }
+  };
+
+  async function runBulkPatchStudents(
+    ids: string[],
+    patch: Record<string, unknown>,
+    successLabel: string,
+  ) {
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    setErrorMsg('');
+    try {
+      const res = await apiRequest<{ updatedCount: number }>('/api/v1/students/bulk-patch', {
+        method: 'POST',
+        body: JSON.stringify({ ids, patch }),
+      });
+      setFeedbackMsg(`Đã cập nhật ${res.updatedCount} học sinh: ${successLabel}.`);
+      setSelectedStudentIds([]);
+      await onRefresh();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể cập nhật hàng loạt học sinh.');
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleQuickAddStudentRow(e: React.FormEvent) {
+    e.preventDefault();
+    if (quickStu.fullName.trim().length < 2) return;
+    setQuickStuBusy(true);
+    setErrorMsg('');
+    try {
+      const cls = quickStu.centerClass.trim() || 'Lớp 7A1';
+      const gradeNum = Number((cls.match(/(\d{1,2})/) || [])[1]) || 7;
+      await apiRequest('/api/v1/students', {
+        method: 'POST',
+        body: JSON.stringify({
+          fullName: quickStu.fullName.trim(),
+          grade: Math.max(3, Math.min(12, gradeNum)),
+          centerClass: cls.toLowerCase().startsWith('lớp') ? cls : `Lớp ${cls}`,
+          schoolClass: `${gradeNum}A`,
+          school: 'THCS Lý Thường Kiệt',
+          parentName: `PH em ${quickStu.fullName.trim().split(/\s+/).slice(-1)[0]}`,
+          parentPhone: quickStu.parentPhone.trim() || '0947376444',
+          hasBoarding: quickStu.hasBoarding,
+          hasShuttle: quickStu.hasShuttle,
+        }),
+      });
+      setFeedbackMsg(`Thêm nhanh thành công học sinh ${quickStu.fullName.trim()} (${cls}) kèm mã NT26 + QR động.`);
+      setQuickStu((prev) => ({ ...prev, fullName: '', parentPhone: '' }));
+      await onRefresh();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể thêm nhanh học sinh.');
+    } finally {
+      setQuickStuBusy(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -771,6 +858,179 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
         </form>
       )}
 
+      {/* 1-Line Quick-Add Inline Bar */}
+      {isStaff && (
+        <form
+          onSubmit={handleQuickAddStudentRow}
+          className="bg-white border border-blue-200/80 rounded-xl p-3.5 flex flex-col lg:flex-row lg:items-center gap-2"
+        >
+          <div className="flex items-center gap-1.5 text-xs font-bold text-blue-900 whitespace-nowrap shrink-0 pr-1">
+            <Zap className="w-4 h-4 text-amber-600" />
+            Thêm nhanh 1 HS:
+          </div>
+          <input
+            type="text"
+            required
+            value={quickStu.fullName}
+            onChange={(e) => setQuickStu({ ...quickStu, fullName: e.target.value })}
+            placeholder="Họ và tên học sinh..."
+            className="flex-1 min-w-[180px] min-h-[40px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-blue-900"
+          />
+          <input
+            type="text"
+            list="quick-stu-classes"
+            value={quickStu.centerClass}
+            onChange={(e) => setQuickStu({ ...quickStu, centerClass: e.target.value })}
+            placeholder="Lớp TT (7A1...)"
+            className="w-full lg:w-32 min-h-[40px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold"
+          />
+          <datalist id="quick-stu-classes">
+            {classOptions.map((c) => (
+              <option key={c} value={c} />
+            ))}
+          </datalist>
+          <input
+            type="text"
+            value={quickStu.parentPhone}
+            onChange={(e) => setQuickStu({ ...quickStu, parentPhone: e.target.value })}
+            placeholder="SĐT Zalo PH..."
+            className="w-full lg:w-36 min-h-[40px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-mono-num"
+          />
+          <div className="flex items-center gap-3 px-1">
+            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap cursor-pointer">
+              <input
+                type="checkbox"
+                checked={quickStu.hasBoarding}
+                onChange={(e) => setQuickStu({ ...quickStu, hasBoarding: e.target.checked })}
+                className="rounded border-slate-300 text-blue-900"
+              />
+              Bán trú
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap cursor-pointer">
+              <input
+                type="checkbox"
+                checked={quickStu.hasShuttle}
+                onChange={(e) => setQuickStu({ ...quickStu, hasShuttle: e.target.checked })}
+                className="rounded border-slate-300 text-blue-900"
+              />
+              Đưa rước
+            </label>
+          </div>
+          <button
+            type="submit"
+            disabled={quickStuBusy || quickStu.fullName.trim().length < 2}
+            className="min-h-[40px] px-4 py-1.5 rounded-lg bg-blue-900 text-white text-xs font-bold hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {quickStuBusy ? 'Đang lưu...' : '+ Lưu nhanh (Enter)'}
+          </button>
+        </form>
+      )}
+
+      {/* Sticky Bulk Action Bar for Selected Students */}
+      {canManageTemplates && selectedStudentIds.length > 0 && (
+        <div className="sticky top-2 z-20 rounded-xl border border-blue-900 bg-blue-950 text-white p-3.5 shadow-lg flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 text-xs font-bold">
+            <Layers className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="tabular-nums">Đã chọn {selectedStudentIds.length} học sinh</span>
+            <button
+              type="button"
+              onClick={() => setSelectedStudentIds([])}
+              className="text-blue-200 hover:text-white underline text-[11px] font-semibold cursor-pointer"
+            >
+              Bỏ chọn
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex items-center gap-1">
+              <input
+                type="text"
+                list="quick-stu-classes"
+                value={bulkMoveClass}
+                onChange={(e) => setBulkMoveClass(e.target.value)}
+                placeholder="Chuyển lớp..."
+                className="w-28 min-h-[34px] rounded-lg bg-white text-slate-900 px-2 py-1 text-xs font-semibold"
+              />
+              {bulkMoveClass.trim() && (
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => {
+                    void runBulkPatchStudents(selectedStudentIds, { centerClass: bulkMoveClass.trim() }, `Chuyển sang ${bulkMoveClass.trim()}`);
+                    setBulkMoveClass('');
+                  }}
+                  className="min-h-[34px] px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold hover:bg-amber-400 cursor-pointer"
+                >
+                  Chuyển
+                </button>
+              )}
+            </div>
+
+            <div className="inline-flex items-center gap-1">
+              <select
+                value={bulkTeacherId}
+                onChange={(e) => setBulkTeacherId(e.target.value)}
+                className="min-h-[34px] rounded-lg bg-white text-slate-900 px-2 py-1 text-xs font-semibold"
+              >
+                <option value="">Gán GVCN...</option>
+                {workspace.teachers.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.shortName}
+                  </option>
+                ))}
+              </select>
+              {bulkTeacherId && (
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => {
+                    const tName = workspace.teachers.find((t) => t.id === bulkTeacherId)?.shortName || 'GV mới';
+                    void runBulkPatchStudents(selectedStudentIds, { homeroomTeacherId: bulkTeacherId }, `GVCN ${tName}`);
+                    setBulkTeacherId('');
+                  }}
+                  className="min-h-[34px] px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold hover:bg-amber-400 cursor-pointer"
+                >
+                  Gán
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulkPatchStudents(selectedStudentIds, { hasBoarding: true }, 'Bật Bán trú')}
+              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+            >
+              + Bán trú
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulkPatchStudents(selectedStudentIds, { hasShuttle: true }, 'Bật Đưa rước')}
+              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+            >
+              + Đưa rước
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulkPatchStudents(selectedStudentIds, { status: 'ACTIVE' }, 'Đang học')}
+              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+            >
+              Đang học
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulkPatchStudents(selectedStudentIds, { status: 'PAUSED' }, 'Tạm nghỉ')}
+              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+            >
+              Tạm nghỉ
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Search, Multi-Criteria Filter & Attendance Shift Toolbar */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -909,6 +1169,15 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
               className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 shadow-xs"
             >
               <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
+                {canManageTemplates && (
+                  <input
+                    type="checkbox"
+                    checked={selectedStudentIds.includes(st.id)}
+                    onChange={() => toggleSelectStudent(st.id)}
+                    aria-label={`Chọn ${st.fullName}`}
+                    className="mt-1 w-4 h-4 rounded border-slate-300 text-blue-900 shrink-0"
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => onOpenDrawer?.({ type: 'STUDENT', id: st.id })}
@@ -1089,17 +1358,42 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
         <table className="w-full min-w-[920px] text-left text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
             <tr>
+              {canManageTemplates && (
+                <th className="py-3 pl-4 pr-1 w-9">
+                  <input
+                    type="checkbox"
+                    checked={allFilteredStudentsSelected}
+                    onChange={toggleSelectAllFilteredStudents}
+                    aria-label="Chọn tất cả học sinh đang hiển thị"
+                    className="w-4 h-4 rounded border-slate-300 text-blue-900"
+                  />
+                </th>
+              )}
               <th className="py-3 px-4 font-medium">Mã HS</th>
               <th className="py-3 px-4 font-medium">Họ tên &amp; Lớp trường</th>
               <th className="py-3 px-4 font-medium">Lớp TT &amp; GV</th>
-              <th className="py-3 px-4 font-medium">Dịch vụ đăng ký</th>
+              <th className="py-3 px-4 font-medium">Dịch vụ &amp; Trạng thái</th>
               <th className="py-3 px-4 font-medium">Zalo Phụ huynh</th>
               {isStaff && <th className="py-3 px-4 font-medium text-right">Điểm danh nhanh</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {filteredStudents.map((st) => (
-              <tr key={st.id} className="hover:bg-slate-50">
+              <tr
+                key={st.id}
+                className={selectedStudentIds.includes(st.id) ? 'bg-blue-50/60' : 'hover:bg-slate-50'}
+              >
+                {canManageTemplates && (
+                  <td className="py-3 pl-4 pr-1">
+                    <input
+                      type="checkbox"
+                      checked={selectedStudentIds.includes(st.id)}
+                      onChange={() => toggleSelectStudent(st.id)}
+                      aria-label={`Chọn ${st.fullName}`}
+                      className="w-4 h-4 rounded border-slate-300 text-blue-900"
+                    />
+                  </td>
+                )}
                 <td className="py-3 px-4 font-mono-num text-xs text-slate-500">
                   <p>{st.code}</p>
                   {st.parentLinkCode && (
@@ -1136,16 +1430,79 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
                   </button>
                 </td>
                 <td className="py-3 px-4 text-xs text-slate-700">
-                  <p>
-                    {st.packageType === 'ALL_IN_ONE'
-                      ? 'Trọn gói'
-                      : st.packageType === 'TUTORING'
-                        ? 'Dạy kèm'
-                        : 'Theo môn'}
-                    {st.hasBoarding ? ' · Bán trú' : ''}
-                    {st.hasShuttle ? ' · Đưa rước' : ''}
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                    <span className="font-semibold">
+                      {st.packageType === 'ALL_IN_ONE'
+                        ? 'Trọn gói'
+                        : st.packageType === 'TUTORING'
+                          ? 'Dạy kèm'
+                          : 'Theo môn'}
+                    </span>
+                    {canManageTemplates ? (
+                      <>
+                        <span>·</span>
+                        <button
+                          type="button"
+                          disabled={bulkBusy}
+                          onClick={() =>
+                            void runBulkPatchStudents(
+                              [st.id],
+                              { hasBoarding: !st.hasBoarding },
+                              st.hasBoarding ? 'Tắt Bán trú' : 'Bật Bán trú',
+                            )
+                          }
+                          title="Bấm 1 chạm để bật/tắt Bán trú"
+                          className={`underline decoration-dotted cursor-pointer ${
+                            st.hasBoarding ? 'font-semibold text-blue-900' : 'text-slate-400 hover:text-blue-800'
+                          }`}
+                        >
+                          {st.hasBoarding ? 'Bán trú' : '+Bán trú'}
+                        </button>
+                        <span>·</span>
+                        <button
+                          type="button"
+                          disabled={bulkBusy}
+                          onClick={() =>
+                            void runBulkPatchStudents(
+                              [st.id],
+                              { hasShuttle: !st.hasShuttle },
+                              st.hasShuttle ? 'Tắt Đưa rước' : 'Bật Đưa rước',
+                            )
+                          }
+                          title="Bấm 1 chạm để bật/tắt Đưa rước"
+                          className={`underline decoration-dotted cursor-pointer ${
+                            st.hasShuttle ? 'font-semibold text-emerald-700' : 'text-slate-400 hover:text-emerald-700'
+                          }`}
+                        >
+                          {st.hasShuttle ? 'Đưa rước' : '+Đưa rước'}
+                        </button>
+                        <span>·</span>
+                        <button
+                          type="button"
+                          disabled={bulkBusy}
+                          onClick={() =>
+                            void runBulkPatchStudents(
+                              [st.id],
+                              { status: st.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE' },
+                              st.status === 'ACTIVE' ? 'Tạm nghỉ' : 'Đang học',
+                            )
+                          }
+                          title="Bấm 1 chạm để chuyển Đang học / Tạm nghỉ"
+                          className={`font-semibold underline decoration-dotted cursor-pointer ${
+                            st.status === 'ACTIVE' ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {st.status === 'ACTIVE' ? 'Đang học' : 'Tạm nghỉ'}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {st.hasBoarding ? ' · Bán trú' : ''}
+                        {st.hasShuttle ? ' · Đưa rước' : ''}
+                      </>
+                    )}
                     {st.annualPrepaid ? ' · Đóng năm -10%' : ''}
-                  </p>
+                  </div>
                   {st.peConflictDay && (
                     <p className="text-amber-700 mt-0.5">Bù TD: Tối {st.peConflictDay} (17h30)</p>
                   )}

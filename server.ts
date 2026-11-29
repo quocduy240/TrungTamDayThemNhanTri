@@ -48,6 +48,15 @@ import {
   smartSyncTimetable,
 } from './src/lib/smartBulkOperations.ts';
 import {
+  applyBulkPatchStudents,
+  applyBulkPatchTeachers,
+  autoGenerateTimetableDraft,
+  cloneTimetableSlotToTargets,
+  type AutoScheduleRequest,
+  type BulkStudentPatch,
+  type BulkTeacherPatch,
+} from './src/lib/smartBatchEngine.ts';
+import {
   canStudentUsePersonalGmail,
   DEFAULT_AUTH_POLICY,
   generateAccessPin,
@@ -130,6 +139,17 @@ import {
   validateSnapshotPackage,
   type ConvertTicketInput,
 } from './src/lib/operationsEngine.ts';
+import {
+  adjustStudentCredits,
+  buildTutorPrepQueue,
+  computeRetentionRadar,
+  createHomeworkAssignment,
+  ensureReceiptOnTuition,
+  generateProgressReportsBatch,
+  reconcileBankTransactions,
+  runAcademicYearRollover,
+  type BankTransactionInput,
+} from './src/lib/lifecycleEngine.ts';
 import type {
   AccessAuditLog,
   AttendanceRecord,
@@ -1219,6 +1239,14 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
     classCheckins: scopedCheckins,
     reminderDispatchLogs: isAdminUser ? (db.reminderDispatchLogs || []) : [],
     printTemplates: isStaff ? ensureSystemPrintTemplates(db.printTemplates) : [],
+    progressReports: isStaff
+      ? (db.progressReports || [])
+      : (db.progressReports || []).filter((r) => allowedStudentIds.has(r.studentId)),
+    homeworkAssignments: isStaff
+      ? (db.homeworkAssignments || [])
+      : (db.homeworkAssignments || []).filter((hw) =>
+          students.some((st) => studentBelongsToClass(st, hw.centerClass)),
+        ),
     timetableUpdatedAt: db.timetableUpdatedAt || new Date().toISOString(),
     timetableVersion: db.timetableVersion || 1,
     stateVersion: db.stateVersion || 1,
@@ -3096,6 +3124,7 @@ app.patch('/api/v1/tuition/:id/pay', requireAuth(['ADMIN']), (req, res) => {
   rec.status = 'PAID';
   rec.paymentMethod = method;
   rec.paidAt = todayIso();
+  ensureReceiptOnTuition(db, rec);
 
   db.notifications.unshift({
     id: `ntf-${Date.now()}`,
@@ -4244,6 +4273,58 @@ app.post('/api/v1/students/bulk-import', requireAuth(['MANAGER']), (req: AuthedR
   res.json(result);
 });
 
+app.post('/api/v1/teachers/bulk-patch', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const ids = Array.isArray(req.body?.ids) ? (req.body.ids as string[]) : [];
+  const patch = (req.body?.patch && typeof req.body.patch === 'object' ? req.body.patch : {}) as BulkTeacherPatch;
+  if (ids.length === 0) {
+    res.status(400).json({ error: 'Vui lòng chọn ít nhất 1 giáo viên để cập nhật hàng loạt.' });
+    return;
+  }
+  const db = loadDb();
+  const expectedVersion = parseExpectedVersion(req);
+  if (expectedVersion && expectedVersion !== (db.stateVersion || 1)) {
+    res.status(409).json({
+      error: `Danh sách giáo viên đã được cập nhật ở phiên bản v${db.stateVersion || 1}. Vui lòng tải lại dữ liệu mới nhất.`,
+      conflict: true,
+      currentVersion: db.stateVersion || 1,
+    });
+    return;
+  }
+  const result = applyBulkPatchTeachers(db, ids, patch, {
+    email: req.user!.email,
+    role: req.user!.role,
+  });
+  const nextVersion = saveDbWithConflictHandling(res, db, req);
+  if (nextVersion === null) return;
+  res.json({ ...result, teachers: db.teachers, stateVersion: nextVersion });
+});
+
+app.post('/api/v1/students/bulk-patch', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const ids = Array.isArray(req.body?.ids) ? (req.body.ids as string[]) : [];
+  const patch = (req.body?.patch && typeof req.body.patch === 'object' ? req.body.patch : {}) as BulkStudentPatch;
+  if (ids.length === 0) {
+    res.status(400).json({ error: 'Vui lòng chọn ít nhất 1 học sinh để cập nhật hàng loạt.' });
+    return;
+  }
+  const db = loadDb();
+  const expectedVersion = parseExpectedVersion(req);
+  if (expectedVersion && expectedVersion !== (db.stateVersion || 1)) {
+    res.status(409).json({
+      error: `Danh sách học sinh đã được cập nhật ở phiên bản v${db.stateVersion || 1}. Vui lòng tải lại dữ liệu mới nhất.`,
+      conflict: true,
+      currentVersion: db.stateVersion || 1,
+    });
+    return;
+  }
+  const result = applyBulkPatchStudents(db, ids, patch, {
+    email: req.user!.email,
+    role: req.user!.role,
+  });
+  const nextVersion = saveDbWithConflictHandling(res, db, req);
+  if (nextVersion === null) return;
+  res.json({ ...result, students: db.students, stateVersion: nextVersion });
+});
+
 function parseExpectedVersion(req: express.Request): number | undefined {
   const raw = req.header('x-expected-version') ?? req.body?.expectedVersion;
   if (raw === undefined || raw === null || raw === '') return undefined;
@@ -4433,6 +4514,92 @@ app.post('/api/v1/timetable/smart-sync', requireAuth(['MANAGER']), (req: AuthedR
   const nextVersion = saveDbWithConflictHandling(res, db, req);
   if (nextVersion === null) return;
   res.json({ ...result, stateVersion: nextVersion });
+});
+
+app.post('/api/v1/timetable/auto-schedule', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const body = (req.body || {}) as AutoScheduleRequest & { dryRun?: boolean };
+  if (!body.centerClass || !Array.isArray(body.subjects) || body.subjects.length === 0) {
+    res.status(400).json({ error: 'Vui lòng chọn lớp học và ít nhất 1 môn học để xếp TKB tự động.' });
+    return;
+  }
+  const db = loadDb();
+  const draft = autoGenerateTimetableDraft(db, body);
+  if (body.dryRun !== false) {
+    res.json({ ...draft, committed: false, stateVersion: db.stateVersion || 1 });
+    return;
+  }
+  const expectedVersion = parseExpectedVersion(req);
+  if (expectedVersion && expectedVersion !== (db.stateVersion || 1)) {
+    res.status(409).json({
+      error: `Thời khóa biểu đã được cập nhật (v${db.stateVersion || 1}). Vui lòng tải lại trước khi lưu lịch tự động.`,
+      conflict: true,
+      currentVersion: db.stateVersion || 1,
+    });
+    return;
+  }
+  if (draft.proposedSlots.length > 0) {
+    db.timetable.push(...draft.proposedSlots);
+    const affectedTeacherIds = Array.from(new Set(draft.proposedSlots.map((s) => s.teacherId)));
+    recordTimetableChange(db, {
+      action: 'BULK_IMPORT',
+      updatedBy: req.user!.email,
+      summary: `Xếp TKB tự động cho ${body.centerClass}: +${draft.proposedSlots.length} ca học không xung đột`,
+      affectedTeacherIds,
+    });
+    appendAuditLog(db, {
+      actorEmail: req.user!.email,
+      actorRole: req.user!.role,
+      action: 'TIMETABLE_AUTO_SCHEDULE',
+      targetLabel: `${body.centerClass} (+${draft.proposedSlots.length} ca)`,
+      detail: `Xếp TKB tự động cho ${body.centerClass}: đã xếp ${draft.summary.placedCount}/${draft.summary.requestedCount} ca.`,
+    });
+  }
+  const nextVersion = saveDbWithConflictHandling(res, db, req);
+  if (nextVersion === null) return;
+  res.json({ ...draft, committed: true, timetable: db.timetable, stateVersion: nextVersion });
+});
+
+app.post('/api/v1/timetable/:id/clone', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const targetDays = Array.isArray(req.body?.targetDays) ? req.body.targetDays : [];
+  if (targetDays.length === 0) {
+    res.status(400).json({ error: 'Vui lòng chọn ít nhất 1 Thứ muốn nhân bản ca học.' });
+    return;
+  }
+  const db = loadDb();
+  const expectedVersion = parseExpectedVersion(req);
+  if (expectedVersion && expectedVersion !== (db.stateVersion || 1)) {
+    res.status(409).json({
+      error: `Thời khóa biểu đã được cập nhật (v${db.stateVersion || 1}). Vui lòng tải lại dữ liệu mới nhất.`,
+      conflict: true,
+      currentVersion: db.stateVersion || 1,
+    });
+    return;
+  }
+  try {
+    const result = cloneTimetableSlotToTargets(
+      db,
+      req.params.id,
+      {
+        targetDays,
+        targetPeriod: req.body?.targetPeriod,
+        targetShift: req.body?.targetShift,
+        autoPickFreeRoom: req.body?.autoPickFreeRoom !== false,
+      },
+      req.user!.email,
+    );
+    appendAuditLog(db, {
+      actorEmail: req.user!.email,
+      actorRole: req.user!.role,
+      action: 'TIMETABLE_CLONE_SLOT',
+      targetLabel: `+${result.createdSlots.length} ca nhân bản`,
+      detail: `Nhân bản ca ${req.params.id}: tạo ${result.createdSlots.length} ca, bỏ qua ${result.skipped.length} ô trùng.`,
+    });
+    const nextVersion = saveDbWithConflictHandling(res, db, req);
+    if (nextVersion === null) return;
+    res.json({ ...result, timetable: db.timetable, stateVersion: nextVersion });
+  } catch (err) {
+    res.status(404).json({ error: err instanceof Error ? err.message : 'Không thể nhân bản ca học.' });
+  }
 });
 
 app.post('/api/v1/students/:id/regenerate-qr', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
@@ -5039,6 +5206,508 @@ app.post('/api/v1/archives/teachers/:archiveId/restore', requireAuth(['ADMIN']),
       error: err instanceof Error ? err.message : 'Không thể khôi phục hồ sơ giáo viên.',
     });
   }
+});
+
+// ============================================================
+// PHASE 5-7: SỔ LIÊN LẠC, CẢNH BÁO SỚM, BÀI TẬP TRẢ BÀI,
+// ĐỐI SOÁT SAO KÊ, LÊN LỚP CUỐI NĂM, AUTO-BACKUP & PHÂN TRANG
+// ============================================================
+
+const LOCAL_BACKUPS_DIR = path.resolve(process.cwd(), '.data', 'backups');
+const SAFE_BACKUP_FILENAME_RE = /^nhantri-\d{4}-\d{2}-\d{2}(?:-[a-z0-9]+)?\.json$/;
+
+function ensureLocalBackupsDir(): void {
+  if (!fs.existsSync(LOCAL_BACKUPS_DIR)) {
+    fs.mkdirSync(LOCAL_BACKUPS_DIR, { recursive: true });
+  }
+}
+
+function resolveSafeBackupPath(filename: string): string | null {
+  if (!SAFE_BACKUP_FILENAME_RE.test(filename)) return null;
+  const resolved = path.resolve(LOCAL_BACKUPS_DIR, filename);
+  if (!resolved.startsWith(LOCAL_BACKUPS_DIR + path.sep)) return null;
+  return resolved;
+}
+
+// 1. Sổ Liên Lạc Điện Tử Định Kỳ + Link Công Khai Phụ Huynh
+app.post('/api/v1/reports/generate-batch', requireAuth(['TEACHER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const b = req.body || {};
+  const result = generateProgressReportsBatch(
+    db,
+    {
+      periodLabel: String(b.periodLabel || ''),
+      classFilter: typeof b.classFilter === 'string' ? b.classFilter : undefined,
+      studentIds: Array.isArray(b.studentIds) ? b.studentIds.map(String) : undefined,
+      defaultQuickTags: Array.isArray(b.defaultQuickTags) ? b.defaultQuickTags.map(String) : undefined,
+      defaultComment: typeof b.defaultComment === 'string' ? b.defaultComment : undefined,
+    },
+    { email: req.user!.email, role: req.user!.role },
+  );
+  const nextVersion = saveDbWithConflictHandling(res, db, req);
+  if (nextVersion === null) return;
+  res.status(201).json({ ...result, stateVersion: nextVersion });
+});
+
+app.patch('/api/v1/reports/:id', requireAuth(['TEACHER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const rpt = (db.progressReports || []).find((r) => r.id === req.params.id);
+  if (!rpt) {
+    res.status(404).json({ error: 'Không tìm thấy Sổ Liên Lạc cần cập nhật.' });
+    return;
+  }
+  const b = req.body || {};
+  if (Array.isArray(b.quickTags)) {
+    rpt.quickTags = b.quickTags.map((t: unknown) => String(t).trim()).filter(Boolean).slice(0, 8);
+  }
+  if (typeof b.teacherComment === 'string') {
+    rpt.teacherComment = b.teacherComment.trim().slice(0, 1000);
+  }
+  const nextVersion = saveDbWithConflictHandling(res, db, req);
+  if (nextVersion === null) return;
+  res.json({ report: rpt, stateVersion: nextVersion });
+});
+
+app.get('/api/v1/public/report/:shareToken', (req, res) => {
+  const token = String(req.params.shareToken || '').trim();
+  if (!/^ntr_[a-zA-Z0-9]{8,40}$/.test(token)) {
+    res.status(400).json({ error: 'Mã liên kết Sổ Liên Lạc không hợp lệ.' });
+    return;
+  }
+  const db = loadDb();
+  const rpt = (db.progressReports || []).find((r) => r.shareToken === token);
+  if (!rpt) {
+    res.status(404).json({ error: 'Không tìm thấy Sổ Liên Lạc hoặc liên kết đã hết hạn.' });
+    return;
+  }
+  rpt.parentViewedAt = new Date().toISOString();
+  rpt.parentViewCount = (rpt.parentViewCount || 0) + 1;
+  saveDb(db);
+  res.json({
+    report: {
+      id: rpt.id,
+      studentName: rpt.studentName,
+      studentCode: rpt.studentCode,
+      centerClass: rpt.centerClass,
+      periodLabel: rpt.periodLabel,
+      attendancePresent: rpt.attendancePresent,
+      attendanceLate: rpt.attendanceLate,
+      attendanceAbsent: rpt.attendanceAbsent,
+      avgScore: rpt.avgScore,
+      scoreTrendDelta: rpt.scoreTrendDelta,
+      quickTags: rpt.quickTags,
+      teacherComment: rpt.teacherComment,
+      homeworkSummary: rpt.homeworkSummary,
+      tuitionStatusLabel: rpt.tuitionStatusLabel,
+      createdAt: rpt.createdAt,
+      parentViewedAt: rpt.parentViewedAt,
+      parentViewCount: rpt.parentViewCount,
+    },
+  });
+});
+
+// 2. Cảnh Báo Sớm Nguy Cơ Nghỉ Học (Retention Radar)
+app.get('/api/v1/analytics/retention-radar', requireAuth(['TEACHER']), (_req, res) => {
+  const db = loadDb();
+  const items = computeRetentionRadar(db);
+  res.json({
+    items,
+    highRiskCount: items.filter((i) => i.riskLevel === 'HIGH').length,
+    mediumRiskCount: items.filter((i) => i.riskLevel === 'MEDIUM').length,
+  });
+});
+
+// 3. Giao Bài Tập Về Nhà & Bảng Chuẩn Bị GV Trả Bài
+app.post('/api/v1/homework', requireAuth(['TEACHER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const b = req.body || {};
+  try {
+    const assignment = createHomeworkAssignment(
+      db,
+      {
+        title: String(b.title || ''),
+        centerClass: String(b.centerClass || ''),
+        subject: String(b.subject || 'Toán'),
+        dueDate: String(b.dueDate || ''),
+        examId: typeof b.examId === 'string' ? b.examId : undefined,
+        description: typeof b.description === 'string' ? b.description : undefined,
+      },
+      { email: req.user!.email, role: req.user!.role },
+    );
+    const nextVersion = saveDbWithConflictHandling(res, db, req);
+    if (nextVersion === null) return;
+    res.status(201).json({ assignment, stateVersion: nextVersion });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Không thể giao bài tập.' });
+  }
+});
+
+app.patch('/api/v1/homework/:id/submission', requireAuth(), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const hw = (db.homeworkAssignments || []).find((h) => h.id === req.params.id);
+  if (!hw) {
+    res.status(404).json({ error: 'Không tìm thấy bài tập.' });
+    return;
+  }
+  const b = req.body || {};
+  const studentId = String(b.studentId || user.linkedStudentId || '').trim();
+  const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user.role);
+  if (!isStaff && !getAllowedStudentIds(user).includes(studentId)) {
+    res.status(403).json({ error: 'Không có quyền cập nhật bài làm của học sinh khác.' });
+    return;
+  }
+  let sub = hw.submissions.find((s) => s.studentId === studentId);
+  if (!sub) {
+    const st = db.students.find((s) => s.id === studentId);
+    if (!st) {
+      res.status(404).json({ error: 'Không tìm thấy học sinh.' });
+      return;
+    }
+    sub = { studentId: st.id, studentName: st.fullName, studentCode: st.code, status: 'NOT_STARTED' };
+    hw.submissions.push(sub);
+  }
+  const validStatuses = ['NOT_STARTED', 'SUBMITTED', 'NEEDS_REVIEW', 'COMPLETED'];
+  if (typeof b.status === 'string' && validStatuses.includes(b.status)) {
+    sub.status = b.status as typeof sub.status;
+  } else if (!isStaff) {
+    sub.status = 'SUBMITTED';
+  }
+  if (isStaff && b.score !== undefined && Number.isFinite(Number(b.score))) {
+    sub.score = Math.max(0, Math.min(10, Number(b.score)));
+  }
+  if (isStaff && Array.isArray(b.weakTopics)) {
+    sub.weakTopics = b.weakTopics.map((x: unknown) => String(x).trim()).filter(Boolean).slice(0, 6);
+  }
+  if (isStaff && typeof b.tutorNote === 'string') {
+    sub.tutorNote = b.tutorNote.trim().slice(0, 400);
+  }
+  sub.updatedAt = new Date().toISOString();
+
+  const nextVersion = saveDbWithConflictHandling(res, db, req);
+  if (nextVersion === null) return;
+  res.json({ assignment: hw, submission: sub, stateVersion: nextVersion });
+});
+
+app.get('/api/v1/homework/tutor-prep', requireAuth(['TEACHER']), (req, res) => {
+  const db = loadDb();
+  const classFilter = typeof req.query.classFilter === 'string' ? req.query.classFilter : undefined;
+  const queue = buildTutorPrepQueue(db, classFilter);
+  res.json({ queue, total: queue.length });
+});
+
+// 4. Đối Soát Sao Kê Ngân Hàng, Webhook SePay/Casso & Biên Lai Điện Tử
+app.post('/api/v1/tuition/reconcile-statement', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const rawTx = Array.isArray(req.body?.transactions) ? (req.body.transactions as BankTransactionInput[]) : [];
+  if (rawTx.length === 0) {
+    res.status(400).json({ error: 'Vui lòng cung cấp danh sách giao dịch sao kê hợp lệ.' });
+    return;
+  }
+  const result = reconcileBankTransactions(db, rawTx.slice(0, 500), {
+    email: req.user!.email,
+    role: req.user!.role,
+  });
+  if (result.matchedCount > 0) {
+    const nextVersion = saveDbWithConflictHandling(res, db, req);
+    if (nextVersion === null) return;
+    res.json({ ...result, stateVersion: nextVersion });
+    return;
+  }
+  res.json({ ...result, stateVersion: db.stateVersion || 1 });
+});
+
+app.post('/api/v1/webhooks/bank-transfer', (req, res) => {
+  const configuredSecret = (process.env.BANK_WEBHOOK_SECRET || '').trim();
+  if (!configuredSecret) {
+    res.status(503).json({
+      error: 'Chưa cấu hình BANK_WEBHOOK_SECRET trên máy chủ để kích hoạt webhook ngân hàng.',
+    });
+    return;
+  }
+  const authHeader = String(req.headers.authorization || '');
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const altHeader = String(req.headers['x-webhook-secret'] || '').trim();
+  const supplied = bearer || altHeader;
+  if (!supplied || !timingSafeStringEqual(supplied, configuredSecret)) {
+    res.status(401).json({ error: 'Mã xác thực Webhook ngân hàng không hợp lệ.' });
+    return;
+  }
+  const b = req.body || {};
+  const list: BankTransactionInput[] = Array.isArray(b.transactions)
+    ? b.transactions
+    : Array.isArray(b.data)
+      ? b.data.map((row: Record<string, unknown>) => ({
+          reference: String(row.tid || row.referenceCode || row.id || ''),
+          description: String(row.description || row.content || ''),
+          amount: Number(row.amount || row.transferAmount || 0),
+          paidAt: typeof row.when === 'string' ? row.when.slice(0, 10) : todayIso(),
+        }))
+      : [
+          {
+            reference: String(b.referenceCode || b.reference || b.id || ''),
+            description: String(b.content || b.description || ''),
+            amount: Number(b.transferAmount || b.amount || 0),
+            paidAt: todayIso(),
+          },
+        ];
+
+  const db = loadDb();
+  const result = reconcileBankTransactions(db, list.slice(0, 200), {
+    email: 'bank-webhook@nhantri.system',
+    role: 'ADMIN',
+  });
+  if (result.matchedCount > 0) {
+    saveDb(db);
+  }
+  res.json({ ok: true, ...result });
+});
+
+app.get('/api/v1/public/receipt/:verifyToken', (req, res) => {
+  const token = String(req.params.verifyToken || '').trim();
+  if (!/^ntrc_[a-zA-Z0-9]{8,40}$/.test(token)) {
+    res.status(400).json({ error: 'Mã xác thực biên lai không hợp lệ.' });
+    return;
+  }
+  const db = loadDb();
+  const rec = (db.tuition || []).find((t) => t.receiptVerifyToken === token);
+  if (!rec) {
+    res.status(404).json({ error: 'Không tìm thấy biên lai điện tử tương ứng.' });
+    return;
+  }
+  const st = db.students.find((s) => s.id === rec.studentId);
+  res.json({
+    receipt: {
+      receiptCode: rec.receiptCode || 'BL-NHANTRI',
+      studentCode: st?.code || 'NT',
+      studentName: rec.studentName,
+      centerClass: rec.centerClass,
+      monthLabel: rec.monthLabel,
+      totalAmount: rec.totalAmount,
+      paidAmount: rec.paidAmount,
+      paymentMethod: rec.paymentMethod || 'VIETQR',
+      paidAt: rec.paidAt || todayIso(),
+      status: rec.status,
+      verified: rec.status === 'PAID',
+    },
+  });
+});
+
+// 5. Lên Lớp Cuối Năm & Ví Buổi Bù / Bảo Lưu Học Phí
+app.post('/api/v1/academic/rollover', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const b = req.body || {};
+  const dryRun = b.dryRun !== false;
+  if (!dryRun) {
+    const phrase = String(b.confirmPhrase || '').trim().toUpperCase();
+    if (phrase !== 'LEN LOP NHAN TRI') {
+      res.status(400).json({
+        error: 'Vui lòng nhập chính xác cụm xác nhận "LEN LOP NHAN TRI" để thực thi lên lớp hàng loạt.',
+      });
+      return;
+    }
+  }
+  const result = runAcademicYearRollover(
+    db,
+    {
+      targetAcademicYear: String(b.targetAcademicYear || '2027-2028'),
+      dryRun,
+      pauseGraduatingGrade12: b.pauseGraduatingGrade12 !== false,
+    },
+    { email: req.user!.email, role: req.user!.role },
+  );
+  if (!dryRun && (result.promotedCount > 0 || result.graduatedCount > 0)) {
+    const nextVersion = saveDbWithConflictHandling(res, db, req);
+    if (nextVersion === null) return;
+    res.json({ ...result, stateVersion: nextVersion });
+    return;
+  }
+  res.json({ ...result, stateVersion: db.stateVersion || 1 });
+});
+
+app.post('/api/v1/students/:id/credits', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const b = req.body || {};
+  const tuitionDelta = Number(b.tuitionCreditDelta || 0);
+  if (tuitionDelta !== 0 && !['SUPER_ADMIN', 'ADMIN'].includes(req.user!.role)) {
+    res.status(403).json({ error: 'Chỉ Admin hoặc SuperAdmin mới được điều chỉnh số dư học phí bảo lưu.' });
+    return;
+  }
+  try {
+    const student = adjustStudentCredits(
+      db,
+      String(req.params.id),
+      {
+        makeupDelta: Number(b.makeupDelta || 0),
+        tuitionCreditDelta: tuitionDelta,
+        reason: typeof b.reason === 'string' ? b.reason : undefined,
+      },
+      { email: req.user!.email, role: req.user!.role },
+    );
+    const nextVersion = saveDbWithConflictHandling(res, db, req);
+    if (nextVersion === null) return;
+    res.json({ student, stateVersion: nextVersion });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Không thể cập nhật ví học vụ.' });
+  }
+});
+
+// 6. Auto-Backup Snapshot Storage (Local .data/backups) & Paginated History API
+app.get('/api/v1/system/auto-backups', requireAuth(['ADMIN']), (_req, res) => {
+  ensureLocalBackupsDir();
+  const files = fs
+    .readdirSync(LOCAL_BACKUPS_DIR)
+    .filter((f) => SAFE_BACKUP_FILENAME_RE.test(f))
+    .map((filename) => {
+      const fullPath = resolveSafeBackupPath(filename)!;
+      const stat = fs.statSync(fullPath);
+      return {
+        key: filename,
+        filename,
+        createdAt: stat.mtime.toISOString(),
+        sizeBytes: stat.size,
+        storage: 'LOCAL' as const,
+      };
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 30);
+  res.json({ storage: 'LOCAL', backups: files });
+});
+
+app.post('/api/v1/system/auto-backups/run', requireAuth(['ADMIN']), async (req: AuthedRequest, res) => {
+  ensureLocalBackupsDir();
+  const db = loadDb();
+  const snapshot = await buildDatabaseSnapshotPackage(db);
+  const datePart = getVietnamClock().isoDate;
+  const tag = Date.now().toString(36).slice(-4);
+  const filename = `nhantri-${datePart}-${tag}.json`;
+  const target = resolveSafeBackupPath(filename);
+  if (!target) {
+    res.status(500).json({ error: 'Không thể tạo tên tệp sao lưu hợp lệ.' });
+    return;
+  }
+  const serialized = JSON.stringify(snapshot);
+  fs.writeFileSync(target, serialized, 'utf8');
+
+  // Keep latest 30 backups
+  const all = fs
+    .readdirSync(LOCAL_BACKUPS_DIR)
+    .filter((f) => SAFE_BACKUP_FILENAME_RE.test(f))
+    .map((f) => ({ f, mtime: fs.statSync(path.resolve(LOCAL_BACKUPS_DIR, f)).mtimeMs }))
+    .sort((a, b) => b.mtime - a.mtime);
+  for (const old of all.slice(30)) {
+    const oldPath = resolveSafeBackupPath(old.f);
+    if (oldPath) fs.unlinkSync(oldPath);
+  }
+
+  appendAuditLog(db, {
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'AUTO_BACKUP_CREATED',
+    targetLabel: filename,
+    detail: `Tạo bản sao lưu tự động ${filename} (${serialized.length} bytes, SHA-256 ${snapshot.checksumSha256.slice(0, 10)}...).`,
+  });
+  saveDb(db);
+  res.status(201).json({
+    backup: {
+      key: filename,
+      filename,
+      createdAt: snapshot.exportedAt,
+      sizeBytes: Buffer.byteLength(serialized, 'utf8'),
+      storage: 'LOCAL',
+      checksumSha256: snapshot.checksumSha256,
+    },
+  });
+});
+
+app.post(
+  '/api/v1/system/auto-backups/:filename/restore',
+  requireAuth(['SUPER_ADMIN']),
+  async (req: AuthedRequest, res) => {
+    const filename = String(req.params.filename || '').trim();
+    const target = resolveSafeBackupPath(filename);
+    if (!target || !fs.existsSync(target)) {
+      res.status(404).json({ error: 'Không tìm thấy bản sao lưu tự động tương ứng.' });
+      return;
+    }
+    try {
+      const rawJson = JSON.parse(fs.readFileSync(target, 'utf8'));
+      const db = loadDb();
+      const { preview, parsedData } = await validateSnapshotPackage(db, rawJson);
+      const b = req.body || {};
+      if (b.dryRun !== false) {
+        res.json({ dryRun: true, filename, preview });
+        return;
+      }
+      const phrase = String(b.confirmPhrase || '').trim().toUpperCase();
+      if (phrase !== 'KHOI PHUC NHAN TRI') {
+        res.status(400).json({
+          error: 'Vui lòng nhập chính xác "KHOI PHUC NHAN TRI" để khôi phục từ bản sao lưu tự động.',
+        });
+        return;
+      }
+      if (!Array.isArray(parsedData.auditLogs)) parsedData.auditLogs = [];
+      parsedData.auditLogs.unshift({
+        id: `aud-${Date.now()}`,
+        createdAt: new Date().toISOString(),
+        actorEmail: req.user!.email,
+        actorRole: req.user!.role,
+        action: 'AUTO_BACKUP_RESTORED',
+        targetLabel: filename,
+        detail: `Khôi phục CSDL từ bản sao lưu tự động ${filename} (SHA-256 ${preview.checksumSha256.slice(0, 12)}...).`,
+      });
+      const nextVersion = saveDb(parsedData);
+      res.json({ restored: true, filename, preview, stateVersion: nextVersion });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Bản sao lưu bị hỏng hoặc không hợp lệ.',
+      });
+    }
+  },
+);
+
+app.get('/api/v1/history/paginated', requireAuth(['TEACHER']), (req: AuthedRequest, res) => {
+  const entity = String(req.query.entity || 'attendance').toLowerCase();
+  const page = Math.max(1, Number.parseInt(String(req.query.page || '1'), 10) || 1);
+  const limit = Math.max(5, Math.min(100, Number.parseInt(String(req.query.limit || '20'), 10) || 20));
+  const search = String(req.query.search || '').trim().toLowerCase();
+  const isAdmin = ['SUPER_ADMIN', 'ADMIN'].includes(req.user!.role);
+
+  if ((entity === 'audit' || entity === 'reminders') && !isAdmin) {
+    res.status(403).json({ error: 'Chỉ Admin / SuperAdmin mới có quyền xem nhật ký này.' });
+    return;
+  }
+
+  const db = loadDb();
+  let rows: unknown[] = [];
+  if (entity === 'audit') {
+    rows = (db.auditLogs || []).filter((item) => {
+      if (!search) return true;
+      return `${item.actorEmail} ${item.action} ${item.targetLabel || ''} ${item.detail}`
+        .toLowerCase()
+        .includes(search);
+    });
+  } else if (entity === 'reminders') {
+    rows = (db.reminderDispatchLogs || []).filter((item) => {
+      if (!search) return true;
+      return `${item.recipientName} ${item.slotLabel} ${item.channel} ${item.detail}`
+        .toLowerCase()
+        .includes(search);
+    });
+  } else {
+    rows = (db.attendance || []).filter((item) => {
+      if (!search) return true;
+      return `${item.date} ${item.studentName} ${item.centerClass} ${item.shiftLabel} ${item.status} ${item.note || ''}`
+        .toLowerCase()
+        .includes(search);
+    });
+  }
+
+  const total = rows.length;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const safePage = Math.min(page, totalPages);
+  const items = rows.slice((safePage - 1) * limit, safePage * limit);
+  res.json({ entity, page: safePage, limit, total, totalPages, items });
 });
 
 app.post('/api/v1/system/data-health/repair', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {

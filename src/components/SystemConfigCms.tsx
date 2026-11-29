@@ -26,6 +26,7 @@ import type {
   ArchivedTeacherRecord,
   AuthPolicy,
   AuthUser,
+  AutoBackupEntry,
   CoursePackage,
   DataHealthReport,
   FrontendMode,
@@ -127,6 +128,25 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
   const [restoreConfirmPhrase, setRestoreConfirmPhrase] = useState('');
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [restoringArchiveId, setRestoringArchiveId] = useState<string | null>(null);
+
+  // Phase 7: Auto-Backup Vault (R2 / Local) & Paginated History Explorer
+  const [autoBackups, setAutoBackups] = useState<AutoBackupEntry[]>([]);
+  const [autoBackupStorage, setAutoBackupStorage] = useState<'R2' | 'LOCAL'>('LOCAL');
+  const [autoBackupBusy, setAutoBackupBusy] = useState(false);
+  const [selectedAutoBackupFile, setSelectedAutoBackupFile] = useState<string | null>(null);
+  const [autoBackupPreview, setAutoBackupPreview] = useState<SnapshotDiffPreview | null>(null);
+  const [autoRestorePhrase, setAutoRestorePhrase] = useState('');
+
+  const [histEntity, setHistEntity] = useState<'attendance' | 'audit' | 'reminders'>('attendance');
+  const [histSearch, setHistSearch] = useState('');
+  const [histPage, setHistPage] = useState(1);
+  const [histData, setHistData] = useState<{
+    total: number;
+    totalPages: number;
+    page: number;
+    items: Record<string, unknown>[];
+  } | null>(null);
+  const [histLoading, setHistLoading] = useState(false);
 
   // Editable courses state
   const [courseDrafts, setCourseDrafts] = useState<CoursePackage[]>(courses);
@@ -263,6 +283,112 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
       setErrorMsg(err instanceof Error ? err.message : 'Không thể khôi phục hồ sơ lưu trữ.');
     } finally {
       setRestoringArchiveId(null);
+    }
+  }
+
+  async function handleLoadAutoBackups() {
+    setAutoBackupBusy(true);
+    setErrorMsg('');
+    try {
+      const res = await apiRequest<{ storage: 'R2' | 'LOCAL'; backups: AutoBackupEntry[] }>(
+        '/api/v1/system/auto-backups',
+      );
+      setAutoBackupStorage(res.storage);
+      setAutoBackups(res.backups || []);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể tải danh sách bản sao lưu tự động.');
+    } finally {
+      setAutoBackupBusy(false);
+    }
+  }
+
+  async function handleRunAutoBackupNow() {
+    setAutoBackupBusy(true);
+    setErrorMsg('');
+    try {
+      const res = await apiRequest<{ backup: AutoBackupEntry }>('/api/v1/system/auto-backups/run', {
+        method: 'POST',
+      });
+      setStatusMsg(`Đã tạo bản sao lưu tự động ${res.backup.filename} trên kho ${res.backup.storage}.`);
+      await handleLoadAutoBackups();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể tạo bản sao lưu tự động.');
+    } finally {
+      setAutoBackupBusy(false);
+    }
+  }
+
+  async function handlePreviewAutoBackup(filename: string) {
+    setAutoBackupBusy(true);
+    setErrorMsg('');
+    try {
+      const res = await apiRequest<{ preview: SnapshotDiffPreview }>(
+        `/api/v1/system/auto-backups/${encodeURIComponent(filename)}/restore`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ dryRun: true }),
+        },
+      );
+      setSelectedAutoBackupFile(filename);
+      setAutoBackupPreview(res.preview);
+      setAutoRestorePhrase('');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể kiểm tra bản sao lưu.');
+    } finally {
+      setAutoBackupBusy(false);
+    }
+  }
+
+  async function handleConfirmAutoBackupRestore() {
+    if (!selectedAutoBackupFile) return;
+    setAutoBackupBusy(true);
+    setErrorMsg('');
+    try {
+      const res = await apiRequest<{ stateVersion: number }>(
+        `/api/v1/system/auto-backups/${encodeURIComponent(selectedAutoBackupFile)}/restore`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ dryRun: false, confirmPhrase: autoRestorePhrase }),
+        },
+      );
+      setSelectedAutoBackupFile(null);
+      setAutoBackupPreview(null);
+      setAutoRestorePhrase('');
+      setStatusMsg(`Đã khôi phục CSDL từ bản sao lưu tự động (phiên bản v${res.stateVersion}).`);
+      await onRefreshWorkspace?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể khôi phục từ bản sao lưu tự động.');
+    } finally {
+      setAutoBackupBusy(false);
+    }
+  }
+
+  async function handleLoadPaginatedHistory(
+    nextEntity = histEntity,
+    nextPage = histPage,
+    nextSearch = histSearch,
+  ) {
+    setHistLoading(true);
+    setErrorMsg('');
+    try {
+      const q = new URLSearchParams({
+        entity: nextEntity,
+        page: String(nextPage),
+        limit: '15',
+        search: nextSearch,
+      });
+      const res = await apiRequest<{
+        total: number;
+        totalPages: number;
+        page: number;
+        items: Record<string, unknown>[];
+      }>(`/api/v1/history/paginated?${q.toString()}`);
+      setHistData(res);
+      setHistPage(res.page);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể truy vấn lịch sử phân trang.');
+    } finally {
+      setHistLoading(false);
     }
   }
 
@@ -1579,6 +1705,198 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
                   )}
                 </div>
               </div>
+
+              {/* Phase 7: Auto-Backup Vault (Cloudflare R2 / Local) */}
+              <div className="border-t border-slate-100 pt-4 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-bold text-slate-900">
+                      Kho Sao lưu Tự động Hằng đêm ({autoBackupStorage} · Xoay vòng 30 ngày)
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Cron tự động sao lưu mỗi đêm lên Cloudflare R2 (hoặc .data/backups) kèm mã kiểm tra SHA-256.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={autoBackupBusy}
+                      onClick={() => void handleLoadAutoBackups()}
+                      className="h-9 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      Tải danh sách
+                    </button>
+                    <button
+                      type="button"
+                      disabled={autoBackupBusy}
+                      onClick={() => void handleRunAutoBackupNow()}
+                      className="h-9 px-3 rounded-lg bg-blue-900 hover:bg-blue-800 text-white font-semibold cursor-pointer whitespace-nowrap disabled:opacity-60"
+                    >
+                      {autoBackupBusy ? 'Đang chạy...' : 'Chụp Sao lưu ngay'}
+                    </button>
+                  </div>
+                </div>
+
+                {autoBackups.length > 0 && (
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg max-h-48 overflow-y-auto">
+                    {autoBackups.map((bk) => (
+                      <div key={bk.key} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-mono-num">
+                          <span className="font-semibold text-slate-900">{bk.filename}</span>
+                          <span className="text-slate-400 mx-1.5">·</span>
+                          <span className="text-slate-500">{(bk.sizeBytes / 1024).toFixed(1)} KB</span>
+                        </div>
+                        {isSuperAdmin && (
+                          <button
+                            type="button"
+                            disabled={autoBackupBusy}
+                            onClick={() => void handlePreviewAutoBackup(bk.filename)}
+                            className="px-2.5 py-1 rounded bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 font-semibold cursor-pointer"
+                          >
+                            Xem trước &amp; Khôi phục
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {selectedAutoBackupFile && autoBackupPreview && isSuperAdmin && (
+                  <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-300 space-y-2.5">
+                    <p className="font-bold text-amber-950">
+                      Khôi phục từ {selectedAutoBackupFile} · SHA-256:{' '}
+                      {autoBackupPreview.checksumValid ? 'Hợp lệ' : 'Chưa xác thực'}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={autoRestorePhrase}
+                        onChange={(e) => setAutoRestorePhrase(e.target.value)}
+                        placeholder="Nhập: KHOI PHUC NHAN TRI"
+                        className="flex-1 min-w-[200px] h-9 px-3 bg-white border border-amber-300 rounded-lg font-mono-num text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={
+                          autoBackupBusy ||
+                          autoRestorePhrase.trim().toUpperCase() !== 'KHOI PHUC NHAN TRI'
+                        }
+                        onClick={() => void handleConfirmAutoBackupRestore()}
+                        className="h-9 px-3.5 rounded-lg bg-red-700 hover:bg-red-800 text-white font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        Xác nhận Khôi phục
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedAutoBackupFile(null);
+                          setAutoBackupPreview(null);
+                        }}
+                        className="h-9 px-3 rounded-lg bg-white border border-slate-300 text-slate-700 cursor-pointer"
+                      >
+                        Hủy
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* SECTION 2.8: PAGINATED HISTORY EXPLORER (ATTENDANCE / AUDIT / REMINDERS) */}
+          {canManageOperationalRbac && (
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-950">
+                    Tra cứu Lịch sử Phân trang (Tối ưu tải dữ liệu lớn)
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Truy vấn theo trang độc lập cho lịch sử Điểm danh, Nhật ký Hệ thống và Lịch sử gửi nhắc học.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={histEntity}
+                    onChange={(e) => {
+                      const next = e.target.value as 'attendance' | 'audit' | 'reminders';
+                      setHistEntity(next);
+                      void handleLoadPaginatedHistory(next, 1, histSearch);
+                    }}
+                    className="h-9 px-2.5 border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="attendance">Lịch sử Điểm danh</option>
+                    <option value="audit">Nhật ký Audit hệ thống</option>
+                    <option value="reminders">Nhật ký Nhắc lịch học</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={histSearch}
+                    onChange={(e) => setHistSearch(e.target.value)}
+                    placeholder="Tìm tên, lớp, sự kiện..."
+                    className="h-9 px-3 border border-slate-300 rounded-lg w-44"
+                  />
+                  <button
+                    type="button"
+                    disabled={histLoading}
+                    onClick={() => void handleLoadPaginatedHistory(histEntity, 1, histSearch)}
+                    className="h-9 px-3.5 rounded-lg bg-blue-900 hover:bg-blue-800 text-white font-semibold cursor-pointer"
+                  >
+                    {histLoading ? 'Đang tải...' : 'Tra cứu'}
+                  </button>
+                </div>
+              </div>
+
+              {histData && (
+                <div className="space-y-3">
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
+                    {histData.items.length === 0 ? (
+                      <p className="p-4 text-slate-500">Không có bản ghi nào khớp điều kiện.</p>
+                    ) : (
+                      histData.items.map((item, idx) => (
+                        <div key={String(item.id || idx)} className="px-3.5 py-2.5 flex flex-wrap justify-between gap-2">
+                          <span className="font-medium text-slate-900">
+                            {String(
+                              item.studentName || item.action || item.recipientName || 'Bản ghi',
+                            )}
+                            {item.centerClass ? ` · ${String(item.centerClass)}` : ''}
+                            {item.targetLabel ? ` · ${String(item.targetLabel)}` : ''}
+                          </span>
+                          <span className="text-slate-600 truncate max-w-md">
+                            {String(item.detail || item.note || item.shiftLabel || item.status || '')}
+                          </span>
+                          <span className="font-mono-num text-[11px] text-slate-400">
+                            {String(item.date || item.createdAt || item.sentAt || '').slice(0, 16)}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-mono-num text-slate-600">
+                    <span>
+                      Trang {histData.page}/{histData.totalPages} · Tổng {histData.total} bản ghi
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={histData.page <= 1 || histLoading}
+                        onClick={() => void handleLoadPaginatedHistory(histEntity, histData.page - 1, histSearch)}
+                        className="px-2.5 py-1 rounded border border-slate-300 bg-white disabled:opacity-40 cursor-pointer"
+                      >
+                        Trang trước
+                      </button>
+                      <button
+                        type="button"
+                        disabled={histData.page >= histData.totalPages || histLoading}
+                        onClick={() => void handleLoadPaginatedHistory(histEntity, histData.page + 1, histSearch)}
+                        className="px-2.5 py-1 rounded border border-slate-300 bg-white disabled:opacity-40 cursor-pointer"
+                      >
+                        Trang sau
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

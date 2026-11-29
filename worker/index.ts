@@ -68,6 +68,15 @@ import {
   smartSyncTimetable,
 } from '../src/lib/smartBulkOperations.ts';
 import {
+  applyBulkPatchStudents,
+  applyBulkPatchTeachers,
+  autoGenerateTimetableDraft,
+  cloneTimetableSlotToTargets,
+  type AutoScheduleRequest,
+  type BulkStudentPatch,
+  type BulkTeacherPatch,
+} from '../src/lib/smartBatchEngine.ts';
+import {
   buildParentClassCancelNotice,
   computeSubstituteSuggestions,
   diffTeacherProfileFields,
@@ -148,6 +157,17 @@ import {
   validateSnapshotPackage,
   type ConvertTicketInput,
 } from '../src/lib/operationsEngine.ts';
+import {
+  adjustStudentCredits,
+  buildTutorPrepQueue,
+  computeRetentionRadar,
+  createHomeworkAssignment,
+  ensureReceiptOnTuition,
+  generateProgressReportsBatch,
+  reconcileBankTransactions,
+  runAcademicYearRollover,
+  type BankTransactionInput,
+} from '../src/lib/lifecycleEngine.ts';
 
 // Minimal Cloudflare Runtime binding interfaces (no extra @cloudflare/workers-types install needed)
 interface D1PreparedStatement {
@@ -167,6 +187,11 @@ interface R2ObjectBody {
   body: ReadableStream | null;
   httpMetadata?: { contentType?: string };
   size?: number;
+  text(): Promise<string>;
+}
+
+interface R2ListResult {
+  objects: { key: string; size: number; uploaded: Date }[];
 }
 
 interface R2Bucket {
@@ -176,6 +201,8 @@ interface R2Bucket {
     value: ArrayBuffer | Uint8Array | string | ReadableStream,
     options?: { httpMetadata?: { contentType?: string; cacheControl?: string } },
   ): Promise<unknown>;
+  list(options?: { prefix?: string; limit?: number }): Promise<R2ListResult>;
+  delete(keys: string | string[]): Promise<void>;
 }
 
 interface KVNamespace {
@@ -196,6 +223,7 @@ export interface WorkerEnv {
   SESSION_SECRET?: string;
   ADMIN_PASSCODE?: string;
   ALLOW_DEMO_LOGIN?: string;
+  BANK_WEBHOOK_SECRET?: string;
 }
 
 class WorkerStateConflictError extends Error {
@@ -1718,6 +1746,14 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       classCheckins: scopedCheckins,
       reminderDispatchLogs: isAdminUser ? (db.reminderDispatchLogs || []) : [],
       printTemplates: isStaff ? ensureSystemPrintTemplates(db.printTemplates) : [],
+      progressReports: isStaff
+        ? (db.progressReports || [])
+        : (db.progressReports || []).filter((r) => allowedIds.has(r.studentId)),
+      homeworkAssignments: isStaff
+        ? (db.homeworkAssignments || [])
+        : (db.homeworkAssignments || []).filter((hw) =>
+            scopedStudents.some((st) => studentBelongsToClass(st, hw.centerClass)),
+          ),
       timetableUpdatedAt: db.timetableUpdatedAt || new Date().toISOString(),
       timetableVersion: db.timetableVersion || 1,
       stateVersion: db.stateVersion || 1,
@@ -3340,6 +3376,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     rec.status = 'PAID';
     rec.paymentMethod = b.paymentMethod || 'VIETQR';
     rec.paidAt = todayIso();
+    ensureReceiptOnTuition(db, rec);
     const rawPayVer = request.headers.get('x-expected-version');
     const expectedPayVersion =
       rawPayVer && Number.isInteger(Number(rawPayVer)) && Number(rawPayVer) > 0
@@ -4396,6 +4433,44 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     return Number.isInteger(n) && n > 0 ? n : undefined;
   };
 
+  if (method === 'POST' && pathname === '/api/v1/teachers/bulk-patch') {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const b = await readJson<{ ids?: string[]; patch?: BulkTeacherPatch; expectedVersion?: number }>();
+    const ids = Array.isArray(b.ids) ? b.ids : [];
+    if (ids.length === 0) return json({ error: 'Vui lòng chọn ít nhất 1 giáo viên để cập nhật hàng loạt.' }, 400);
+    const db = await loadState(env);
+    const expectedVersion = readExpectedVersion(b);
+    if (expectedVersion && expectedVersion !== (db.stateVersion || 1)) {
+      throw new WorkerStateConflictError(db.stateVersion || 1);
+    }
+    const result = applyBulkPatchTeachers(db, ids, b.patch || {}, {
+      email: user!.email,
+      role: user!.role,
+    });
+    const nextVersion = await saveState(env, db, expectedVersion);
+    return json({ ...result, teachers: db.teachers, stateVersion: nextVersion });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/students/bulk-patch') {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const b = await readJson<{ ids?: string[]; patch?: BulkStudentPatch; expectedVersion?: number }>();
+    const ids = Array.isArray(b.ids) ? b.ids : [];
+    if (ids.length === 0) return json({ error: 'Vui lòng chọn ít nhất 1 học sinh để cập nhật hàng loạt.' }, 400);
+    const db = await loadState(env);
+    const expectedVersion = readExpectedVersion(b);
+    if (expectedVersion && expectedVersion !== (db.stateVersion || 1)) {
+      throw new WorkerStateConflictError(db.stateVersion || 1);
+    }
+    const result = applyBulkPatchStudents(db, ids, b.patch || {}, {
+      email: user!.email,
+      role: user!.role,
+    });
+    const nextVersion = await saveState(env, db, expectedVersion);
+    return json({ ...result, students: db.students, stateVersion: nextVersion });
+  }
+
   if (method === 'POST' && pathname === '/api/v1/scores/bulk-import') {
     const denied = requireRole(['MANAGER', 'TEACHER']);
     if (denied) return denied;
@@ -4603,6 +4678,89 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     });
     const nextVersion = await saveState(env, db, expectedVersion);
     return json({ ...result, stateVersion: nextVersion });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/timetable/auto-schedule') {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const b = await readJson<AutoScheduleRequest & { dryRun?: boolean; expectedVersion?: number }>();
+    if (!b.centerClass || !Array.isArray(b.subjects) || b.subjects.length === 0) {
+      return json({ error: 'Vui lòng chọn lớp học và ít nhất 1 môn học để xếp TKB tự động.' }, 400);
+    }
+    const db = await loadState(env);
+    const draft = autoGenerateTimetableDraft(db, b);
+    if (b.dryRun !== false) {
+      return json({ ...draft, committed: false, stateVersion: db.stateVersion || 1 });
+    }
+    const expectedVersion = readExpectedVersion(b);
+    if (expectedVersion && expectedVersion !== (db.stateVersion || 1)) {
+      throw new WorkerStateConflictError(db.stateVersion || 1);
+    }
+    if (draft.proposedSlots.length > 0) {
+      db.timetable.push(...draft.proposedSlots);
+      const affectedTeacherIds = Array.from(new Set(draft.proposedSlots.map((s) => s.teacherId)));
+      recordTimetableChange(db, {
+        action: 'BULK_IMPORT',
+        updatedBy: user!.email,
+        summary: `Xếp TKB tự động cho ${b.centerClass}: +${draft.proposedSlots.length} ca học không xung đột`,
+        affectedTeacherIds,
+      });
+      appendAuditLog(db, {
+        actorEmail: user!.email,
+        actorRole: user!.role,
+        action: 'TIMETABLE_AUTO_SCHEDULE',
+        targetLabel: `${b.centerClass} (+${draft.proposedSlots.length} ca)`,
+        detail: `Xếp TKB tự động cho ${b.centerClass}: đã xếp ${draft.summary.placedCount}/${draft.summary.requestedCount} ca.`,
+      });
+    }
+    const nextVersion = await saveState(env, db, expectedVersion);
+    return json({ ...draft, committed: true, timetable: db.timetable, stateVersion: nextVersion });
+  }
+
+  const cloneSlotMatch = pathname.match(/^\/api\/v1\/timetable\/([^/]+)\/clone$/);
+  if (method === 'POST' && cloneSlotMatch) {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const b = await readJson<{
+      targetDays?: DayOfWeek[];
+      targetPeriod?: SessionPeriod;
+      targetShift?: ShiftCode;
+      autoPickFreeRoom?: boolean;
+      expectedVersion?: number;
+    }>();
+    const targetDays = Array.isArray(b.targetDays) ? b.targetDays : [];
+    if (targetDays.length === 0) {
+      return json({ error: 'Vui lòng chọn ít nhất 1 Thứ muốn nhân bản ca học.' }, 400);
+    }
+    const db = await loadState(env);
+    const expectedVersion = readExpectedVersion(b);
+    if (expectedVersion && expectedVersion !== (db.stateVersion || 1)) {
+      throw new WorkerStateConflictError(db.stateVersion || 1);
+    }
+    try {
+      const result = cloneTimetableSlotToTargets(
+        db,
+        decodeURIComponent(cloneSlotMatch[1]),
+        {
+          targetDays,
+          targetPeriod: b.targetPeriod,
+          targetShift: b.targetShift,
+          autoPickFreeRoom: b.autoPickFreeRoom !== false,
+        },
+        user!.email,
+      );
+      appendAuditLog(db, {
+        actorEmail: user!.email,
+        actorRole: user!.role,
+        action: 'TIMETABLE_CLONE_SLOT',
+        targetLabel: `+${result.createdSlots.length} ca nhân bản`,
+        detail: `Nhân bản ca ${cloneSlotMatch[1]}: tạo ${result.createdSlots.length} ca, bỏ qua ${result.skipped.length} ô trùng.`,
+      });
+      const nextVersion = await saveState(env, db, expectedVersion);
+      return json({ ...result, timetable: db.timetable, stateVersion: nextVersion });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Không thể nhân bản ca học.' }, 404);
+    }
   }
 
   const regenQrMatch = pathname.match(/^\/api\/v1\/students\/([^/]+)\/regenerate-qr$/);
@@ -5192,6 +5350,500 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     }
   }
 
+  // ============================================================
+  // PHASE 5-7: SỔ LIÊN LẠC, CẢNH BÁO SỚM, BÀI TẬP TRẢ BÀI,
+  // ĐỐI SOÁT SAO KÊ, LÊN LỚP CUỐI NĂM, AUTO-BACKUP R2 & PHÂN TRANG
+  // ============================================================
+  const SAFE_R2_BACKUP_RE = /^nhantri-\d{4}-\d{2}-\d{2}(?:-[a-z0-9]+)?\.json$/;
+
+  if (method === 'POST' && pathname === '/api/v1/reports/generate-batch') {
+    const denied = requireRole(['TEACHER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const result = generateProgressReportsBatch(
+      db,
+      {
+        periodLabel: String(b.periodLabel || ''),
+        classFilter: typeof b.classFilter === 'string' ? b.classFilter : undefined,
+        studentIds: Array.isArray(b.studentIds) ? b.studentIds.map(String) : undefined,
+        defaultQuickTags: Array.isArray(b.defaultQuickTags) ? b.defaultQuickTags.map(String) : undefined,
+        defaultComment: typeof b.defaultComment === 'string' ? b.defaultComment : undefined,
+      },
+      { email: user!.email, role: user!.role },
+    );
+    const rawVer = request.headers.get('x-expected-version');
+    const expectedVer =
+      rawVer && Number.isInteger(Number(rawVer)) && Number(rawVer) > 0 ? Number(rawVer) : undefined;
+    const nextVersion = await saveState(env, db, expectedVer);
+    return json({ ...result, stateVersion: nextVersion }, 201);
+  }
+
+  const rptPatchMatch = pathname.match(/^\/api\/v1\/reports\/([^/]+)$/);
+  if (method === 'PATCH' && rptPatchMatch) {
+    const denied = requireRole(['TEACHER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const rpt = (db.progressReports || []).find((r) => r.id === rptPatchMatch[1]);
+    if (!rpt) return json({ error: 'Không tìm thấy Sổ Liên Lạc cần cập nhật.' }, 404);
+    const b = await readJson<Record<string, unknown>>();
+    if (Array.isArray(b.quickTags)) {
+      rpt.quickTags = b.quickTags.map((t) => String(t).trim()).filter(Boolean).slice(0, 8);
+    }
+    if (typeof b.teacherComment === 'string') {
+      rpt.teacherComment = b.teacherComment.trim().slice(0, 1000);
+    }
+    const rawVer = request.headers.get('x-expected-version');
+    const expectedVer =
+      rawVer && Number.isInteger(Number(rawVer)) && Number(rawVer) > 0 ? Number(rawVer) : undefined;
+    const nextVersion = await saveState(env, db, expectedVer);
+    return json({ report: rpt, stateVersion: nextVersion });
+  }
+
+  const publicReportMatch = pathname.match(/^\/api\/v1\/public\/report\/([^/]+)$/);
+  if (method === 'GET' && publicReportMatch) {
+    const token = decodeURIComponent(publicReportMatch[1]).trim();
+    if (!/^ntr_[a-zA-Z0-9]{8,40}$/.test(token)) {
+      return json({ error: 'Mã liên kết Sổ Liên Lạc không hợp lệ.' }, 400);
+    }
+    const db = await loadState(env);
+    const rpt = (db.progressReports || []).find((r) => r.shareToken === token);
+    if (!rpt) return json({ error: 'Không tìm thấy Sổ Liên Lạc hoặc liên kết đã hết hạn.' }, 404);
+    rpt.parentViewedAt = new Date().toISOString();
+    rpt.parentViewCount = (rpt.parentViewCount || 0) + 1;
+    await saveState(env, db);
+    return json({
+      report: {
+        id: rpt.id,
+        studentName: rpt.studentName,
+        studentCode: rpt.studentCode,
+        centerClass: rpt.centerClass,
+        periodLabel: rpt.periodLabel,
+        attendancePresent: rpt.attendancePresent,
+        attendanceLate: rpt.attendanceLate,
+        attendanceAbsent: rpt.attendanceAbsent,
+        avgScore: rpt.avgScore,
+        scoreTrendDelta: rpt.scoreTrendDelta,
+        quickTags: rpt.quickTags,
+        teacherComment: rpt.teacherComment,
+        homeworkSummary: rpt.homeworkSummary,
+        tuitionStatusLabel: rpt.tuitionStatusLabel,
+        createdAt: rpt.createdAt,
+        parentViewedAt: rpt.parentViewedAt,
+        parentViewCount: rpt.parentViewCount,
+      },
+    });
+  }
+
+  if (method === 'GET' && pathname === '/api/v1/analytics/retention-radar') {
+    const denied = requireRole(['TEACHER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const items = computeRetentionRadar(db);
+    return json({
+      items,
+      highRiskCount: items.filter((i) => i.riskLevel === 'HIGH').length,
+      mediumRiskCount: items.filter((i) => i.riskLevel === 'MEDIUM').length,
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/homework') {
+    const denied = requireRole(['TEACHER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    try {
+      const assignment = createHomeworkAssignment(
+        db,
+        {
+          title: String(b.title || ''),
+          centerClass: String(b.centerClass || ''),
+          subject: String(b.subject || 'Toán'),
+          dueDate: String(b.dueDate || ''),
+          examId: typeof b.examId === 'string' ? b.examId : undefined,
+          description: typeof b.description === 'string' ? b.description : undefined,
+        },
+        { email: user!.email, role: user!.role },
+      );
+      const rawVer = request.headers.get('x-expected-version');
+      const expectedVer =
+        rawVer && Number.isInteger(Number(rawVer)) && Number(rawVer) > 0 ? Number(rawVer) : undefined;
+      const nextVersion = await saveState(env, db, expectedVer);
+      return json({ assignment, stateVersion: nextVersion }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Không thể giao bài tập.' }, 400);
+    }
+  }
+
+  const hwSubMatch = pathname.match(/^\/api\/v1\/homework\/([^/]+)\/submission$/);
+  if (method === 'PATCH' && hwSubMatch) {
+    const denied = requireRole();
+    if (denied) return denied;
+    const db = await loadState(env);
+    const hw = (db.homeworkAssignments || []).find((h) => h.id === hwSubMatch[1]);
+    if (!hw) return json({ error: 'Không tìm thấy bài tập.' }, 404);
+    const b = await readJson<Record<string, unknown>>();
+    const studentId = String(b.studentId || user!.linkedStudentId || '').trim();
+    const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user!.role);
+    if (!isStaff && !getAllowedStudentIds(user).includes(studentId)) {
+      return json({ error: 'Không có quyền cập nhật bài làm của học sinh khác.' }, 403);
+    }
+    let sub = hw.submissions.find((s) => s.studentId === studentId);
+    if (!sub) {
+      const st = db.students.find((s) => s.id === studentId);
+      if (!st) return json({ error: 'Không tìm thấy học sinh.' }, 404);
+      sub = { studentId: st.id, studentName: st.fullName, studentCode: st.code, status: 'NOT_STARTED' };
+      hw.submissions.push(sub);
+    }
+    const validStatuses = ['NOT_STARTED', 'SUBMITTED', 'NEEDS_REVIEW', 'COMPLETED'];
+    if (typeof b.status === 'string' && validStatuses.includes(b.status)) {
+      sub.status = b.status as typeof sub.status;
+    } else if (!isStaff) {
+      sub.status = 'SUBMITTED';
+    }
+    if (isStaff && b.score !== undefined && Number.isFinite(Number(b.score))) {
+      sub.score = Math.max(0, Math.min(10, Number(b.score)));
+    }
+    if (isStaff && Array.isArray(b.weakTopics)) {
+      sub.weakTopics = b.weakTopics.map((x) => String(x).trim()).filter(Boolean).slice(0, 6);
+    }
+    if (isStaff && typeof b.tutorNote === 'string') {
+      sub.tutorNote = b.tutorNote.trim().slice(0, 400);
+    }
+    sub.updatedAt = new Date().toISOString();
+    const rawVer = request.headers.get('x-expected-version');
+    const expectedVer =
+      rawVer && Number.isInteger(Number(rawVer)) && Number(rawVer) > 0 ? Number(rawVer) : undefined;
+    const nextVersion = await saveState(env, db, expectedVer);
+    return json({ assignment: hw, submission: sub, stateVersion: nextVersion });
+  }
+
+  if (method === 'GET' && pathname === '/api/v1/homework/tutor-prep') {
+    const denied = requireRole(['TEACHER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const classFilter = url.searchParams.get('classFilter') || undefined;
+    const queue = buildTutorPrepQueue(db, classFilter);
+    return json({ queue, total: queue.length });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/tuition/reconcile-statement') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<{ transactions?: BankTransactionInput[] }>();
+    const rawTx = Array.isArray(b.transactions) ? b.transactions : [];
+    if (rawTx.length === 0) {
+      return json({ error: 'Vui lòng cung cấp danh sách giao dịch sao kê hợp lệ.' }, 400);
+    }
+    const result = reconcileBankTransactions(db, rawTx.slice(0, 500), {
+      email: user!.email,
+      role: user!.role,
+    });
+    if (result.matchedCount > 0) {
+      const rawVer = request.headers.get('x-expected-version');
+      const expectedVer =
+        rawVer && Number.isInteger(Number(rawVer)) && Number(rawVer) > 0 ? Number(rawVer) : undefined;
+      const nextVersion = await saveState(env, db, expectedVer);
+      return json({ ...result, stateVersion: nextVersion });
+    }
+    return json({ ...result, stateVersion: db.stateVersion || 1 });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/webhooks/bank-transfer') {
+    const configuredSecret = (env.BANK_WEBHOOK_SECRET || '').trim();
+    if (!configuredSecret) {
+      return json(
+        { error: 'Chưa cấu hình BANK_WEBHOOK_SECRET trên Worker để kích hoạt webhook ngân hàng.' },
+        503,
+      );
+    }
+    const authHeader = request.headers.get('authorization') || '';
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const altHeader = (request.headers.get('x-webhook-secret') || '').trim();
+    const supplied = bearer || altHeader;
+    if (!supplied || !(await timingSafeStringEqual(supplied, configuredSecret))) {
+      return json({ error: 'Mã xác thực Webhook ngân hàng không hợp lệ.' }, 401);
+    }
+    const b = await readJson<Record<string, unknown>>();
+    const list: BankTransactionInput[] = Array.isArray(b.transactions)
+      ? (b.transactions as BankTransactionInput[])
+      : Array.isArray(b.data)
+        ? (b.data as Record<string, unknown>[]).map((row) => ({
+            reference: String(row.tid || row.referenceCode || row.id || ''),
+            description: String(row.description || row.content || ''),
+            amount: Number(row.amount || row.transferAmount || 0),
+            paidAt: typeof row.when === 'string' ? row.when.slice(0, 10) : todayIso(),
+          }))
+        : [
+            {
+              reference: String(b.referenceCode || b.reference || b.id || ''),
+              description: String(b.content || b.description || ''),
+              amount: Number(b.transferAmount || b.amount || 0),
+              paidAt: todayIso(),
+            },
+          ];
+    const db = await loadState(env);
+    const result = reconcileBankTransactions(db, list.slice(0, 200), {
+      email: 'bank-webhook@nhantri.system',
+      role: 'ADMIN',
+    });
+    if (result.matchedCount > 0) {
+      await saveState(env, db);
+    }
+    return json({ ok: true, ...result });
+  }
+
+  const publicReceiptMatch = pathname.match(/^\/api\/v1\/public\/receipt\/([^/]+)$/);
+  if (method === 'GET' && publicReceiptMatch) {
+    const token = decodeURIComponent(publicReceiptMatch[1]).trim();
+    if (!/^ntrc_[a-zA-Z0-9]{8,40}$/.test(token)) {
+      return json({ error: 'Mã xác thực biên lai không hợp lệ.' }, 400);
+    }
+    const db = await loadState(env);
+    const rec = (db.tuition || []).find((t) => t.receiptVerifyToken === token);
+    if (!rec) return json({ error: 'Không tìm thấy biên lai điện tử tương ứng.' }, 404);
+    const st = db.students.find((s) => s.id === rec.studentId);
+    return json({
+      receipt: {
+        receiptCode: rec.receiptCode || 'BL-NHANTRI',
+        studentCode: st?.code || 'NT',
+        studentName: rec.studentName,
+        centerClass: rec.centerClass,
+        monthLabel: rec.monthLabel,
+        totalAmount: rec.totalAmount,
+        paidAmount: rec.paidAmount,
+        paymentMethod: rec.paymentMethod || 'VIETQR',
+        paidAt: rec.paidAt || todayIso(),
+        status: rec.status,
+        verified: rec.status === 'PAID',
+      },
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/academic/rollover') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const dryRun = b.dryRun !== false;
+    if (!dryRun) {
+      const phrase = String(b.confirmPhrase || '').trim().toUpperCase();
+      if (phrase !== 'LEN LOP NHAN TRI') {
+        return json(
+          { error: 'Vui lòng nhập chính xác cụm xác nhận "LEN LOP NHAN TRI" để thực thi lên lớp hàng loạt.' },
+          400,
+        );
+      }
+    }
+    const result = runAcademicYearRollover(
+      db,
+      {
+        targetAcademicYear: String(b.targetAcademicYear || '2027-2028'),
+        dryRun,
+        pauseGraduatingGrade12: b.pauseGraduatingGrade12 !== false,
+      },
+      { email: user!.email, role: user!.role },
+    );
+    if (!dryRun && (result.promotedCount > 0 || result.graduatedCount > 0)) {
+      const rawVer = request.headers.get('x-expected-version');
+      const expectedVer =
+        rawVer && Number.isInteger(Number(rawVer)) && Number(rawVer) > 0 ? Number(rawVer) : undefined;
+      const nextVersion = await saveState(env, db, expectedVer);
+      return json({ ...result, stateVersion: nextVersion });
+    }
+    return json({ ...result, stateVersion: db.stateVersion || 1 });
+  }
+
+  const studentCreditsMatch = pathname.match(/^\/api\/v1\/students\/([^/]+)\/credits$/);
+  if (method === 'POST' && studentCreditsMatch) {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const b = await readJson<Record<string, unknown>>();
+    const tuitionDelta = Number(b.tuitionCreditDelta || 0);
+    if (tuitionDelta !== 0 && !['SUPER_ADMIN', 'ADMIN'].includes(user!.role)) {
+      return json({ error: 'Chỉ Admin hoặc SuperAdmin mới được điều chỉnh số dư học phí bảo lưu.' }, 403);
+    }
+    const db = await loadState(env);
+    try {
+      const student = adjustStudentCredits(
+        db,
+        studentCreditsMatch[1],
+        {
+          makeupDelta: Number(b.makeupDelta || 0),
+          tuitionCreditDelta: tuitionDelta,
+          reason: typeof b.reason === 'string' ? b.reason : undefined,
+        },
+        { email: user!.email, role: user!.role },
+      );
+      const rawVer = request.headers.get('x-expected-version');
+      const expectedVer =
+        rawVer && Number.isInteger(Number(rawVer)) && Number(rawVer) > 0 ? Number(rawVer) : undefined;
+      const nextVersion = await saveState(env, db, expectedVer);
+      return json({ student, stateVersion: nextVersion });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Không thể cập nhật ví học vụ.' }, 400);
+    }
+  }
+
+  if (method === 'GET' && pathname === '/api/v1/system/auto-backups') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    if (!env.MEDIA_BUCKET) {
+      return json({ storage: 'R2', backups: [] });
+    }
+    const listed = await env.MEDIA_BUCKET.list({ prefix: 'backups/', limit: 60 });
+    const backups = (listed.objects || [])
+      .map((obj) => ({
+        key: obj.key,
+        filename: obj.key.replace(/^backups\//, ''),
+        createdAt: obj.uploaded instanceof Date ? obj.uploaded.toISOString() : String(obj.uploaded),
+        sizeBytes: obj.size,
+        storage: 'R2' as const,
+      }))
+      .filter((b) => SAFE_R2_BACKUP_RE.test(b.filename))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 30);
+    return json({ storage: 'R2', backups });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/system/auto-backups/run') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    if (!env.MEDIA_BUCKET) {
+      return json({ error: 'Chưa gắn kết Cloudflare R2 (MEDIA_BUCKET) cho sao lưu tự động.' }, 503);
+    }
+    const db = await loadState(env);
+    const snapshot = await buildDatabaseSnapshotPackage(db);
+    const datePart = getVietnamClock().isoDate;
+    const tag = Date.now().toString(36).slice(-4);
+    const filename = `nhantri-${datePart}-${tag}.json`;
+    const key = `backups/${filename}`;
+    const serialized = JSON.stringify(snapshot);
+    await env.MEDIA_BUCKET.put(key, serialized, {
+      httpMetadata: { contentType: 'application/json; charset=utf-8' },
+    });
+    const listed = await env.MEDIA_BUCKET.list({ prefix: 'backups/', limit: 80 });
+    const sorted = (listed.objects || []).sort(
+      (a, b) => new Date(b.uploaded).getTime() - new Date(a.uploaded).getTime(),
+    );
+    if (sorted.length > 30) {
+      await env.MEDIA_BUCKET.delete(sorted.slice(30).map((o) => o.key));
+    }
+    appendAuditLog(db, {
+      actorEmail: user!.email,
+      actorRole: user!.role,
+      action: 'AUTO_BACKUP_CREATED',
+      targetLabel: filename,
+      detail: `Tạo bản sao lưu R2 ${filename} (SHA-256 ${snapshot.checksumSha256.slice(0, 10)}...).`,
+    });
+    await saveState(env, db);
+    return json(
+      {
+        backup: {
+          key,
+          filename,
+          createdAt: snapshot.exportedAt,
+          sizeBytes: serialized.length,
+          storage: 'R2',
+          checksumSha256: snapshot.checksumSha256,
+        },
+      },
+      201,
+    );
+  }
+
+  const restoreAutoBackupMatch = pathname.match(/^\/api\/v1\/system\/auto-backups\/([^/]+)\/restore$/);
+  if (method === 'POST' && restoreAutoBackupMatch) {
+    const denied = requireRole(['SUPER_ADMIN']);
+    if (denied) return denied;
+    const filename = decodeURIComponent(restoreAutoBackupMatch[1]).trim();
+    if (!SAFE_R2_BACKUP_RE.test(filename) || !env.MEDIA_BUCKET) {
+      return json({ error: 'Không tìm thấy bản sao lưu tự động hợp lệ.' }, 404);
+    }
+    const obj = await env.MEDIA_BUCKET.get(`backups/${filename}`);
+    if (!obj) return json({ error: 'Bản sao lưu không tồn tại trên R2.' }, 404);
+    try {
+      const rawJson = JSON.parse(await obj.text());
+      const db = await loadState(env);
+      const { preview, parsedData } = await validateSnapshotPackage(db, rawJson);
+      const b = await readJson<{ dryRun?: boolean; confirmPhrase?: string }>();
+      if (b.dryRun !== false) {
+        return json({ dryRun: true, filename, preview });
+      }
+      const phrase = String(b.confirmPhrase || '').trim().toUpperCase();
+      if (phrase !== 'KHOI PHUC NHAN TRI') {
+        return json(
+          { error: 'Vui lòng nhập chính xác "KHOI PHUC NHAN TRI" để khôi phục từ bản sao lưu R2.' },
+          400,
+        );
+      }
+      if (!Array.isArray(parsedData.auditLogs)) parsedData.auditLogs = [];
+      parsedData.auditLogs.unshift({
+        id: `aud-${Date.now()}`,
+        createdAt: new Date().toISOString(),
+        actorEmail: user!.email,
+        actorRole: user!.role,
+        action: 'AUTO_BACKUP_RESTORED',
+        targetLabel: filename,
+        detail: `Khôi phục CSDL từ bản sao lưu R2 ${filename} (SHA-256 ${preview.checksumSha256.slice(0, 12)}...).`,
+      });
+      const nextVersion = await saveState(env, parsedData);
+      return json({ restored: true, filename, preview, stateVersion: nextVersion });
+    } catch (err) {
+      return json(
+        { error: err instanceof Error ? err.message : 'Bản sao lưu R2 bị hỏng hoặc không hợp lệ.' },
+        400,
+      );
+    }
+  }
+
+  if (method === 'GET' && pathname === '/api/v1/history/paginated') {
+    const denied = requireRole(['TEACHER']);
+    if (denied) return denied;
+    const entity = String(url.searchParams.get('entity') || 'attendance').toLowerCase();
+    const page = Math.max(1, Number.parseInt(url.searchParams.get('page') || '1', 10) || 1);
+    const limit = Math.max(5, Math.min(100, Number.parseInt(url.searchParams.get('limit') || '20', 10) || 20));
+    const search = String(url.searchParams.get('search') || '').trim().toLowerCase();
+    const isAdmin = ['SUPER_ADMIN', 'ADMIN'].includes(user!.role);
+
+    if ((entity === 'audit' || entity === 'reminders') && !isAdmin) {
+      return json({ error: 'Chỉ Admin / SuperAdmin mới có quyền xem nhật ký này.' }, 403);
+    }
+    const db = await loadState(env);
+    let rows: unknown[] = [];
+    if (entity === 'audit') {
+      rows = (db.auditLogs || []).filter((item) =>
+        !search
+          ? true
+          : `${item.actorEmail} ${item.action} ${item.targetLabel || ''} ${item.detail}`
+              .toLowerCase()
+              .includes(search),
+      );
+    } else if (entity === 'reminders') {
+      rows = (db.reminderDispatchLogs || []).filter((item) =>
+        !search
+          ? true
+          : `${item.recipientName} ${item.slotLabel} ${item.channel} ${item.detail}`
+              .toLowerCase()
+              .includes(search),
+      );
+    } else {
+      rows = (db.attendance || []).filter((item) =>
+        !search
+          ? true
+          : `${item.date} ${item.studentName} ${item.centerClass} ${item.shiftLabel} ${item.status} ${item.note || ''}`
+              .toLowerCase()
+              .includes(search),
+      );
+    }
+    const total = rows.length;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const safePage = Math.min(page, totalPages);
+    const items = rows.slice((safePage - 1) * limit, safePage * limit);
+    return json({ entity, page: safePage, limit, total, totalPages, items });
+  }
+
   if (method === 'POST' && pathname === '/api/v1/system/data-health/repair') {
     const denied = requireRole(['ADMIN']);
     if (denied) return denied;
@@ -5662,6 +6314,31 @@ export default {
   async scheduled(_controller: unknown, env: WorkerEnv): Promise<void> {
     const db = await loadState(env);
     await dispatchUpcomingReminders(db, { triggeredBy: 'CRON' });
+
+    // Nightly/Daily automatic SHA-256 snapshot backup to Cloudflare R2 (keep 30 days)
+    if (env.MEDIA_BUCKET) {
+      try {
+        const vnDate = getVietnamClock().isoDate;
+        const dailyKey = `backups/nhantri-${vnDate}.json`;
+        const existing = await env.MEDIA_BUCKET.get(dailyKey);
+        if (!existing) {
+          const snapshot = await buildDatabaseSnapshotPackage(db);
+          await env.MEDIA_BUCKET.put(dailyKey, JSON.stringify(snapshot), {
+            httpMetadata: { contentType: 'application/json; charset=utf-8' },
+          });
+          const listed = await env.MEDIA_BUCKET.list({ prefix: 'backups/', limit: 80 });
+          const sorted = (listed.objects || []).sort(
+            (a, b) => new Date(b.uploaded).getTime() - new Date(a.uploaded).getTime(),
+          );
+          if (sorted.length > 30) {
+            await env.MEDIA_BUCKET.delete(sorted.slice(30).map((o) => o.key));
+          }
+        }
+      } catch {
+        // Non-blocking R2 nightly backup
+      }
+    }
+
     await saveState(env, db);
   },
 };

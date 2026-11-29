@@ -8,9 +8,10 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, Calendar, FileCheck2, GraduationCap, Wallet } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Calendar, FileCheck2, GraduationCap, Wallet } from 'lucide-react';
 import { formatVnd, type WorkspacePayload } from '../lib/api';
 import { isNumericAcademicScore } from '../lib/gdpt2018ScoreEngine';
+import { computeRetentionRadar } from '../lib/lifecycleEngine';
 import { QuickClassBanner } from './QuickClassHub';
 
 interface CmsOverviewProps {
@@ -45,6 +46,39 @@ export const CmsOverview: React.FC<CmsOverviewProps> = ({
     const peMakeupCount = workspace.students.filter((s) => Boolean(s.peConflictDay)).length;
     return { activeStudents, avgScore, totalCollected, totalDebt, overdueCount, peMakeupCount };
   }, [workspace, numericScores]);
+
+  const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(workspace.user.role);
+  const retentionRisks = useMemo(() => {
+    if (!isStaff) return [];
+    return computeRetentionRadar({
+      courses: [],
+      rooms: workspace.rooms,
+      teachers: workspace.teachers,
+      teacherLeaves: workspace.teacherLeaves,
+      families: workspace.families,
+      students: workspace.students,
+      timetable: workspace.timetable,
+      scores: workspace.scores,
+      attendance: workspace.attendance,
+      tuition: workspace.tuition,
+      expenses: workspace.expenses,
+      exams: workspace.exams,
+      tickets: workspace.tickets,
+      notifications: workspace.notifications,
+      socialChannels: workspace.socialChannels,
+      socialPosts: workspace.socialPosts,
+      notificationConfig: workspace.notificationConfig || {
+        enabled: false,
+        leadMinutes: 10,
+        channelsEnabled: { WEB: true, ZALO: false, EMAIL: false, FACEBOOK: false },
+        messageTemplate: '',
+      },
+      notificationPrefs: [],
+      classCheckins: workspace.classCheckins,
+      reminderDispatchLogs: workspace.reminderDispatchLogs,
+      homeworkAssignments: workspace.homeworkAssignments,
+    });
+  }, [workspace, isStaff]);
 
   const subjectChartData = useMemo(() => {
     const map = new Map<string, { sum: number; count: number }>();
@@ -234,6 +268,75 @@ export const CmsOverview: React.FC<CmsOverviewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Retention Radar: Early Churn Warning for Staff */}
+      {isStaff && (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-slate-950 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600" />
+                <span>Cảnh báo sớm nguy cơ nghỉ học (Retention Radar)</span>
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Tự động quét tín hiệu vắng/trễ, điểm giảm sâu, học phí quá hạn và bài tập chưa hoàn tất.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('operations')}
+              className="text-xs font-semibold text-blue-900 hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              <span>Gửi Sổ Liên Lạc</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {retentionRisks.length === 0 ? (
+            <div className="px-5 py-5 text-xs font-medium text-emerald-700">
+              Tuyệt vời — Hiện chưa phát hiện học sinh nào có dấu hiệu rủi ro nghỉ học trong kỳ này.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {retentionRisks.slice(0, 6).map((risk) => (
+                <div
+                  key={risk.studentId}
+                  className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span
+                        className={`font-bold ${
+                          risk.riskLevel === 'HIGH' ? 'text-red-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {risk.riskLevel === 'HIGH' ? 'Ưu tiên cao' : 'Cần theo dõi'}
+                      </span>
+                      <span className="text-slate-300">·</span>
+                      <span className="font-bold text-slate-950">{risk.studentName}</span>
+                      <span className="text-slate-400 font-mono-num">({risk.studentCode})</span>
+                      <span className="text-slate-300">·</span>
+                      <span className="text-slate-600">{risk.centerClass}</span>
+                    </div>
+                    <p className="text-slate-600">{risk.signals.join(' · ')}</p>
+                    <p className="text-[11px] text-blue-900 font-medium">
+                      Gợi ý: {risk.recommendedAction} · PH: {risk.parentName} ({risk.parentPhone})
+                    </p>
+                  </div>
+                  <div className="shrink-0 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('operations')}
+                      className="min-h-[34px] px-3 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 rounded-lg cursor-pointer whitespace-nowrap"
+                    >
+                      Chăm sóc ngay
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Recent Activity Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">

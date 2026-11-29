@@ -26,6 +26,7 @@ import {
   UserCheck,
   Users,
   UserX,
+  Wand2,
   X,
 } from 'lucide-react';
 import type {
@@ -80,6 +81,7 @@ import { SmartTimetableAdvisorPanel } from './SmartTimetableAdvisorPanel';
 import { TimetableSpecialBlockStudio } from './TimetableSpecialBlockStudio';
 import { UniversalSmartImportModal } from './UniversalSmartImportModal';
 import { TimetablePdfDispatchModal } from './TimetablePdfDispatchModal';
+import { TimetableAutoSchedulerModal } from './TimetableAutoSchedulerModal';
 import { InlineErrorAlert } from './ContextualReloginBanner';
 import type { CrossNavIntent, QuickDrawerTarget } from './EntityQuickDrawer';
 
@@ -230,6 +232,45 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
 
   // Substitute Modal
   const [subModal, setSubModal] = useState<SubstituteSuggestion | null>(null);
+
+  // Auto-Scheduler & 1-Click Clone Slot state
+  const [autoSchedulerOpen, setAutoSchedulerOpen] = useState(false);
+  const [cloneTargetDays, setCloneTargetDays] = useState<DayOfWeek[]>([]);
+  const [cloningSlot, setCloningSlot] = useState(false);
+
+  async function handleCloneSlotToDays() {
+    if (!editingSlotId || cloneTargetDays.length === 0) return;
+    setCloningSlot(true);
+    setErrorMessage('');
+    try {
+      const res = await apiRequest<{
+        createdSlots: TimetableSlot[];
+        skipped: { day: DayOfWeek; reason: string }[];
+      }>(`/api/v1/timetable/${editingSlotId}/clone`, {
+        method: 'POST',
+        body: JSON.stringify({
+          targetDays: cloneTargetDays,
+          targetPeriod: slotDraft.period,
+          targetShift: slotDraft.shift,
+          autoPickFreeRoom: true,
+        }),
+      });
+      await onRefresh();
+      const skipNote =
+        res.skipped.length > 0
+          ? ` (Bỏ qua ${res.skipped.length} ô trùng: ${res.skipped.map((s) => `${s.day}`).join(', ')})`
+          : '';
+      setStatusMessage(
+        `Đã nhân bản thành công +${res.createdSlots.length} ca học sang ${res.createdSlots.map((c) => dayLabel(c.day)).join(', ') || '0 ngày'}${skipNote}.`,
+      );
+      setCloneTargetDays([]);
+      setEditorMode(null);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không thể nhân bản ca học.');
+    } finally {
+      setCloningSlot(false);
+    }
+  }
 
   // Rooms Management State
   const [editingRoomId, setEditingRoomId] = useState<string | null>(null);
@@ -1123,11 +1164,19 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
             <>
               <button
                 type="button"
+                onClick={() => setAutoSchedulerOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-600 rounded-lg whitespace-nowrap cursor-pointer"
+              >
+                <Wand2 className="w-4 h-4" />
+                <span>Xếp TKB Tự động</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setSmartImportEntity('TIMETABLE')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-950 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg whitespace-nowrap cursor-pointer"
               >
                 <FileSpreadsheet className="w-4 h-4 text-blue-900" />
-                <span>Nhập TKB đa chiều (Excel / Ảnh / PDF)</span>
+                <span>Nhập TKB (Zalo / Excel / AI)</span>
               </button>
               <button
                 type="button"
@@ -3111,6 +3160,51 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
               </div>
             )}
 
+            {/* 1-Click Clone Slot to Other Days (e.g. T2 -> T4, T6) */}
+            {editorMode === 'EDIT' && editingSlotId && (
+              <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-lg space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-blue-950 flex items-center gap-1.5">
+                    <Copy className="w-3.5 h-3.5 text-blue-800" />
+                    Nhân bản nhanh ca này sang Thứ khác (tự chọn phòng trống nếu trùng phòng):
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {DAYS.filter((d) => d.code !== slotDraft.day).map((d) => {
+                    const active = cloneTargetDays.includes(d.code);
+                    return (
+                      <button
+                        key={d.code}
+                        type="button"
+                        onClick={() =>
+                          setCloneTargetDays((prev) =>
+                            prev.includes(d.code) ? prev.filter((x) => x !== d.code) : [...prev, d.code],
+                          )
+                        }
+                        className={`min-h-[32px] px-2.5 py-1 rounded-md text-xs font-bold border cursor-pointer transition ${
+                          active
+                            ? 'bg-blue-900 text-white border-blue-900'
+                            : 'bg-white text-slate-700 border-slate-300 hover:border-blue-800'
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    disabled={cloningSlot || cloneTargetDays.length === 0}
+                    onClick={() => void handleCloneSlotToDays()}
+                    className="ml-auto min-h-[34px] px-3 py-1 rounded-lg bg-blue-900 text-white text-xs font-bold hover:bg-blue-800 disabled:opacity-45 whitespace-nowrap cursor-pointer"
+                  >
+                    {cloningSlot
+                      ? 'Đang nhân bản...'
+                      : `Nhân bản sang ${cloneTargetDays.length} Thứ`}
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
               {editorMode === 'EDIT' && editingSlotId ? (
                 <div className="flex items-center gap-2">
@@ -3348,6 +3442,18 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
         onDispatched={async () => {
           await onRefresh();
           setStatusMessage('Đã ghi nhận gửi Thời khóa biểu cá nhân hóa tới Phụ huynh / Học sinh / Giáo viên.');
+        }}
+      />
+
+      {/* 1-Click Conflict-Free Auto-Scheduler Modal */}
+      <TimetableAutoSchedulerModal
+        open={autoSchedulerOpen}
+        workspace={workspace}
+        defaultClass={classFilter !== 'Tất cả lớp' ? classFilter : undefined}
+        onClose={() => setAutoSchedulerOpen(false)}
+        onSuccess={async (msg) => {
+          await onRefresh();
+          setStatusMessage(msg);
         }}
       />
     </div>

@@ -13,10 +13,12 @@ import type {
   FamilyProfile,
   FanpagePost,
   FeedbackTicket,
+  HomeworkAssignment,
   MediaUploadResult,
   NationalExam,
   NotificationSystemConfig,
   PrintTemplate,
+  ProgressReport,
   PromoBanner,
   ReminderDispatchLog,
   ReusableContentBlock,
@@ -330,6 +332,8 @@ export interface WorkspacePayload {
   classCheckins: ClassCheckInRecord[];
   reminderDispatchLogs: ReminderDispatchLog[];
   printTemplates?: PrintTemplate[];
+  progressReports?: ProgressReport[];
+  homeworkAssignments?: HomeworkAssignment[];
   timetableUpdatedAt?: string;
   timetableVersion?: number;
   timetableChanges?: TimetableChangeEvent[];

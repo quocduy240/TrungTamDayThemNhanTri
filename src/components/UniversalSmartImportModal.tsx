@@ -1,20 +1,25 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
   Check,
   CheckCircle2,
   ClipboardPaste,
+  Copy,
   Download,
   FileSpreadsheet,
   FileText,
   FolderOpen,
+  MessageSquareText,
+  Mic,
+  MicOff,
   Plus,
   Sparkles,
   Trash2,
   Upload,
   UserPlus,
   X,
+  Zap,
 } from 'lucide-react';
 import { GoogleDrivePickerModal } from './GoogleDrivePickerModal';
 import type { SmartImportEntityType, TimetableSyncMode } from '../types';
@@ -40,6 +45,7 @@ import {
   normalizePeriodCode,
   normalizeShiftCode,
 } from '../lib/smartBulkOperations';
+import { parseSmartVietnameseFreeText } from '../lib/smartBatchEngine';
 
 interface UniversalSmartImportModalProps {
   open: boolean;
@@ -49,7 +55,28 @@ interface UniversalSmartImportModalProps {
   onSuccess: (summaryMessage: string) => Promise<void> | void;
 }
 
-type InputMode = 'SINGLE' | 'PASTE' | 'EXCEL' | 'AI_SCAN';
+type InputMode = 'SMART_TEXT' | 'SINGLE' | 'PASTE' | 'EXCEL' | 'AI_SCAN';
+
+const SMART_TEXT_SAMPLES: Record<SmartImportEntityType, string> = {
+  STUDENTS: [
+    'Nguyễn Minh An - 7A1 - PH Chị Lan 0912345678 - THCS Lý Thường Kiệt - bán trú, đưa đón',
+    'Trần Gia Bảo - 8A2 - Mẹ Hoa 0988777666 - bán trú',
+    'Lê Thảo Vy - 6A1 - Ba Tuấn 0909111222 - Toán, Tiếng Anh',
+  ].join('\n'),
+  TEACHERS: [
+    'Thầy Nguyễn Văn Hùng - dạy Toán, Vật Lý - khối 6-9 - CS1, CS2 - 0909123456 - 8 năm',
+    'Cô Lê Thị Mai - GV Trả bài nhiều môn - tiểu học & THCS - CS1 - 0918222333',
+  ].join('\n'),
+  TIMETABLE: [
+    'T2, T4, T6 chiều ca 1 7A1 Toán Cô Mẫn P1',
+    'T3, T5 tối ca 1 7A1 Trả bài Nhóm 1 Cô Tâm P2',
+    'T3, T5 tối ca 1 7A1 Trả bài Nhóm 2 Cô Thảo P3',
+  ].join('\n'),
+  SCORES: [
+    'Nguyễn Phúc Hòa - 6A1 - Toán - 1 tiết - 9.5',
+    'Trần Minh Anh - 7A1 - Tiếng Anh - giữa kỳ - 8.75',
+  ].join('\n'),
+};
 
 interface PreviewRow {
   _id: string;
@@ -135,7 +162,11 @@ export const UniversalSmartImportModal: React.FC<UniversalSmartImportModalProps>
   onClose,
   onSuccess,
 }) => {
-  const [mode, setMode] = useState<InputMode>('EXCEL');
+  const [mode, setMode] = useState<InputMode>('SMART_TEXT');
+  const [smartText, setSmartText] = useState('');
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [voiceInterim, setVoiceInterim] = useState('');
+  const speechRecRef = useRef<{ stop: () => void } | null>(null);
   const [singleForm, setSingleForm] = useState<Record<string, string>>(() =>
     makeEmptyRow(entityType, workspace),
   );
@@ -157,6 +188,18 @@ export const UniversalSmartImportModal: React.FC<UniversalSmartImportModalProps>
   const [drivePickerOpen, setDrivePickerOpen] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (speechRecRef.current) {
+        try {
+          speechRecRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, []);
 
   const schema = ENTITY_FIELD_SCHEMAS[entityType];
   const meta = ENTITY_META[entityType];
@@ -324,6 +367,103 @@ export const UniversalSmartImportModal: React.FC<UniversalSmartImportModalProps>
     await runAiSmartExtract({ rawText: compact }, `AI đọc cấu trúc bảng Excel (${spreadsheet.activeSheet})`);
   }
 
+  function handleParseSmartFreeText() {
+    setErrorMsg('');
+    setInfoMsg('');
+    if (!smartText.trim()) {
+      setErrorMsg('Vui lòng dán tin nhắn Zalo / ghi chú hoặc bấm nút Micro để đọc giọng nói tiếng Việt.');
+      return;
+    }
+    const res = parseSmartVietnameseFreeText(entityType, smartText, {
+      teachers: workspace.teachers,
+      rooms: workspace.rooms,
+      students: workspace.students,
+    });
+    if (res.rows.length === 0) {
+      setErrorMsg(
+        res.warnings[0] ||
+          'Chưa tách được dòng hợp lệ. Hãy bấm "Điền mẫu Zalo thử ngay" để xem cú pháp hoặc dùng nút "Nhờ AI đọc văn bản tự do".',
+      );
+      return;
+    }
+    loadRowsIntoPreview(res.rows, `tách siêu tốc từ tin nhắn / giọng nói (${res.recognizedLines} dòng gốc)`);
+    if (res.warnings.length > 0) {
+      setErrorMsg(`Lưu ý (${res.warnings.length} dòng chưa rõ): ${res.warnings.slice(0, 2).join(' · ')}`);
+    }
+  }
+
+  function toggleVoiceDictation() {
+    setErrorMsg('');
+    if (voiceListening && speechRecRef.current) {
+      try {
+        speechRecRef.current.stop();
+      } catch {
+        // ignore
+      }
+      setVoiceListening(false);
+      setVoiceInterim('');
+      return;
+    }
+    const SpeechRecCtor =
+      (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown })
+        .SpeechRecognition ||
+      (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown })
+        .webkitSpeechRecognition;
+
+    if (!SpeechRecCtor) {
+      setErrorMsg('Trình duyệt hiện tại chưa hỗ trợ nhận dạng giọng nói trực tiếp (hỗ trợ tốt trên Chrome, Edge, Safari mới). Bạn có thể dùng bàn phím giọng nói của điện thoại vào ô nhập liệu.');
+      return;
+    }
+
+    try {
+      const rec = new SpeechRecCtor() as {
+        lang: string;
+        continuous: boolean;
+        interimResults: boolean;
+        onresult: ((ev: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+        onerror: ((ev: { error?: string }) => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      rec.lang = 'vi-VN';
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.onresult = (event) => {
+        let finalChunk = '';
+        let interimChunk = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const transcript = event.results[i][0]?.transcript || '';
+          if (event.results[i].isFinal) {
+            finalChunk += transcript;
+          } else {
+            interimChunk += transcript;
+          }
+        }
+        setVoiceInterim(interimChunk.trim());
+        if (finalChunk.trim()) {
+          setSmartText((prev) => (prev.trim() ? `${prev.trim()}\n${finalChunk.trim()}` : finalChunk.trim()));
+        }
+      };
+      rec.onerror = (ev) => {
+        setVoiceListening(false);
+        setVoiceInterim('');
+        if (ev.error === 'not-allowed') {
+          setErrorMsg('Trình duyệt chưa cấp quyền Micro. Vui lòng bật quyền Micro cho trang web này.');
+        }
+      };
+      rec.onend = () => {
+        setVoiceListening(false);
+        setVoiceInterim('');
+      };
+      speechRecRef.current = rec;
+      rec.start();
+      setVoiceListening(true);
+    } catch {
+      setErrorMsg('Không thể khởi động Micro lúc này. Vui lòng kiểm tra quyền Micro trên thiết bị.');
+    }
+  }
+
   function handleParsePastedText() {
     setErrorMsg('');
     if (!pasteText.trim()) {
@@ -462,6 +602,21 @@ export const UniversalSmartImportModal: React.FC<UniversalSmartImportModalProps>
     setPreviewRows((prev) => prev.filter((r) => r._id !== rowId));
   }
 
+  function duplicateRow(rowId: string) {
+    setPreviewRows((prev) => {
+      const idx = prev.findIndex((r) => r._id === rowId);
+      if (idx < 0) return prev;
+      const copy: PreviewRow = {
+        _id: `row-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        _selected: true,
+        data: { ...prev[idx].data },
+      };
+      const next = [...prev];
+      next.splice(idx + 1, 0, copy);
+      return next;
+    });
+  }
+
   function addBlankPreviewRow() {
     setPreviewRows((prev) => [
       ...prev,
@@ -569,10 +724,11 @@ export const UniversalSmartImportModal: React.FC<UniversalSmartImportModalProps>
           <div className="flex flex-wrap gap-1.5">
             {(
               [
-                { id: 'SINGLE', label: '1. Nhập lẻ', icon: UserPlus },
-                { id: 'PASTE', label: '2. Dán bảng hàng loạt', icon: ClipboardPaste },
-                { id: 'EXCEL', label: '3. Import Excel / CSV thông minh', icon: FileSpreadsheet },
-                { id: 'AI_SCAN', label: '4. AI Camera / Ảnh / Word / PDF', icon: Sparkles },
+                { id: 'SMART_TEXT', label: '1. Dán Zalo / Giọng nói', icon: MessageSquareText },
+                { id: 'EXCEL', label: '2. Excel / CSV / Drive', icon: FileSpreadsheet },
+                { id: 'PASTE', label: '3. Dán bảng Sheets', icon: ClipboardPaste },
+                { id: 'AI_SCAN', label: '4. AI Camera / Word / PDF', icon: Sparkles },
+                { id: 'SINGLE', label: '5. Form nhập lẻ', icon: UserPlus },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -585,7 +741,7 @@ export const UniversalSmartImportModal: React.FC<UniversalSmartImportModalProps>
                     setMode(tab.id);
                     setErrorMsg('');
                   }}
-                  className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`min-h-[40px] px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     active
                       ? 'bg-blue-900 text-white'
                       : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -629,6 +785,82 @@ export const UniversalSmartImportModal: React.FC<UniversalSmartImportModalProps>
             <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 flex items-start gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
               <span className="flex-1">{infoMsg}</span>
+            </div>
+          )}
+
+          {/* MODE 0: SMART VIETNAMESE FREE-TEXT (ZALO / MESSENGER / VOICE DICTATION) */}
+          {mode === 'SMART_TEXT' && (
+            <div className="border border-blue-200 rounded-xl p-4 bg-blue-50/40 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-bold text-slate-950 flex items-center gap-1.5">
+                    <Zap className="w-4 h-4 text-amber-600" />
+                    Nhập siêu tốc từ tin nhắn Zalo, ghi chú tự do hoặc Giọng nói tiếng Việt
+                  </div>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Mỗi dòng 1 mục (tự động nhận diện Họ tên, Lớp, SĐT, Bán trú/Đưa đón, Cơ sở CS1/CS2, Thứ T2/T4/T6, Nhóm nhỏ Trả bài...). Tách cục bộ tức thì 0ms.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setSmartText(SMART_TEXT_SAMPLES[entityType])}
+                    className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:border-blue-800 hover:text-blue-900 whitespace-nowrap cursor-pointer"
+                  >
+                    Điền mẫu Zalo thử ngay
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleVoiceDictation}
+                    className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition ${
+                      voiceListening
+                        ? 'bg-rose-600 text-white animate-pulse'
+                        : 'border border-blue-300 bg-white text-blue-900 hover:bg-blue-50'
+                    }`}
+                  >
+                    {voiceListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                    {voiceListening ? 'Đang nghe... (Bấm dừng)' : 'Đọc giọng nói (VN)'}
+                  </button>
+                </div>
+              </div>
+
+              {voiceListening && (
+                <div className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2">
+                  <Mic className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Đang thu âm tiếng Việt... {voiceInterim ? <strong>"{voiceInterim}"</strong> : 'Hãy đọc rõ tên, lớp, SĐT hoặc lịch dạy.'}
+                  </span>
+                </div>
+              )}
+
+              <textarea
+                rows={5}
+                value={smartText}
+                onChange={(e) => setSmartText(e.target.value)}
+                placeholder={SMART_TEXT_SAMPLES[entityType]}
+                className="w-full p-3 text-xs sm:text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-900/20 leading-relaxed"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={loadingAi || !smartText.trim()}
+                  onClick={() => void runAiSmartExtract({ rawText: smartText }, 'Văn bản tự do / Zalo')}
+                  className="min-h-[40px] px-3.5 py-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-950 text-xs font-semibold hover:bg-amber-100 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {loadingAi ? 'AI đang đọc đoạn văn...' : 'Đoạn văn dài phức tạp? Nhờ Gemini AI tách'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleParseSmartFreeText}
+                  className="min-h-[42px] px-4 py-2 rounded-lg bg-blue-900 text-white text-xs font-bold hover:bg-blue-800 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Zap className="w-4 h-4" />
+                  Tách tự động siêu tốc vào Bảng duyệt
+                </button>
+              </div>
             </div>
           )}
 
@@ -1105,15 +1337,27 @@ export const UniversalSmartImportModal: React.FC<UniversalSmartImportModalProps>
                               </td>
                             );
                           })}
-                          <td className="p-1.5 text-center">
-                            <button
-                              type="button"
-                              onClick={() => removeRow(row._id)}
-                              className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                              aria-label="Xóa dòng"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                          <td className="p-1.5 text-center whitespace-nowrap">
+                            <div className="inline-flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() => duplicateRow(row._id)}
+                                className="p-1 text-slate-400 hover:text-blue-700 cursor-pointer"
+                                title="Nhân bản dòng này"
+                                aria-label="Nhân bản dòng"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeRow(row._id)}
+                                className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                                title="Xóa dòng"
+                                aria-label="Xóa dòng"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );

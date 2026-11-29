@@ -150,9 +150,25 @@ const TeacherSelfServiceHub = lazy(() =>
     default: m.TeacherSelfServiceHub,
   })),
 );
+const OperationsHubModule = lazy(() =>
+  import('./components/OperationsHubModule').then((m) => ({
+    default: m.OperationsHubModule,
+  })),
+);
+const PublicProgressReportView = lazy(() =>
+  import('./components/PublicReportAndReceiptView').then((m) => ({
+    default: m.PublicProgressReportView,
+  })),
+);
+const PublicReceiptVerifyView = lazy(() =>
+  import('./components/PublicReportAndReceiptView').then((m) => ({
+    default: m.PublicReceiptVerifyView,
+  })),
+);
 
 type CmsTab =
   | 'overview'
+  | 'operations'
   | 'teacher-portal'
   | 'system'
   | 'social'
@@ -205,10 +221,20 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState('');
   const toastTimerRef = useRef<number | null>(null);
 
-  // Dynamic QR landing token from URL (?qr=...)
+  // Dynamic QR, Electronic Progress Report (?report=...) & E-Receipt (?receipt=...) URL tokens
   const [activeQrToken, setActiveQrToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const raw = new URLSearchParams(window.location.search).get('qr');
+    return raw ? raw.trim() : null;
+  });
+  const [activeReportToken, setActiveReportToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('report');
+    return raw ? raw.trim() : null;
+  });
+  const [activeReceiptToken, setActiveReceiptToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('receipt');
     return raw ? raw.trim() : null;
   });
 
@@ -293,9 +319,13 @@ export default function App() {
 
   const handleExitQrView = useCallback(() => {
     setActiveQrToken(null);
+    setActiveReportToken(null);
+    setActiveReceiptToken(null);
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
       url.searchParams.delete('qr');
+      url.searchParams.delete('report');
+      url.searchParams.delete('receipt');
       window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
     }
   }, []);
@@ -1003,6 +1033,11 @@ export default function App() {
             ]
           : []),
         {
+          id: 'operations',
+          label: lang === 'vi' ? 'Sổ Liên Lạc & Tự động hóa' : 'Reports & Automation',
+          icon: <ShieldCheck className="w-4 h-4 shrink-0" />,
+        },
+        {
           id: 'timetable',
           label: lang === 'vi' ? 'Thời khóa biểu & Phòng học' : 'Timetable & Rooms',
           icon: <Calendar className="w-4 h-4 shrink-0" />,
@@ -1089,7 +1124,35 @@ export default function App() {
   const navItems = navGroups.flatMap((g) => g.items);
   const activeNavLabel = navItems.find((n) => n.id === activeTab)?.label || 'Tổng quan';
 
-  // Dynamic QR Student Card Landing View (?qr=<token>)
+  // Dynamic QR Student Card, Electronic Progress Report & E-Receipt Landing Views
+  if (activeReportToken) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-xs text-slate-500">
+            Đang tải Sổ Liên Lạc Điện Tử Nhân Trí...
+          </div>
+        }
+      >
+        <PublicProgressReportView token={activeReportToken} onExit={handleExitQrView} />
+      </Suspense>
+    );
+  }
+
+  if (activeReceiptToken) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-xs text-slate-500">
+            Đang xác thực Biên lai Điện tử Nhân Trí...
+          </div>
+        }
+      >
+        <PublicReceiptVerifyView token={activeReceiptToken} onExit={handleExitQrView} />
+      </Suspense>
+    );
+  }
+
   if (activeQrToken) {
     return (
       <Suspense
@@ -1432,6 +1495,9 @@ export default function App() {
                     onOpenNotificationPrefs={() => setShowNotifPrefsModal(true)}
                     onRefresh={refreshWorkspace}
                   />
+                )}
+                {activeTab === 'operations' && (
+                  <OperationsHubModule workspace={workspace} onRefresh={refreshWorkspace} />
                 )}
                 {activeTab === 'teacher-portal' && showTeacherPortalNav && (
                   <TeacherSelfServiceHub
