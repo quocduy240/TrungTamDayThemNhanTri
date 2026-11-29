@@ -47,22 +47,22 @@ const SUBJECT_PRESETS: {
 }[] = [
   {
     id: 'THCS',
-    label: 'Combo THCS (Toán·Văn·Anh + Trả bài 2 nhóm)',
+    label: 'Combo THCS (Toán·Văn·Anh + Trả bài 3 nhóm)',
     items: [
       { subject: 'Toán', slotsPerWeek: 2, slotType: 'MAIN' },
       { subject: 'Ngữ Văn', slotsPerWeek: 2, slotType: 'MAIN' },
       { subject: 'Tiếng Anh', slotsPerWeek: 2, slotType: 'MAIN' },
-      { subject: 'Trả bài & Kiểm tra soạn bài', slotsPerWeek: 2, slotType: 'TRA_BAI', tutorGroupsCount: 2 },
+      { subject: 'Trả bài & Kiểm tra soạn bài', slotsPerWeek: 2, slotType: 'TRA_BAI', tutorGroupsCount: 3 },
     ],
   },
   {
     id: 'CAP1',
-    label: 'Combo Tiểu học (Khối 1–5 · Toán·TV·Anh + Kèm 2 nhóm)',
+    label: 'Combo Tiểu học (Khối 1–5 · Toán·TV·Anh + Trả bài 3 nhóm)',
     items: [
       { subject: 'Toán', slotsPerWeek: 2, slotType: 'MAIN' },
       { subject: 'Tiếng Việt', slotsPerWeek: 2, slotType: 'MAIN' },
       { subject: 'Tiếng Anh', slotsPerWeek: 1, slotType: 'MAIN' },
-      { subject: 'Trả bài & Kiểm tra soạn bài', slotsPerWeek: 2, slotType: 'TRA_BAI', tutorGroupsCount: 2 },
+      { subject: 'Trả bài & Kiểm tra soạn bài', slotsPerWeek: 2, slotType: 'TRA_BAI', tutorGroupsCount: 3 },
     ],
   },
   {

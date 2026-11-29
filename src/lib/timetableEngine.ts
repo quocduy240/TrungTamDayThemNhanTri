@@ -238,6 +238,81 @@ export function isSmallGroupSlotType(slotType: TimetableSlot['slotType']): boole
   return slotType === 'TRA_BAI' || slotType === 'PHU_DAO' || slotType === 'BU_THE_DUC';
 }
 
+export type TimetableBoard = 'MAIN' | 'REVIEW';
+
+export function isMainTimetableSlot(slot: Pick<TimetableSlot, 'slotType'>): boolean {
+  return slot.slotType === 'MAIN';
+}
+
+export function isReviewTimetableSlot(slot: Pick<TimetableSlot, 'slotType'>): boolean {
+  return isSmallGroupSlotType(slot.slotType);
+}
+
+export const TUTOR_GROUP_MIN_SIZE = 6;
+export const TUTOR_GROUP_MAX_SIZE = 7;
+export const STANDARD_CLASS_SIZE_FOR_REVIEW = 20;
+
+/**
+ * Recommends number of parallel Review/Tutor groups targeting 6–7 students per group.
+ * Example: ~20 students -> 3 groups (7, 7, 6 students).
+ */
+export function recommendTutorGroupCount(activeStudentCount: number): number {
+  if (!Number.isFinite(activeStudentCount) || activeStudentCount <= 0) {
+    return 3; // Quy chuẩn lớp ~20 HS chia 3 nhóm (6–7 HS/nhóm)
+  }
+  if (activeStudentCount <= TUTOR_GROUP_MAX_SIZE) {
+    return 1;
+  }
+  return Math.max(2, Math.min(6, Math.ceil(activeStudentCount / TUTOR_GROUP_MAX_SIZE)));
+}
+
+export interface PartitionedStudentGroup {
+  groupIndex: number;
+  groupLabel: string;
+  studentIds: string[];
+  studentNames: string[];
+  estimatedSize: number;
+}
+
+/**
+ * Evenly partitions active students of a class into N disjoint groups (targeting 6–7 students each).
+ * If the class has no enrolled student records yet, calculates estimated sizes based on a 20-student standard class.
+ */
+export function partitionClassStudentsIntoGroups(
+  students: Student[],
+  centerClass: string,
+  groupCount: number,
+  groupPrefix = 'Nhóm',
+): PartitionedStudentGroup[] {
+  const safeCount = Math.max(1, Math.min(6, Math.floor(groupCount || 3)));
+  const activeClassStudents = students
+    .filter((s) => s.status !== 'PAUSED' && studentBelongsToClass(s, centerClass))
+    .sort((a, b) => a.fullName.localeCompare(b.fullName, 'vi'));
+
+  const totalActual = activeClassStudents.length;
+  const totalForEstimate = totalActual > 0 ? totalActual : STANDARD_CLASS_SIZE_FOR_REVIEW;
+  const baseSize = Math.floor(totalForEstimate / safeCount);
+  const remainder = totalForEstimate % safeCount;
+
+  const groups: PartitionedStudentGroup[] = [];
+  let cursor = 0;
+
+  for (let i = 0; i < safeCount; i++) {
+    const bucketSize = baseSize + (i < remainder ? 1 : 0);
+    const slice = totalActual > 0 ? activeClassStudents.slice(cursor, cursor + bucketSize) : [];
+    cursor += bucketSize;
+    groups.push({
+      groupIndex: i + 1,
+      groupLabel: `${groupPrefix} ${i + 1}`,
+      studentIds: slice.map((s) => s.id),
+      studentNames: slice.map((s) => s.fullName),
+      estimatedSize: totalActual > 0 ? slice.length : bucketSize,
+    });
+  }
+
+  return groups;
+}
+
 export function defaultTeacherAvailability(group: TeacherGroup): string[] {
   if (group === 'TUTOR_REVIEW') {
     return [...ALL_SHIFT_KEYS];
@@ -433,15 +508,24 @@ export function evaluateSlotConstraints(
         continue;
       }
 
-      // Case B: One is MAIN whole-class subject lesson, the other is a labeled small-group pull-out -> ALLOWED with advisory warning
+      // Case B: STRICT MUTUAL EXCLUSION between Main Timetable (GV Bộ môn) and Secondary Review Timetable (GV Trả kiểm bài)
+      // If a class is studying with a Subject Teacher in this shift, students CANNOT have a Review/Tutor session in the same shift — and vice versa!
       if (
-        (candidate.slotType === 'MAIN' && sIsSmallGroup && Boolean(sGroupNorm)) ||
-        (s.slotType === 'MAIN' && candIsSmallGroup && Boolean(candGroupNorm))
+        (candidate.slotType === 'MAIN' && sIsSmallGroup) ||
+        (s.slotType === 'MAIN' && candIsSmallGroup)
       ) {
-        const grpName = candIsSmallGroup ? candGroup : sGroup;
-        warnings.push(
-          `Lưu ý tách nhóm song song: Lớp ${candidate.centerClass} vừa có ca Chính khóa (${candidate.slotType === 'MAIN' ? candidate.subject : s.subject}) vừa có nhóm nhỏ "${grpName}" trong cùng ca.`,
-        );
+        hasNonRoomConflict = true;
+        if (!conflictingSlots.some((c) => c.id === s.id)) conflictingSlots.push(s);
+        if (candidate.slotType === 'MAIN') {
+          const grpInfo = sGroup ? ` (${sGroup})` : '';
+          hardConflicts.push(
+            `Xung đột TKB Chính ↔ TKB Phụ: Lớp ${candidate.centerClass} đang có lịch Trả kiểm bài${grpInfo} với ${s.teacherName} ở TKB Phụ trong ca này — học sinh không thể học GV Bộ môn cùng ca.`,
+          );
+        } else {
+          hardConflicts.push(
+            `Xung đột TKB Phụ ↔ TKB Chính: Lớp ${candidate.centerClass} đang học môn ${s.subject} với GV Bộ môn (${s.teacherName}) ở TKB Chính trong ca này — học sinh không thể tự học Trả kiểm bài cùng ca.`,
+          );
+        }
         continue;
       }
 
@@ -607,6 +691,12 @@ export function evaluateSlotConstraints(
           `Lưu ý chuyên môn: ${teacher.shortName} phụ trách môn ${getTeacherCoreSubjects(teacher).join(', ')}, khác môn "${candidate.subject}".`,
         );
       }
+    }
+
+    if (candIsSmallGroup && Array.isArray(candidate.studentIds) && candidate.studentIds.length > TUTOR_GROUP_MAX_SIZE) {
+      warnings.push(
+        `Sĩ số nhóm "${candGroup || 'Trả kiểm bài'}" đang là ${candidate.studentIds.length} HS (khuyến nghị ${TUTOR_GROUP_MIN_SIZE}–${TUTOR_GROUP_MAX_SIZE} HS/nhóm để GV Trả kiểm bài kèm sát).`,
+      );
     }
   }
 
@@ -1071,12 +1161,16 @@ export interface PlannedTutorGroupSlot {
   campus: CampusCode;
   subject: string;
   slotType: 'TRA_BAI' | 'PHU_DAO';
+  studentIds: string[];
+  studentNames: string[];
+  estimatedSize: number;
   reasons: string[];
   warnings: string[];
 }
 
 export interface ParallelTutorGroupPlan {
   planned: PlannedTutorGroupSlot[];
+  blockedByMainSlot?: TimetableSlot;
   shortageNote?: string;
 }
 
@@ -1088,26 +1182,63 @@ export function planParallelTutorGroups(
     centerClass: string;
     subject?: string;
     slotType?: 'TRA_BAI' | 'PHU_DAO';
-    groupCount: number;
+    groupCount?: number;
     preferredCampus?: CampusCode | 'ANY';
     groupPrefix?: string;
   },
   context: ConstraintContext,
 ): ParallelTutorGroupPlan {
-  const count = Math.max(1, Math.min(6, Math.floor(params.groupCount || 2)));
+  const activeClassStudents = context.students.filter(
+    (s) => s.status !== 'PAUSED' && studentBelongsToClass(s, params.centerClass),
+  );
+  const defaultCount = recommendTutorGroupCount(activeClassStudents.length);
+  const count = Math.max(1, Math.min(6, Math.floor(params.groupCount || defaultCount)));
   const slotType = params.slotType === 'PHU_DAO' ? 'PHU_DAO' : 'TRA_BAI';
-  const subject = (params.subject || 'Trả bài & Kiểm tra soạn bài (Hỗ trợ nhiều môn)').trim();
+  const subject = (params.subject || 'Trả bài & Kiểm tra soạn bài').trim();
   const prefix = (params.groupPrefix || 'Nhóm').trim();
   const preferredCampus = params.preferredCampus || 'ANY';
 
   const sameShiftSlots = context.timetable.filter(
     (s) => s.status !== 'OFF' && s.day === params.day && s.period === params.period && s.shift === params.shift,
   );
+
+  // Rule #4: Block strictly if this class (or any class sharing students with it) has a MAIN Subject slot in this shift
+  const mainClash = sameShiftSlots.find((s) => {
+    if (s.slotType !== 'MAIN') return false;
+    if (s.centerClass.trim().toLowerCase() === params.centerClass.trim().toLowerCase()) return true;
+    return classesShareStudents(params.centerClass, s.centerClass, context.students).length > 0;
+  });
+  if (mainClash) {
+    return {
+      planned: [],
+      blockedByMainSlot: mainClash,
+      shortageNote: `Không thể xếp Trả kiểm bài: Lớp ${params.centerClass} đang học môn ${mainClash.subject} với GV Bộ môn (${mainClash.teacherName}) ở TKB Chính trong ca ${dayLabel(params.day)} · ${shiftLabel(params.period, params.shift)}.`,
+    };
+  }
+
   const existingGroupsForClass = new Set(
     sameShiftSlots
       .filter((s) => s.centerClass.trim().toLowerCase() === params.centerClass.trim().toLowerCase())
       .map((s) => normalizeGroupLabel(s.groupLabel).toLowerCase())
       .filter(Boolean),
+  );
+
+  // Exclude students already assigned to an existing review group for this class in this shift
+  const alreadyAssignedIds = new Set(
+    sameShiftSlots
+      .filter((s) => s.centerClass.trim().toLowerCase() === params.centerClass.trim().toLowerCase())
+      .flatMap((s) => s.studentIds || []),
+  );
+  const unassignedStudents =
+    alreadyAssignedIds.size > 0
+      ? context.students.filter((st) => !alreadyAssignedIds.has(st.id))
+      : context.students;
+
+  const studentPartitions = partitionClassStudentsIntoGroups(
+    unassignedStudents,
+    params.centerClass,
+    count,
+    prefix,
   );
 
   const busyRooms = new Set(sameShiftSlots.map((s) => s.room.trim().toLowerCase()));
@@ -1135,10 +1266,10 @@ export function planParallelTutorGroups(
     context,
   ).filter((opt) => opt.canAssign);
 
-  // Prefer TUTOR_REVIEW or multiSubjectSupport teachers first, then any available teacher
+  // Strictly prioritize Nhóm 2 (TUTOR_REVIEW) teachers first, each group gets a DISTINCT teacher
   const prioritizedTeachers = [...rankedTeachers].sort((a, b) => {
-    const aTutor = a.teacher.teacherGroup === 'TUTOR_REVIEW' || teacherSupportsMultiSubject(a.teacher) ? 0 : 1;
-    const bTutor = b.teacher.teacherGroup === 'TUTOR_REVIEW' || teacherSupportsMultiSubject(b.teacher) ? 0 : 1;
+    const aTutor = a.teacher.teacherGroup === 'TUTOR_REVIEW' ? 0 : teacherSupportsMultiSubject(a.teacher) ? 1 : 2;
+    const bTutor = b.teacher.teacherGroup === 'TUTOR_REVIEW' ? 0 : teacherSupportsMultiSubject(b.teacher) ? 1 : 2;
     if (aTutor !== bTutor) return aTutor - bTutor;
     return b.score - a.score;
   });
@@ -1159,7 +1290,7 @@ export function planParallelTutorGroups(
     if (!nextRoom) break;
     const roomCampus = resolveCampusFromRoom(nextRoom);
 
-    // Pick best remaining teacher (preferring one matching roomCampus)
+    // Pick best remaining DISTINCT teacher (preferring one matching roomCampus)
     const nextTeacherOpt =
       prioritizedTeachers.find(
         (opt) => !usedTeacherIds.has(opt.teacher.id) && teacherMatchesCampus(opt.teacher, roomCampus),
@@ -1174,7 +1305,13 @@ export function planParallelTutorGroups(
     if (preferredCampus !== 'ANY' && roomCampus !== preferredCampus) {
       warnings.push(`Hết phòng trống tại ${preferredCampus}, tự chọn ${nextRoom.name} (${roomCampus}).`);
     }
+    if (nextTeacherOpt.teacher.teacherGroup !== 'TUTOR_REVIEW') {
+      warnings.push(
+        `Thiếu GV Trả kiểm bài (Nhóm 2) rảnh ca này — đang tạm ghép ${nextTeacherOpt.teacher.shortName} (GV Bộ môn).`,
+      );
+    }
 
+    const part = studentPartitions[i];
     planned.push({
       groupLabel,
       teacher: nextTeacherOpt.teacher,
@@ -1182,6 +1319,9 @@ export function planParallelTutorGroups(
       campus: roomCampus,
       subject,
       slotType,
+      studentIds: part ? part.studentIds : [],
+      studentNames: part ? part.studentNames : [],
+      estimatedSize: part ? part.estimatedSize : TUTOR_GROUP_MAX_SIZE,
       reasons: nextTeacherOpt.reasons,
       warnings,
     });
@@ -1191,7 +1331,7 @@ export function planParallelTutorGroups(
   if (planned.length < count) {
     const availRooms = freeRoomsPool.length;
     const availTeachers = prioritizedTeachers.length;
-    shortageNote = `Yêu cầu ${count} nhóm nhỏ nhưng ca này chỉ còn ${availTeachers} GV rảnh và ${availRooms} phòng trống — hệ thống đã ghép tối đa ${planned.length} nhóm khả dụng.`;
+    shortageNote = `Yêu cầu ${count} nhóm trả kiểm bài (6–7 HS/nhóm) nhưng ca này chỉ còn ${availTeachers} GV rảnh và ${availRooms} phòng trống — hệ thống đã ghép tối đa ${planned.length} nhóm khả dụng.`;
   }
 
   return { planned, shortageNote };

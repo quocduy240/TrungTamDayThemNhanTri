@@ -734,6 +734,7 @@ export function autoGenerateTimetableDraft(
                 timeRange: getTimeRangeForShift(cell.period, cell.shift),
                 centerClass,
                 groupLabel: p.groupLabel,
+                studentIds: p.studentIds.length > 0 ? p.studentIds : undefined,
                 subject: p.subject,
                 teacherId: p.teacher.id,
                 teacherName: p.teacher.shortName || p.teacher.name,
@@ -742,7 +743,7 @@ export function autoGenerateTimetableDraft(
                 campus: p.campus,
                 slotType: p.slotType,
                 status: 'SCHEDULED',
-                note: `Tự động xếp nhóm nhỏ (${p.groupLabel})`,
+                note: `Tự động xếp ${p.groupLabel} (${p.studentIds.length > 0 ? p.studentIds.length : p.estimatedSize} HS)`,
               };
               workingTimetable.push(newSlot);
               proposedSlots.push(newSlot);

@@ -108,14 +108,14 @@ function getSubjectTheme(slot: TimetableSlot): SubjectColorTheme {
       dotColor: 'bg-amber-500',
     };
   }
-  if (slot.slotType === 'TRA_BAI' || s.includes('trả bài') || s.includes('soạn bài')) {
+  if (slot.slotType === 'TRA_BAI' || slot.slotType === 'PHU_DAO' || s.includes('trả bài') || s.includes('soạn bài')) {
     return {
-      label: 'Trả bài / Soạn bài',
-      cardBg: 'bg-amber-50/80',
-      cardBorder: 'border-amber-300',
-      titleText: 'text-amber-950',
-      metaText: 'text-amber-800',
-      dotColor: 'bg-amber-500',
+      label: slot.slotType === 'PHU_DAO' ? 'TKB Phụ · Phụ đạo' : 'TKB Phụ · Trả kiểm bài',
+      cardBg: 'bg-teal-50/85',
+      cardBorder: 'border-teal-300',
+      titleText: 'text-teal-950',
+      metaText: 'text-teal-800',
+      dotColor: 'bg-teal-600',
     };
   }
   if (s.includes('anh') || s.includes('english') || s.includes('ielts')) {

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
+  BookOpenCheck,
   Building2,
   Calendar,
   CalendarOff,
@@ -54,6 +55,7 @@ import {
 } from '../lib/api';
 import {
   ALL_SHIFT_KEYS,
+  classesShareStudents,
   DAYS,
   dayLabel,
   evaluateMoveOrSwap,
@@ -61,6 +63,8 @@ import {
   findTeacherLeave,
   formatTeachableGrades,
   getTimeRangeForShift,
+  isMainTimetableSlot,
+  isReviewTimetableSlot,
   makeShiftKey,
   rankTeachersForSlot,
   resolveCampusFromRoom,
@@ -96,6 +100,7 @@ import { UniversalSmartImportModal } from './UniversalSmartImportModal';
 import { TimetablePdfDispatchModal } from './TimetablePdfDispatchModal';
 import { TimetableAutoSchedulerModal } from './TimetableAutoSchedulerModal';
 import { SubjectChecklistPicker } from './SubjectChecklistPicker';
+import { ReviewTimetableBoard } from './ReviewTimetableBoard';
 import { InlineErrorAlert } from './ContextualReloginBanner';
 import type { CrossNavIntent, QuickDrawerTarget } from './EntityQuickDrawer';
 
@@ -128,7 +133,7 @@ const CLASS_OPTIONS = [
   'Lớp 12',
 ];
 
-type SubTab = 'GRID' | 'SMART_ADVISOR' | 'SPECIAL_BLOCKS' | 'ROOMS' | 'TEACHERS' | 'LEAVES' | 'PERSONAL';
+type SubTab = 'GRID' | 'REVIEW_GRID' | 'SMART_ADVISOR' | 'SPECIAL_BLOCKS' | 'ROOMS' | 'TEACHERS' | 'LEAVES' | 'PERSONAL';
 
 interface SubstituteSuggestion {
   slot: TimetableSlot;
@@ -177,13 +182,13 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
   const [errorMessage, setErrorMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // Filters on Master Grid
+  // Filters on Master Grid & Review Grid
   const [classFilter, setClassFilter] = useState(initialClassFilter || 'Tất cả lớp');
   const [teacherFilter, setTeacherFilter] = useState(initialTeacherFilter || 'ALL');
-  const [groupFilter, setGroupFilter] = useState<'ALL' | TeacherGroup>('ALL');
   const [subjectFilter, setSubjectFilter] = useState<string>('ALL');
   const [campusFilter, setCampusFilter] = useState<'ALL' | CampusCode>('ALL');
   const [showHiddenLevels, setShowHiddenLevels] = useState(false);
+  const [reviewSplitModalSignal, setReviewSplitModalSignal] = useState(0);
 
   // Inline "+ Thêm môn học" right inside Modal 1 subject context
   const [showInlineNewSubject, setShowInlineNewSubject] = useState(false);
@@ -231,6 +236,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
     timeRange: string;
     centerClass: string;
     groupLabel: string;
+    studentIds?: string[];
     subject: string;
     teacherId: string;
     roomId: string;
@@ -245,6 +251,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
     timeRange: '07:15–08:45',
     centerClass: 'Lớp 6A1',
     groupLabel: '',
+    studentIds: undefined,
     subject: 'Toán',
     teacherId: workspace.teachers[0]?.id || '',
     roomId: workspace.rooms[0]?.id || 'room-1',
@@ -392,15 +399,26 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
     [workspace.subjectCatalog, workspace.teachers],
   );
 
+  const mainSlotsCount = useMemo(
+    () => workspace.timetable.filter((s) => s.status !== 'OFF' && isMainTimetableSlot(s)).length,
+    [workspace.timetable],
+  );
+  const reviewSlotsCount = useMemo(
+    () => workspace.timetable.filter((s) => s.status !== 'OFF' && isReviewTimetableSlot(s)).length,
+    [workspace.timetable],
+  );
+  const allReviewSlots = useMemo(
+    () => workspace.timetable.filter((s) => s.status !== 'OFF' && isReviewTimetableSlot(s)),
+    [workspace.timetable],
+  );
+
+  // TKB Chính (GV Bộ môn): strictly MAIN slots
   const filteredSlots = useMemo(() => {
     return workspace.timetable.filter((slot) => {
+      if (!isMainTimetableSlot(slot)) return false;
       if (enforceCmsLevelFilter && !isTimetableSlotPublished(slot, levelVis)) return false;
       if (classFilter !== 'Tất cả lớp' && slot.centerClass !== classFilter) return false;
       if (teacherFilter !== 'ALL' && slot.teacherId !== teacherFilter) return false;
-      if (groupFilter !== 'ALL') {
-        const t = teacherMap.get(slot.teacherId);
-        if (!t || t.teacherGroup !== groupFilter) return false;
-      }
       if (subjectFilter !== 'ALL' && !subjectsAreEquivalent(slot.subject, subjectFilter)) return false;
       if (campusFilter !== 'ALL') {
         const rm = workspace.rooms.find((r) => r.id === slot.roomId || r.name === slot.room);
@@ -416,10 +434,8 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
     levelVis,
     classFilter,
     teacherFilter,
-    groupFilter,
     subjectFilter,
     campusFilter,
-    teacherMap,
   ]);
 
   const draggedSlot = useMemo(
@@ -427,7 +443,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
     [draggedSlotId, workspace.timetable],
   );
 
-  // Live 5-layer constraint preview inside Block Inspector / Create Modal
+  // Live 6-layer constraint preview inside Block Inspector / Create Modal
   const draftConstraintResult = useMemo(() => {
     if (!editorMode || slotDraft.status === 'OFF') {
       return { valid: true, hardConflicts: [], warnings: [], suggestedFreeRooms: [], roomOnlyConflict: false };
@@ -441,6 +457,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
         shift: slotDraft.shift,
         centerClass: slotDraft.centerClass,
         groupLabel: slotDraft.groupLabel.trim() || undefined,
+        studentIds: slotDraft.studentIds,
         subject: slotDraft.subject,
         teacherId: slotDraft.teacherId,
         roomId: slotDraft.roomId,
@@ -587,9 +604,15 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
       return workspace.timetable.filter((s) => s.teacherId === targetTid && s.status !== 'OFF');
     }
     if (!selectedStudent) return [];
-    return workspace.timetable.filter(
-      (s) => s.status !== 'OFF' && studentBelongsToClass(selectedStudent, s.centerClass),
-    );
+    return workspace.timetable.filter((s) => {
+      if (s.status === 'OFF') return false;
+      if (!studentBelongsToClass(selectedStudent, s.centerClass)) return false;
+      // On TKB Phụ review groups with explicit 6-7 student rosters, show ONLY the student's assigned group!
+      if (Array.isArray(s.studentIds) && s.studentIds.length > 0) {
+        return s.studentIds.includes(selectedStudent.id);
+      }
+      return true;
+    });
   }, [personalPerspective, isTeacher, workspace.user.linkedTeacherId, personalTeacherId, selectedStudent, workspace.timetable]);
 
   function openCreateModal(preset?: {
@@ -607,6 +630,13 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
     const day = preset?.day || 'T2';
     const period = preset?.period || 'SANG';
     const shift = preset?.shift || 'CA_1';
+    const slotType = preset?.slotType || 'MAIN';
+    const defaultTeacher =
+      (preset?.teacherId ? workspace.teachers.find((t) => t.id === preset.teacherId) : undefined) ||
+      workspace.teachers.find((t) =>
+        slotType === 'MAIN' ? t.teacherGroup === 'SUBJECT' : t.teacherGroup === 'TUTOR_REVIEW',
+      ) ||
+      workspace.teachers[0];
     const activeRoom =
       workspace.rooms.find((r) => (preset?.roomId && r.id === preset.roomId) || (preset?.room && r.name === preset.room)) ||
       workspace.rooms.find((r) => r.active) ||
@@ -619,12 +649,17 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
       shift,
       timeRange: getTimeRangeForShift(period, shift),
       centerClass: preset?.centerClass || (classFilter !== 'Tất cả lớp' ? classFilter : 'Lớp 6A1'),
-      groupLabel: preset?.groupLabel || '',
-      subject: preset?.subject || 'Toán',
-      teacherId: preset?.teacherId || workspace.teachers[0]?.id || '',
+      groupLabel: preset?.groupLabel || (slotType !== 'MAIN' ? 'Nhóm 1' : ''),
+      studentIds: undefined,
+      subject:
+        preset?.subject ||
+        (slotType === 'MAIN'
+          ? (defaultTeacher && getTeacherCoreSubjects(defaultTeacher)[0]) || 'Toán'
+          : 'Trả bài & Kiểm tra soạn bài'),
+      teacherId: defaultTeacher?.id || '',
       roomId: activeRoom?.id || '',
       room: activeRoom?.name || 'Phòng 1',
-      slotType: preset?.slotType || 'MAIN',
+      slotType,
       status: 'SCHEDULED',
       note: '',
     });
@@ -642,6 +677,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
       timeRange: slot.timeRange || getTimeRangeForShift(slot.period, slot.shift),
       centerClass: slot.centerClass,
       groupLabel: slot.groupLabel || '',
+      studentIds: slot.studentIds,
       subject: slot.subject,
       teacherId: slot.teacherId,
       roomId: matchedRoom?.id || slot.roomId || '',
@@ -1232,13 +1268,20 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
     [workspace.timetableSpecialBlocks],
   );
 
-  const visibleTabs: { id: SubTab; label: string; icon: React.ReactNode; badge?: number }[] = [
+  const visibleTabs: { id: SubTab; label: string; icon: React.ReactNode; badge?: number; tone?: 'MAIN' | 'REVIEW' }[] = [
     ...(canEdit
       ? [
           {
             id: 'GRID' as SubTab,
-            label: 'Lưới Kéo-Thả TKB',
+            label: `TKB Chính (GV Bộ môn · ${mainSlotsCount})`,
             icon: <Calendar className="w-3.5 h-3.5" />,
+            tone: 'MAIN' as const,
+          },
+          {
+            id: 'REVIEW_GRID' as SubTab,
+            label: `TKB Phụ (Trả kiểm bài · ${reviewSlotsCount})`,
+            icon: <BookOpenCheck className="w-3.5 h-3.5" />,
+            tone: 'REVIEW' as const,
           },
           {
             id: 'SMART_ADVISOR' as SubTab,
@@ -1344,11 +1387,30 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => openCreateModal()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg whitespace-nowrap cursor-pointer"
+                onClick={() => {
+                  if (activeTab === 'REVIEW_GRID') {
+                    setReviewSplitModalSignal((n) => n + 1);
+                  } else {
+                    openCreateModal({ slotType: 'MAIN' });
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white rounded-lg whitespace-nowrap cursor-pointer ${
+                  activeTab === 'REVIEW_GRID'
+                    ? 'bg-teal-800 hover:bg-teal-700'
+                    : 'bg-blue-900 hover:bg-blue-800'
+                }`}
               >
-                <CalendarPlus className="w-4 h-4" />
-                <span>Thêm ca học mới</span>
+                {activeTab === 'REVIEW_GRID' ? (
+                  <>
+                    <Layers className="w-4 h-4" />
+                    <span>Chia nhóm Trả kiểm bài</span>
+                  </>
+                ) : (
+                  <>
+                    <CalendarPlus className="w-4 h-4" />
+                    <span>Thêm ca Chính khóa</span>
+                  </>
+                )}
               </button>
             </>
           )}
@@ -1357,33 +1419,40 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
 
       {/* Sub-Tabs */}
       <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 pb-3">
-        {visibleTabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => {
-              setActiveTab(tab.id);
-              setErrorMessage('');
-            }}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-              activeTab === tab.id
-                ? 'bg-blue-900 text-white'
-                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            {tab.icon}
-            <span>{tab.label}</span>
-            {tab.badge && (
-              <span
-                className={`ml-1 font-mono-num text-[11px] font-bold ${
-                  activeTab === tab.id ? 'text-amber-200' : 'text-red-700'
-                }`}
-              >
-                ({tab.badge})
-              </span>
-            )}
-          </button>
-        ))}
+        {visibleTabs.map((tab) => {
+          const isActive = activeTab === tab.id;
+          const isReviewTab = tab.tone === 'REVIEW';
+          const tabStyle = isActive
+            ? isReviewTab
+              ? 'bg-teal-800 text-white border border-teal-800'
+              : 'bg-blue-900 text-white border border-blue-900'
+            : isReviewTab
+              ? 'bg-teal-50/70 border border-teal-300 text-teal-950 hover:bg-teal-100/70'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50';
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setActiveTab(tab.id);
+                setErrorMessage('');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${tabStyle}`}
+            >
+              {tab.icon}
+              <span>{tab.label}</span>
+              {tab.badge && (
+                <span
+                  className={`ml-1 font-mono-num text-[11px] font-bold ${
+                    isActive ? 'text-amber-200' : 'text-red-700'
+                  }`}
+                >
+                  ({tab.badge})
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {/* Status / Error / Undo Banners */}
@@ -1489,10 +1558,31 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
       )}
 
       {/* ===================================================================== */}
-      {/* TAB 1: MASTER DRAG-AND-DROP GRID (SUPER_ADMIN / ADMIN / MANAGER)      */}
+      {/* TAB 1: TKB CHÍNH — GIÁO VIÊN BỘ MÔN (MAIN SUBJECT TIMETABLE)          */}
       {/* ===================================================================== */}
       {activeTab === 'GRID' && canEdit && (
         <div className="space-y-4">
+          {/* Main Timetable Identity Strip */}
+          <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-xs font-semibold text-blue-950">
+                <Calendar className="w-4 h-4 text-blue-800 shrink-0" />
+                <span>Thời khóa biểu Chính — Học chính môn (Nhóm 1: Giáo viên Bộ môn)</span>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Quản lý các ca học chính khóa (Toán, Vật Lý, Hóa Học, Tiếng Anh, Ngữ Văn, Sinh Học...). Tự động khóa chéo với TKB Phụ: lớp đang có nhóm Trả kiểm bài ca nào sẽ bị chặn xếp ca Bộ môn trùng ca đó.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('REVIEW_GRID')}
+              className="min-h-[38px] px-3.5 py-2 rounded-lg bg-teal-800 hover:bg-teal-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap self-start lg:self-center cursor-pointer"
+            >
+              <BookOpenCheck className="w-4 h-4" />
+              <span>Mở TKB Phụ · Trả kiểm bài ({reviewSlotsCount} nhóm)</span>
+            </button>
+          </div>
+
           {pendingLeavesCount > 0 && (
             <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs text-red-900">
               <div className="flex items-center gap-2">
@@ -1548,19 +1638,6 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
             )}
 
             <div className="flex items-center gap-2 text-xs">
-              <span className="font-medium text-slate-600">Nhóm GV:</span>
-              <select
-                value={groupFilter}
-                onChange={(e) => setGroupFilter(e.target.value as 'ALL' | TeacherGroup)}
-                className="h-8 px-2.5 border border-slate-300 rounded-lg text-slate-900 bg-white"
-              >
-                <option value="ALL">Tất cả 2 nhóm GV</option>
-                <option value="SUBJECT">Nhóm 1: GV Bộ môn</option>
-                <option value="TUTOR_REVIEW">Nhóm 2: GV Trả bài &amp; Kèm</option>
-              </select>
-            </div>
-
-            <div className="flex items-center gap-2 text-xs">
               <span className="font-medium text-slate-600">Môn học:</span>
               <select
                 value={subjectFilter}
@@ -1590,31 +1667,29 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
             </div>
 
             <div className="flex items-center gap-2 text-xs">
-              <span className="font-medium text-slate-600">Giáo viên:</span>
+              <span className="font-medium text-slate-600">GV Bộ môn:</span>
               <select
                 value={teacherFilter}
                 onChange={(e) => setTeacherFilter(e.target.value)}
                 className="h-8 px-2.5 border border-slate-300 rounded-lg text-slate-900 bg-white"
               >
-                <option value="ALL">Tất cả giáo viên</option>
-                {workspace.teachers.map((t) => {
-                  const core = getTeacherCoreSubjects(t);
-                  return (
-                    <option key={t.id} value={t.id}>
-                      {t.shortName} ·{' '}
-                      {t.teacherGroup === 'TUTOR_REVIEW'
-                        ? 'GV Trả bài'
-                        : core.length > 1
-                          ? `Đa môn (${core.join(', ')})`
-                          : core[0] || 'Bộ môn'}
-                    </option>
-                  );
-                })}
+                <option value="ALL">Tất cả GV Bộ môn</option>
+                {workspace.teachers
+                  .filter((t) => t.teacherGroup === 'SUBJECT')
+                  .map((t) => {
+                    const core = getTeacherCoreSubjects(t);
+                    return (
+                      <option key={t.id} value={t.id}>
+                        {t.shortName} ·{' '}
+                        {core.length > 1 ? `Đa môn (${core.join(', ')})` : core[0] || 'Bộ môn'}
+                      </option>
+                    );
+                  })}
               </select>
             </div>
 
             <div className="ml-auto flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
-              <span>Kéo block thả sang ô trống để dời · Thả đè để Hoán đổi 2 chiều · Nhấn block để sửa hoặc chia nhóm nhỏ</span>
+              <span>Kéo block sang ô trống để dời · Thả đè để Hoán đổi 2 chiều · Nhấn block để sửa</span>
             </div>
           </div>
 
@@ -1699,6 +1774,25 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                             ? 'bg-slate-50/40'
                             : '';
 
+                      const cellReviewSlotsInShift = allReviewSlots.filter(
+                        (s) =>
+                          s.period === row.period &&
+                          s.shift === row.shift &&
+                          s.day === day.code &&
+                          (enforceCmsLevelFilter ? isTimetableSlotPublished(s, levelVis) : true),
+                      );
+                      const reviewClassCounts = new Map<string, number>();
+                      for (const rs of cellReviewSlotsInShift) {
+                        reviewClassCounts.set(rs.centerClass, (reviewClassCounts.get(rs.centerClass) || 0) + 1);
+                      }
+                      const selectedClassBusyOnReview =
+                        classFilter !== 'Tất cả lớp' &&
+                        cellReviewSlotsInShift.some(
+                          (rs) =>
+                            rs.centerClass.trim().toLowerCase() === classFilter.trim().toLowerCase() ||
+                            classesShareStudents(classFilter, rs.centerClass, workspace.students).length > 0,
+                        );
+
                       return (
                         <td
                           key={day.code}
@@ -1732,6 +1826,20 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                                   : 'Thả để chuyển sang ca này'
                                 : cellEval.reasons[0]}
                             </div>
+                          )}
+
+                          {reviewClassCounts.size > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('REVIEW_GRID')}
+                              title="Bấm để xem các nhóm Trả kiểm bài trên TKB Phụ"
+                              className="w-full text-left px-1.5 py-1 rounded bg-teal-50/80 border border-teal-200/80 text-[10px] text-teal-900 hover:bg-teal-100/70 transition-colors cursor-pointer"
+                            >
+                              <span className="font-semibold">Bận TKB Phụ:</span>{' '}
+                              {Array.from(reviewClassCounts.entries())
+                                .map(([cls, cnt]) => `${cls} (${cnt} nhóm)`)
+                                .join(', ')}
+                            </button>
                           )}
 
                           {displayedSpecialBlocks.map((sb) => {
@@ -1949,13 +2057,13 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                             );
                           })}
 
-                          {cellSlots.length === 0 && displayedSpecialBlocks.length === 0 && !draggedSlot && (
+                          {cellSlots.length === 0 && displayedSpecialBlocks.length === 0 && !draggedSlot && !selectedClassBusyOnReview && (
                             <button
                               type="button"
-                              onClick={() => openCreateModal({ day: day.code, period: row.period, shift: row.shift })}
+                              onClick={() => openCreateModal({ day: day.code, period: row.period, shift: row.shift, slotType: 'MAIN' })}
                               className="w-full py-3 text-[11px] text-slate-400 hover:text-blue-900 hover:bg-blue-50/50 rounded-lg border border-dashed border-transparent hover:border-blue-300 transition-colors cursor-pointer"
                             >
-                              {day.code === 'T3' ? 'Nghỉ T3 · + Thêm' : '+ Thêm ca'}
+                              {day.code === 'T3' ? 'Nghỉ T3 · + Thêm ca Chính' : '+ Thêm ca Bộ môn'}
                             </button>
                           )}
                         </td>
@@ -1967,6 +2075,43 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
             </table>
           </div>
         </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 1B: TKB PHỤ — TRẢ KIỂM BÀI (SECONDARY REVIEW TIMETABLE)           */}
+      {/* ===================================================================== */}
+      {activeTab === 'REVIEW_GRID' && canEdit && (
+        <ReviewTimetableBoard
+          workspace={workspace}
+          engineCtx={engineCtx}
+          classOptions={CLASS_OPTIONS}
+          classFilter={classFilter}
+          setClassFilter={setClassFilter}
+          campusFilter={campusFilter}
+          setCampusFilter={setCampusFilter}
+          teacherFilter={teacherFilter}
+          setTeacherFilter={setTeacherFilter}
+          showHiddenLevels={showHiddenLevels}
+          setShowHiddenLevels={setShowHiddenLevels}
+          canEdit={canEdit}
+          draggedSlotId={draggedSlotId}
+          setDraggedSlotId={setDraggedSlotId}
+          hoverCellKey={hoverCellKey}
+          setHoverCellKey={setHoverCellKey}
+          hoverTargetSlotId={hoverTargetSlotId}
+          setHoverTargetSlotId={setHoverTargetSlotId}
+          onDropOnCell={handleDropOnCell}
+          onDropOnBlock={handleDropOnBlock}
+          onEditSlot={openEditModal}
+          onCreateSingleReviewSlot={(preset) => openCreateModal({ ...preset, slotType: preset.slotType || 'TRA_BAI' })}
+          onReviewLeave={handleReviewLeave}
+          onOpenSubstitute={handleOpenSubstitute}
+          onSwitchToMainGrid={() => setActiveTab('GRID')}
+          onRefresh={onRefresh}
+          onNotify={(msg) => setStatusMessage(msg)}
+          onError={(msg) => setErrorMessage(msg)}
+          openSplitModalSignal={reviewSplitModalSignal}
+        />
       )}
 
       {/* ===================================================================== */}
@@ -3512,12 +3657,25 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
               </div>
             </div>
 
-            {/* Live 5-Layer Conflict Result + Soft Warnings */}
+            {slotDraft.slotType !== 'MAIN' && Array.isArray(slotDraft.studentIds) && slotDraft.studentIds.length > 0 && (
+              <div className="p-3 rounded-lg bg-teal-50/70 border border-teal-200 text-xs text-teal-950 space-y-1">
+                <p className="font-bold">
+                  Danh sách học sinh thuộc {slotDraft.groupLabel || 'nhóm này'} ({slotDraft.studentIds.length} HS):
+                </p>
+                <p className="text-slate-700 leading-relaxed">
+                  {slotDraft.studentIds
+                    .map((id, idx) => `${idx + 1}. ${workspace.students.find((s) => s.id === id)?.fullName || id}`)
+                    .join('  ·  ')}
+                </p>
+              </div>
+            )}
+
+            {/* Live 6-Layer Conflict Result + Soft Warnings */}
             {!draftConstraintResult.valid ? (
               <div className="p-3.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800 space-y-2">
                 <p className="font-bold flex items-center gap-1.5">
                   <AlertTriangle className="w-4 h-4 shrink-0" />
-                  Phát hiện xung đột (5 lớp kiểm duyệt):
+                  Phát hiện xung đột (Kiểm duyệt chéo TKB Chính ↔ TKB Phụ &amp; 6 lớp ràng buộc):
                 </p>
                 {draftConstraintResult.hardConflicts.map((msg, i) => (
                   <p key={i}>• {msg}</p>

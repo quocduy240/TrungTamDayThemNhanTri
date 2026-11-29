@@ -63,12 +63,12 @@ export const SmartTimetableAdvisorPanel: React.FC<SmartTimetableAdvisorPanelProp
   const [selectedPeriod, setSelectedPeriod] = useState<SessionPeriod>('CHIEU');
   const [selectedShift, setSelectedShift] = useState<ShiftCode>('CA_1');
 
-  // Parallel Small-Group Tutor Split Builder state
+  // Parallel Small-Group Tutor Split Builder state (standard ~20 HS -> 3 groups of 6-7 HS)
   const [splitClass, setSplitClass] = useState<string>(classOptions[0] || 'Lớp 7A1');
-  const [splitCount, setSplitCount] = useState<number>(2);
+  const [splitCount, setSplitCount] = useState<number>(3);
   const [splitSlotType, setSplitSlotType] = useState<'TRA_BAI' | 'PHU_DAO'>('TRA_BAI');
   const [splitCampus, setSplitCampus] = useState<CampusCode | 'ANY'>('ANY');
-  const [splitSubject, setSplitSubject] = useState<string>('Trả bài & Kiểm tra soạn bài (Hỗ trợ nhiều môn)');
+  const [splitSubject, setSplitSubject] = useState<string>('Trả bài & Kiểm tra soạn bài');
   const [savingBatch, setSavingBatch] = useState(false);
   const [batchFeedback, setBatchFeedback] = useState('');
   const [batchError, setBatchError] = useState('');
@@ -123,6 +123,7 @@ export const SmartTimetableAdvisorPanel: React.FC<SmartTimetableAdvisorPanelProp
         shift: selectedShift,
         centerClass: splitClass,
         groupLabel: item.groupLabel,
+        studentIds: item.studentIds.length > 0 ? item.studentIds : undefined,
         subject: item.subject,
         teacherId: item.teacher.id,
         roomId: item.room.id,
@@ -452,7 +453,7 @@ export const SmartTimetableAdvisorPanel: React.FC<SmartTimetableAdvisorPanelProp
               <span>Chia nhóm nhỏ GV Trả bài &amp; Kiểm tra song song</span>
             </div>
             <p className="text-xs text-slate-600 mt-1">
-              Tách 1 lớp học thành <strong>2–4 nhóm nhỏ tự học song song</strong> cùng ca với các GV Trả bài rảnh ở nhiều phòng khác nhau (hỗ trợ nhiều môn, kiểm tra soạn bài, bổ túc).
+              Tách 1 lớp (~20 học sinh) thành <strong>3 nhóm nhỏ song song (6–7 HS/nhóm)</strong> trên <strong>TKB Phụ</strong>, mỗi nhóm 1 GV Trả kiểm bài khác nhau. Tự động chặn nếu lớp đang học GV Bộ môn ở TKB Chính cùng ca.
             </p>
           </div>
 
@@ -472,14 +473,14 @@ export const SmartTimetableAdvisorPanel: React.FC<SmartTimetableAdvisorPanelProp
               </select>
             </div>
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Số nhóm nhỏ song song</label>
+              <label className="block font-semibold text-slate-700 mb-1">Số nhóm (6–7 HS/nhóm)</label>
               <select
                 value={splitCount}
                 onChange={(e) => setSplitCount(Number(e.target.value))}
                 className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white tabular-nums"
               >
                 <option value={2}>2 nhóm song song</option>
-                <option value={3}>3 nhóm song song</option>
+                <option value={3}>3 nhóm song song (chuẩn ~20 HS)</option>
                 <option value={4}>4 nhóm song song</option>
               </select>
             </div>
@@ -524,28 +525,43 @@ export const SmartTimetableAdvisorPanel: React.FC<SmartTimetableAdvisorPanelProp
             </div>
 
             {parallelPlan.shortageNote && (
-              <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+              <div
+                className={`p-2.5 rounded-lg border text-[11px] flex items-start gap-2 ${
+                  parallelPlan.blockedByMainSlot
+                    ? 'bg-red-50 border-red-200 text-red-900'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                <AlertTriangle
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    parallelPlan.blockedByMainSlot ? 'text-red-700' : 'text-amber-700'
+                  }`}
+                />
                 <span>{parallelPlan.shortageNote}</span>
               </div>
             )}
 
             {parallelPlan.planned.length === 0 ? (
               <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-500">
-                Chưa tìm thấy cặp (GV rảnh + Phòng trống) cho ca này. Hãy chọn ca khác có màu xanh trên bảng trên hoặc thêm GV Trả bài.
+                {parallelPlan.blockedByMainSlot
+                  ? 'Hãy chọn ca khác không trùng lịch TKB Chính của lớp này.'
+                  : 'Chưa tìm thấy cặp (GV rảnh + Phòng trống) cho ca này. Hãy chọn ca khác có màu xanh trên bảng trên hoặc thêm GV Trả kiểm bài.'}
               </div>
             ) : (
               <div className="space-y-2">
                 {parallelPlan.planned.map((item) => (
                   <div
                     key={item.groupLabel}
-                    className="p-2.5 rounded-lg border border-emerald-200 bg-emerald-50/40 text-xs space-y-1"
+                    className="p-2.5 rounded-lg border border-teal-200 bg-teal-50/40 text-xs space-y-1"
                   >
                     <div className="flex items-center justify-between gap-2 font-bold text-slate-900">
                       <span>
-                        {splitClass} · {item.groupLabel}
+                        {splitClass} · {item.groupLabel}{' '}
+                        <span className="font-normal text-teal-800 tabular-nums">
+                          ({item.studentIds.length > 0 ? `${item.studentIds.length} HS` : `~${item.estimatedSize} HS`})
+                        </span>
                       </span>
-                      <span className="font-mono-num text-[11px] text-blue-900">
+                      <span className="font-mono-num text-[11px] text-teal-900">
                         {item.room.name} ({item.campus})
                       </span>
                     </div>

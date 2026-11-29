@@ -2550,8 +2550,11 @@ app.post('/api/v1/timetable/batch-groups', requireAuth(['MANAGER']), (req: Authe
     const period = item.period as SessionPeriod;
     const shift = item.shift as ShiftCode;
     const centerClass = String(item.centerClass || '').trim();
-    const subject = String(item.subject || 'Trả bài & Kiểm tra soạn bài (Hỗ trợ nhiều môn)').trim();
+    const subject = String(item.subject || 'Trả bài & Kiểm tra soạn bài').trim();
     const slotType = (item.slotType === 'PHU_DAO' ? 'PHU_DAO' : 'TRA_BAI') as TimetableSlot['slotType'];
+    const cleanedStudentIds: string[] | undefined = Array.isArray(item.studentIds)
+      ? Array.from(new Set<string>(item.studentIds.map((x: unknown) => String(x)).filter(Boolean))).slice(0, 60)
+      : undefined;
 
     if (!teacher || !day || !period || !shift || !centerClass || !roomName) {
       res.status(400).json({ error: `Nhóm #${i + 1} thiếu thông tin bắt buộc (giáo viên, phòng, ca học hoặc lớp).` });
@@ -2565,6 +2568,7 @@ app.post('/api/v1/timetable/batch-groups', requireAuth(['MANAGER']), (req: Authe
         shift,
         centerClass,
         groupLabel: cleanedGroup,
+        studentIds: cleanedStudentIds,
         subject,
         teacherId: teacher.id,
         room: roomName,
@@ -2597,6 +2601,7 @@ app.post('/api/v1/timetable/batch-groups', requireAuth(['MANAGER']), (req: Authe
       day,
       centerClass,
       groupLabel: cleanedGroup,
+      studentIds: cleanedStudentIds && cleanedStudentIds.length > 0 ? cleanedStudentIds : undefined,
       subject,
       teacherId: teacher.id,
       teacherName: teacher.shortName,
@@ -2605,7 +2610,9 @@ app.post('/api/v1/timetable/batch-groups', requireAuth(['MANAGER']), (req: Authe
       campus,
       slotType,
       status: 'SCHEDULED',
-      note: item.note ? String(item.note).trim().slice(0, 220) : `Chia ${rawSlots.length} nhóm nhỏ trả bài & kiểm tra song song`,
+      note: item.note
+        ? String(item.note).trim().slice(0, 220)
+        : `Chia ${rawSlots.length} nhóm Trả kiểm bài (${cleanedStudentIds?.length ? `${cleanedStudentIds.length} HS` : '6–7 HS/nhóm'})`,
     };
     staged.push(newSlot);
     workingTimetable.push(newSlot);
