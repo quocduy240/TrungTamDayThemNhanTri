@@ -11,6 +11,7 @@ import {
   StateConflictError,
   saveLocalMediaImage,
   readLocalMediaImage,
+  countLocalMediaImages,
 } from './server/db.ts';
 import { queryGdptGradebook } from './src/lib/gdptD1Repository.ts';
 import { FANPAGE_POSTS_FEED, OFFICIAL_FANPAGE_URL, REAL_CENTER_GALLERY } from './server/seedData.ts';
@@ -2656,8 +2657,9 @@ app.post('/api/v1/timetable/move-or-swap', requireAuth(['MANAGER']), (req, res) 
         restored.push(db.timetable[idx]);
       }
     }
-    saveDb(db);
-    res.json({ restored: true, slots: restored });
+    const nextVersion = saveDbWithConflictHandling(res, db, req);
+    if (nextVersion === null) return;
+    res.json({ restored: true, slots: restored, stateVersion: nextVersion });
     return;
   }
 
@@ -2725,12 +2727,14 @@ app.post('/api/v1/timetable/move-or-swap', requireAuth(['MANAGER']), (req, res) 
       after: slotToSnapshot(sourceSlot),
       affectedTeacherIds: [sourceSlot.teacherId, targetSlot.teacherId],
     });
-    saveDb(db);
+    const nextVersion = saveDbWithConflictHandling(res, db, req);
+    if (nextVersion === null) return;
     res.json({
       mode: 'SWAP',
       updatedSlots: [sourceSlot, targetSlot],
       previousSnapshots,
       warnings: evalRes.warnings,
+      stateVersion: nextVersion,
     });
     return;
   }
@@ -2764,13 +2768,15 @@ app.post('/api/v1/timetable/move-or-swap', requireAuth(['MANAGER']), (req, res) 
     affectedTeacherIds: [sourceSlot.teacherId],
   });
 
-  saveDb(db);
+  const nextVersion = saveDbWithConflictHandling(res, db, req);
+  if (nextVersion === null) return;
   res.json({
     mode: evalRes.mode,
     updatedSlots: [sourceSlot],
     previousSnapshots,
     autoRoom: evalRes.autoRoom,
     warnings: evalRes.warnings,
+    stateVersion: nextVersion,
   });
 });
 
@@ -2898,8 +2904,9 @@ app.delete('/api/v1/timetable/:id', requireAuth(['MANAGER']), (req, res) => {
       affectedTeacherIds: [target.teacherId],
     });
   }
-  saveDb(db);
-  res.json({ deleted: true });
+  const nextVersion = saveDbWithConflictHandling(res, db, req);
+  if (nextVersion === null) return;
+  res.json({ deleted: true, stateVersion: nextVersion });
 });
 
 app.get('/api/v1/timetable/student/:studentId/ics', requireAuth(), (req: AuthedRequest, res) => {
@@ -4826,6 +4833,31 @@ app.get('/api/v1/system/data-health', requireAuth(['MANAGER']), (_req, res) => {
   const db = loadDb();
   const report = auditDatabaseHealth(db);
   res.json({ report });
+});
+
+app.get('/api/v1/system/diagnostics', requireAuth(['ADMIN']), (_req, res) => {
+  const db = loadDb();
+  res.json({
+    runtime: 'NODE_EXPRESS',
+    stateVersion: db.stateVersion || 1,
+    storage: {
+      d1Bound: false,
+      d1GdptSummariesCount: 0,
+      r2Bound: false,
+      kvBound: false,
+      localUploadsCount: countLocalMediaImages(),
+    },
+    counts: {
+      students: db.students.length,
+      teachers: db.teachers.length,
+      rooms: db.rooms.length,
+      timetableSlots: db.timetable.length,
+      scores: db.scores.length,
+      tuition: db.tuition.length,
+      auditLogs: (db.auditLogs || []).length,
+    },
+    timestamp: new Date().toISOString(),
+  });
 });
 
 app.post('/api/v1/system/data-health/repair', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {

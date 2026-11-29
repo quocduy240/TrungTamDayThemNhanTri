@@ -71,6 +71,7 @@ import {
 } from './lib/api';
 import { buildWorkspaceIndexes } from './lib/workspaceIntegrity';
 import { FrontendPortal } from './components/FrontendPortal';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallPrompt';
 import type { StudentLoginResult } from './components/PortalAuthGates';
 import {
   ContextualReloginModal,
@@ -1219,6 +1220,7 @@ export default function App() {
                   <span>Frontend</span>
                 </button>
               </div>
+              <PWAInstallButton variant="sidebar" />
               <button
                 type="button"
                 onClick={handleLogout}
@@ -1320,6 +1322,7 @@ export default function App() {
                       <span>Frontend</span>
                     </button>
                   </div>
+                  <PWAInstallButton variant="sidebar" />
                   <button
                     type="button"
                     onClick={handleLogout}
@@ -1936,6 +1939,9 @@ export default function App() {
           />
         </Suspense>
       )}
+
+      {/* Offline Network Status Indicator */}
+      <OfflineIndicator />
 
       {/* Subtle Toast Confirmation */}
       {toastMessage && (

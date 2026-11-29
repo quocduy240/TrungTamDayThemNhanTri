@@ -63,6 +63,7 @@ import { BrandedPrintModal } from './BrandedPrintModal';
 import { ExamSmartWorkbench } from './ExamSmartWorkbench';
 import { InlineEditable } from './InlineEditable';
 import { ParentTimetableView } from './ParentTimetableView';
+import { PWAInstallButton } from './PWAInstallPrompt';
 import {
   ClassroomAuthGate,
   ParentAuthGate,
@@ -784,6 +785,8 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
 
           {/* Zone 3: ZPD Guide + Language + Gmail Sign-In / CMS Entry */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <PWAInstallButton variant="header" />
+
             <button
               type="button"
               onClick={() => setShowZpdManual(true)}

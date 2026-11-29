@@ -896,8 +896,196 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
         </div>
       </div>
 
-      {/* Students Table */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+      {/* Smartphone Stacked Student Cards (< 768px) */}
+      <div className="md:hidden space-y-3">
+        {filteredStudents.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-xl p-6 text-center text-xs text-slate-500">
+            Không có học sinh nào khớp với bộ lọc hiện tại.
+          </div>
+        ) : (
+          filteredStudents.map((st) => (
+            <div
+              key={`mob-st-${st.id}`}
+              className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 shadow-xs"
+            >
+              <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => onOpenDrawer?.({ type: 'STUDENT', id: st.id })}
+                  className="text-left min-w-0 flex-1 cursor-pointer"
+                >
+                  <div className="flex items-center gap-1.5 text-[11px] font-mono-num text-slate-500 flex-wrap">
+                    <span className="font-semibold text-slate-700">{st.code}</span>
+                    {st.parentLinkCode && (
+                      <>
+                        <span>·</span>
+                        <span className="font-semibold text-blue-900">Mã PH: {st.parentLinkCode}</span>
+                      </>
+                    )}
+                  </div>
+                  <p className="text-sm font-bold text-slate-950 mt-0.5 truncate">{st.fullName}</p>
+                  <p className="text-xs text-slate-500 truncate">
+                    {st.schoolClass} · {st.school}
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCrossNavigate?.({ tab: 'timetable', classFilter: st.centerClass })}
+                  className="shrink-0 text-right cursor-pointer"
+                >
+                  <p className="text-xs font-bold text-blue-950">{st.centerClass}</p>
+                  <p className="text-[11px] text-slate-500">{st.room}</p>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="bg-slate-50 rounded-lg p-2.5">
+                  <p className="text-[10px] uppercase font-semibold text-slate-500">Gói &amp; GVCN</p>
+                  <p className="font-semibold text-slate-800 mt-0.5">
+                    {st.packageType === 'ALL_IN_ONE'
+                      ? 'Trọn gói'
+                      : st.packageType === 'TUTORING'
+                        ? 'Dạy kèm'
+                        : 'Theo môn'}
+                    {st.hasBoarding ? ' · Bán trú' : ''}
+                    {st.hasShuttle ? ' · Đưa rước' : ''}
+                  </p>
+                  <p className="text-[11px] text-slate-500 truncate mt-0.5">{st.homeroomTeacher}</p>
+                </div>
+                <div className="bg-slate-50 rounded-lg p-2.5">
+                  <p className="text-[10px] uppercase font-semibold text-slate-500">Zalo Phụ huynh</p>
+                  <p className="font-semibold text-slate-800 mt-0.5 truncate">{st.parentName}</p>
+                  <p className="font-mono-num text-[11px] text-slate-600">{st.parentPhone}</p>
+                  <p
+                    className={`text-[10px] font-semibold mt-0.5 ${
+                      st.accessStatus === 'LOCKED'
+                        ? 'text-red-700'
+                        : st.accessStatus === 'PENDING_VERIFY'
+                          ? 'text-amber-700'
+                          : 'text-emerald-700'
+                    }`}
+                  >
+                    {st.accessStatus === 'LOCKED'
+                      ? 'Tạm khóa'
+                      : st.accessStatus === 'PENDING_VERIFY'
+                        ? 'Chờ xác minh'
+                        : 'Đang mở'}
+                    {isAdmin && st.accessPin ? ` · PIN ${st.accessPin}` : ''}
+                  </p>
+                </div>
+              </div>
+
+              {st.peConflictDay && (
+                <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                  Bù TD: Tối {st.peConflictDay} (17h30)
+                </p>
+              )}
+
+              {isStaff && (
+                <div className="space-y-2 pt-1">
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleQuickAttendance(st.id, 'PRESENT')}
+                      className="min-h-[40px] px-2 text-xs font-bold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg cursor-pointer"
+                    >
+                      Có mặt
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickAttendance(st.id, 'LATE')}
+                      className="min-h-[40px] px-2 text-xs font-bold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg cursor-pointer"
+                    >
+                      Trễ
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickAttendance(st.id, 'MAKEUP_EVENING')}
+                      className="min-h-[40px] px-2 text-xs font-bold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer"
+                    >
+                      Bù tối
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {onOpenDrawer && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenDrawer({ type: 'STUDENT', id: st.id })}
+                        className="min-h-[36px] inline-flex items-center gap-1 px-2.5 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg cursor-pointer"
+                      >
+                        <Pencil className="w-3 h-3 text-blue-900" />
+                        <span>Sửa</span>
+                      </button>
+                    )}
+                    {onCrossNavigate && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onCrossNavigate({ tab: 'timetable', classFilter: st.centerClass })}
+                          className="min-h-[36px] inline-flex items-center gap-1 px-2.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg cursor-pointer"
+                        >
+                          <Calendar className="w-3 h-3 text-blue-900" />
+                          <span>TKB</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onCrossNavigate({ tab: 'scores', studentId: st.id })}
+                          className="min-h-[36px] inline-flex items-center gap-1 px-2.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg cursor-pointer"
+                        >
+                          <BookOpen className="w-3 h-3 text-emerald-700" />
+                          <span>Điểm</span>
+                        </button>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => onCrossNavigate({ tab: 'tuition', studentId: st.id })}
+                            className="min-h-[36px] inline-flex items-center gap-1 px-2.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg cursor-pointer"
+                          >
+                            <CreditCard className="w-3 h-3 text-amber-700" />
+                            <span>HP</span>
+                          </button>
+                        )}
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setQrCardStudent(st)}
+                      className="min-h-[36px] inline-flex items-center gap-1 px-2.5 text-xs font-semibold text-blue-950 bg-blue-50 border border-blue-200 rounded-lg cursor-pointer"
+                    >
+                      <QrCode className="w-3 h-3 text-blue-900" />
+                      <span>QR</span>
+                    </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => openAccessModal(st)}
+                        className="min-h-[36px] inline-flex items-center gap-1 px-2.5 text-xs font-semibold text-slate-800 bg-slate-100 rounded-lg cursor-pointer"
+                      >
+                        <KeyRound className="w-3 h-3 text-blue-900" />
+                        <span>PIN</span>
+                      </button>
+                    )}
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setDeletingStudent(st)}
+                        className="min-h-[36px] inline-flex items-center gap-1 px-2.5 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Xóa</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Students Table (Desktop >= 768px) */}
+      <div className="hidden md:block bg-white border border-slate-200 rounded-xl overflow-x-auto">
         <table className="w-full min-w-[920px] text-left text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
             <tr>

@@ -293,4 +293,27 @@ export function readLocalMediaImage(
   return { buffer, mimeType };
 }
 
+export function countLocalMediaImages(): number {
+  if (!fs.existsSync(UPLOADS_DIR)) return 0;
+  let total = 0;
+  try {
+    for (const yearEntry of fs.readdirSync(UPLOADS_DIR, { withFileTypes: true })) {
+      if (!yearEntry.isDirectory() || !/^\d{4}$/.test(yearEntry.name)) continue;
+      const yearDir = path.resolve(UPLOADS_DIR, yearEntry.name);
+      for (const monthEntry of fs.readdirSync(yearDir, { withFileTypes: true })) {
+        if (!monthEntry.isDirectory() || !/^\d{2}$/.test(monthEntry.name)) continue;
+        const monthDir = path.resolve(yearDir, monthEntry.name);
+        for (const fileEntry of fs.readdirSync(monthDir, { withFileTypes: true })) {
+          if (fileEntry.isFile() && /\.(?:jpg|png|webp)$/i.test(fileEntry.name)) {
+            total += 1;
+          }
+        }
+      }
+    }
+  } catch {
+    return total;
+  }
+  return total;
+}
+
 export { CLOUDFLARE_D1_SCHEMA_SQL } from './schemaSql.ts';

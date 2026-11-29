@@ -3,6 +3,7 @@ import {
   Award,
   Check,
   CheckCircle2,
+  FileSpreadsheet,
   GraduationCap,
   RefreshCw,
   Save,
@@ -353,6 +354,83 @@ export const Gdpt2018BackendScorebookPanel: React.FC<Gdpt2018BackendScorebookPan
     ? normalizeGdptGradeLevel(selectedStudent.grade, selectedStudent.centerClass)
     : 6;
 
+  async function handleExportBulkExcel() {
+    if (!activeCurriculumItem || studentsInBulkScope.length === 0) return;
+    try {
+      const XLSX = await import('xlsx');
+      const isScore = activeCurriculumItem.evaluationType === 'SCORE';
+      const rows = studentsInBulkScope.map((st, idx) => {
+        const row = bulkDrafts[st.id];
+        const summary = row ? calculateSemesterSummary(row) : null;
+        const base: Record<string, string | number> = {
+          STT: idx + 1,
+          'Mã HS': st.code,
+          'Họ và tên': st.fullName,
+          'Lớp TT': st.centerClass,
+        };
+        if (isScore) {
+          for (let i = 0; i < activeCurriculumItem.requiredTxCount; i++) {
+            const val = row?.txScores[i];
+            base[`ĐĐGtx ${i + 1}`] = typeof val === 'number' ? val : '';
+          }
+          if (selectedGrade >= 10 && row?.hasStudyTopic) {
+            base['Chuyên đề HT'] = typeof row?.chuyenDeScore === 'number' ? row.chuyenDeScore : '';
+          }
+          base['ĐĐGgk (HS2)'] = typeof row?.gkScore === 'number' ? row.gkScore : '';
+          base['ĐĐGck (HS3)'] = typeof row?.ckScore === 'number' ? row.ckScore : '';
+          base[`ĐTBmhk${semester}`] =
+            typeof summary?.avgScore === 'number' ? summary.avgScore : '';
+        } else {
+          for (let i = 0; i < activeCurriculumItem.requiredTxCount; i++) {
+            const val = row?.txPass[i];
+            base[`ĐĐGtx ${i + 1}`] = val === 'DAT' ? 'Đạt' : val === 'CHUA_DAT' ? 'Chưa đạt' : '';
+          }
+          base['ĐĐGgk'] =
+            row?.gkPass === 'DAT' ? 'Đạt' : row?.gkPass === 'CHUA_DAT' ? 'Chưa đạt' : '';
+          base['ĐĐGck'] =
+            row?.ckPass === 'DAT' ? 'Đạt' : row?.ckPass === 'CHUA_DAT' ? 'Chưa đạt' : '';
+          base[`KQ HK${semester}`] =
+            summary?.passStatus === 'DAT'
+              ? 'Đạt'
+              : summary?.passStatus === 'CHUA_DAT'
+                ? 'Chưa đạt'
+                : '';
+        }
+        base['Nhận xét giáo viên'] = row?.teacherComment || '';
+        return base;
+      });
+
+      const ws = XLSX.utils.json_to_sheet(rows);
+      ws['!cols'] = [
+        { wch: 6 },
+        { wch: 15 },
+        { wch: 26 },
+        { wch: 12 },
+        { wch: 11 },
+        { wch: 11 },
+        { wch: 11 },
+        { wch: 11 },
+        { wch: 13 },
+        { wch: 13 },
+        { wch: 13 },
+        { wch: 30 },
+      ];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, `K${selectedGrade}_${activeCurriculumItem.subjectCode}_HK${semester}`);
+      const safeFile = `SoDiem_TT22_K${selectedGrade}_${activeCurriculumItem.subjectCode}_HK${semester}_${academicYear}.xlsx`;
+      XLSX.writeFile(wb, safeFile);
+      setNotice({
+        ok: true,
+        text: `Đã xuất file Excel chuẩn Thông tư 22: ${safeFile} (${rows.length} học sinh).`,
+      });
+    } catch (err) {
+      setNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Không thể xuất file Excel bảng điểm.',
+      });
+    }
+  }
+
   return (
     <div className="bg-white border-2 border-blue-900/15 rounded-2xl p-5 shadow-sm space-y-5">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-200 pb-4">
@@ -601,6 +679,15 @@ export const Gdpt2018BackendScorebookPanel: React.FC<Gdpt2018BackendScorebookPan
                     <span>Đặt nhanh Tất cả Đạt (Đ)</span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  disabled={studentsInBulkScope.length === 0}
+                  onClick={() => void handleExportBulkExcel()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-white text-blue-950 border border-blue-300 hover:bg-blue-50 disabled:opacity-50 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Xuất Excel TT22</span>
+                </button>
                 <button
                   type="button"
                   disabled={savingBulk || studentsInBulkScope.length === 0}

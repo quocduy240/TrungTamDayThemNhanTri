@@ -521,8 +521,111 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
         ))}
       </div>
 
-      {/* Tuition Table */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+      {/* Smartphone Stacked Tuition Cards (< 768px) */}
+      <div className="md:hidden space-y-3">
+        {filteredTuition.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-xl p-6 text-center text-xs text-slate-500">
+            Không có khoản học phí nào trong mục lọc này.
+          </div>
+        ) : (
+          filteredTuition.map((t) => {
+            const remaining = Math.max(0, t.totalAmount - t.paidAmount);
+            return (
+              <div
+                key={`mob-fee-${t.id}`}
+                className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 shadow-xs"
+              >
+                <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-slate-950 truncate">
+                      {t.studentName}{' '}
+                      <span className="font-normal text-slate-500">· {t.centerClass}</span>
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {t.monthLabel} · Hạn {t.dueDate}
+                    </p>
+                  </div>
+                  <div className="shrink-0 text-right text-[11px] font-bold">
+                    {t.status === 'PAID' && (
+                      <span className="text-emerald-700">Đã đóng ({t.paymentMethod})</span>
+                    )}
+                    {t.status === 'DUE_SOON' && <span className="text-amber-700">Sắp đến hạn</span>}
+                    {t.status === 'OVERDUE' && (
+                      <span className="text-red-700">Quá hạn ({t.remindersSent} lần)</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div className="bg-slate-50 rounded-lg p-2.5">
+                    <p className="text-[10px] uppercase font-semibold text-slate-500">Tổng phải thu</p>
+                    <p className="font-mono-num font-bold text-slate-900 mt-0.5">
+                      {formatVnd(t.totalAmount)}
+                    </p>
+                  </div>
+                  <div className="bg-emerald-50/70 rounded-lg p-2.5">
+                    <p className="text-[10px] uppercase font-semibold text-emerald-700">Đã đóng</p>
+                    <p className="font-mono-num font-bold text-emerald-800 mt-0.5">
+                      {formatVnd(t.paidAmount)}
+                    </p>
+                  </div>
+                  <div className="bg-red-50/70 rounded-lg p-2.5">
+                    <p className="text-[10px] uppercase font-semibold text-red-700">Còn thiếu</p>
+                    <p className="font-mono-num font-bold text-red-800 mt-0.5">
+                      {formatVnd(remaining)}
+                    </p>
+                  </div>
+                </div>
+
+                {t.discountAmount > 0 && (
+                  <p className="text-[11px] text-emerald-700 font-medium">
+                    Ưu đãi đã áp dụng: -{formatVnd(t.discountAmount)}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setPrintTuitionRecord(t)}
+                    className="min-h-[40px] flex-1 inline-flex items-center justify-center gap-1.5 px-3 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>{t.status === 'PAID' ? 'Biên nhận' : 'In phiếu'}</span>
+                  </button>
+                  {t.status !== 'PAID' ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setPayModal(t)}
+                        className="min-h-[40px] flex-1 inline-flex items-center justify-center gap-1.5 px-3 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer"
+                      >
+                        <CreditCard className="w-3.5 h-3.5" />
+                        <span>Thanh toán QR</span>
+                      </button>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          disabled={busyId === t.id}
+                          onClick={() => handleSendReminder(t)}
+                          className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg cursor-pointer"
+                        >
+                          <BellRing className="w-3.5 h-3.5" />
+                          <span>Nhắc Zalo</span>
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-xs text-slate-400 px-1">Xong {t.paidAt}</span>
+                  )}
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Tuition Table (Desktop >= 768px) */}
+      <div className="hidden md:block bg-white border border-slate-200 rounded-xl overflow-x-auto">
         <table className="w-full min-w-[920px] text-left text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
             <tr>

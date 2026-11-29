@@ -2762,6 +2762,12 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     const db = await loadState(env);
     const b = await readJson<Record<string, unknown>>();
 
+    const rawMoveVer = request.headers.get('x-expected-version') ?? b.expectedVersion;
+    const expectedMoveVersion =
+      rawMoveVer !== undefined && rawMoveVer !== null && rawMoveVer !== '' && Number.isInteger(Number(rawMoveVer)) && Number(rawMoveVer) > 0
+        ? Number(rawMoveVer)
+        : undefined;
+
     if (Array.isArray(b.restoreSlots) && b.restoreSlots.length > 0) {
       const restored: TimetableSlot[] = [];
       for (const snap of b.restoreSlots as TimetableSlot[]) {
@@ -2771,8 +2777,8 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
           restored.push(db.timetable[idx]);
         }
       }
-      await saveState(env, db);
-      return json({ restored: true, slots: restored });
+      const nextVersion = await saveState(env, db, expectedMoveVersion);
+      return json({ restored: true, slots: restored, stateVersion: nextVersion });
     }
 
     const sourceSlot = db.timetable.find((s) => s.id === b.slotId);
@@ -2831,8 +2837,8 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         affectedTeacherIds: [sourceSlot.teacherId, targetSlot.teacherId],
       });
 
-      await saveState(env, db);
-      return json({ mode: 'SWAP', updatedSlots: [sourceSlot, targetSlot], previousSnapshots, warnings: evalRes.warnings });
+      const nextVersion = await saveState(env, db, expectedMoveVersion);
+      return json({ mode: 'SWAP', updatedSlots: [sourceSlot, targetSlot], previousSnapshots, warnings: evalRes.warnings, stateVersion: nextVersion });
     }
 
     const beforeMove = slotToSnapshot(sourceSlot);
@@ -2861,8 +2867,8 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       after: slotToSnapshot(sourceSlot),
       affectedTeacherIds: [sourceSlot.teacherId],
     });
-    await saveState(env, db);
-    return json({ mode: evalRes.mode, updatedSlots: [sourceSlot], previousSnapshots, autoRoom: evalRes.autoRoom, warnings: evalRes.warnings });
+    const nextVersion = await saveState(env, db, expectedMoveVersion);
+    return json({ mode: evalRes.mode, updatedSlots: [sourceSlot], previousSnapshots, autoRoom: evalRes.autoRoom, warnings: evalRes.warnings, stateVersion: nextVersion });
   }
 
   if (method === 'POST' && pathname === '/api/v1/timetable') {
@@ -3160,8 +3166,13 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         affectedTeacherIds: [target.teacherId],
       });
     }
-    await saveState(env, db);
-    return json({ deleted: true });
+    const rawDelVer = request.headers.get('x-expected-version');
+    const expectedDelVersion =
+      rawDelVer && Number.isInteger(Number(rawDelVer)) && Number(rawDelVer) > 0
+        ? Number(rawDelVer)
+        : undefined;
+    const nextVersion = await saveState(env, db, expectedDelVersion);
+    return json({ deleted: true, stateVersion: nextVersion });
   }
 
   const icsMatch = pathname.match(/^\/api\/v1\/timetable\/student\/([^/]+)\/ics$/);
@@ -4934,6 +4945,42 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     if (denied) return denied;
     const db = await loadState(env);
     return json({ report: auditDatabaseHealth(db) });
+  }
+
+  if (method === 'GET' && pathname === '/api/v1/system/diagnostics') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    let d1GdptSummariesCount = 0;
+    if (env.DB) {
+      try {
+        const row = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM subject_summaries').first<{ cnt: number }>();
+        d1GdptSummariesCount = Number(row?.cnt || 0);
+      } catch {
+        d1GdptSummariesCount = 0;
+      }
+    }
+    return json({
+      runtime: 'CLOUDFLARE_WORKERS',
+      stateVersion: db.stateVersion || 1,
+      storage: {
+        d1Bound: Boolean(env.DB),
+        d1GdptSummariesCount,
+        r2Bound: Boolean(env.MEDIA_BUCKET),
+        kvBound: Boolean(env.NHANTRI_KV),
+        localUploadsCount: 0,
+      },
+      counts: {
+        students: db.students.length,
+        teachers: db.teachers.length,
+        rooms: db.rooms.length,
+        timetableSlots: db.timetable.length,
+        scores: db.scores.length,
+        tuition: db.tuition.length,
+        auditLogs: (db.auditLogs || []).length,
+      },
+      timestamp: new Date().toISOString(),
+    });
   }
 
   if (method === 'POST' && pathname === '/api/v1/system/data-health/repair') {

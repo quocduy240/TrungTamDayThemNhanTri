@@ -617,8 +617,115 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
         </div>
       </div>
 
-      {/* High-Density Teachers Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+      {/* Smartphone Stacked Teacher Cards (< 768px) */}
+      <div className="md:hidden space-y-3">
+        {filteredTeachers.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center text-xs text-slate-500">
+            Không tìm thấy giáo viên phù hợp với bộ lọc hiện tại.
+          </div>
+        ) : (
+          filteredTeachers.map((t) => {
+            const slots = indexes?.slotsByTeacherId.get(t.id) || [];
+            const assignedClasses = Array.from(new Set(slots.map((s) => s.centerClass))).sort();
+            const assignedStudents = indexes?.studentsByTeacherId.get(t.id) || [];
+            return (
+              <div
+                key={`mob-tch-${t.id}`}
+                className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-xs"
+              >
+                <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => onOpenDrawer({ type: 'TEACHER', id: t.id })}
+                    className="text-left min-w-0 flex-1 cursor-pointer"
+                  >
+                    <p className="text-sm font-bold text-slate-950 truncate">{t.name}</p>
+                    <p className="text-xs text-slate-500 mt-0.5 truncate">
+                      TKB: <span className="font-semibold text-slate-700">{t.shortName}</span> · {t.degree} ({t.experienceYears} năm)
+                    </p>
+                  </button>
+                  <span
+                    className={`shrink-0 text-[11px] font-bold ${
+                      t.status === 'ACTIVE' ? 'text-emerald-700' : 'text-amber-700'
+                    }`}
+                  >
+                    {t.status === 'ACTIVE' ? 'Đang dạy' : 'Nghỉ phép'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="bg-slate-50 rounded-lg p-2.5">
+                    <p className="text-[10px] uppercase font-semibold text-slate-500">Chuyên môn</p>
+                    <p className="font-bold text-[#1E3A8A] mt-0.5">
+                      {t.teacherGroup === 'TUTOR_REVIEW' ? 'GV Trả bài' : 'GV Bộ môn'}
+                    </p>
+                    <p className="text-[11px] text-slate-700 mt-0.5 line-clamp-2">
+                      {(t.subjects || []).join(', ')}
+                    </p>
+                    <p className="text-[10px] text-slate-500 mt-0.5 tabular-nums">
+                      {formatTeachableGrades(t.teachableGrades)}
+                    </p>
+                  </div>
+                  <div className="bg-slate-50 rounded-lg p-2.5">
+                    <p className="text-[10px] uppercase font-semibold text-slate-500">Liên hệ &amp; Ca</p>
+                    <p className="font-mono-num font-semibold text-slate-800 mt-0.5 truncate">
+                      {t.phone || 'Chưa cập nhật'}
+                    </p>
+                    <p className="text-[11px] font-semibold text-[#1E3A8A] mt-0.5 tabular-nums">
+                      {t.roomDefault} · {slots.length} ca/tuần
+                    </p>
+                    <p className="text-[10px] text-slate-500 truncate mt-0.5">
+                      {assignedClasses.length > 0
+                        ? `${assignedClasses.join(', ')}`
+                        : `Rảnh ${(t.availability || []).length}/36 ca`}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => onOpenDrawer({ type: 'TEACHER', id: t.id })}
+                    className="min-h-[38px] flex-1 inline-flex items-center justify-center gap-1 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>{canManage ? 'Sửa nhanh' : 'Chi tiết'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onCrossNavigate({ tab: 'timetable', teacherId: t.id })}
+                    className="min-h-[38px] inline-flex items-center justify-center gap-1 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                  >
+                    <Calendar className="w-3.5 h-3.5" />
+                    <span>Lịch dạy</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onCrossNavigate({ tab: 'students', teacherId: t.id })}
+                    className="min-h-[38px] inline-flex items-center justify-center gap-1 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                  >
+                    <GraduationCap className="w-3.5 h-3.5" />
+                    <span>HS ({assignedStudents.length})</span>
+                  </button>
+                  {canManage && (
+                    <button
+                      type="button"
+                      onClick={() => setDeletingTeacher(t)}
+                      className="min-h-[38px] inline-flex items-center justify-center gap-1 px-2.5 rounded-lg border border-rose-200 bg-rose-50 text-xs font-semibold text-rose-700 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Xóa</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* High-Density Teachers Table (Desktop >= 768px) */}
+      <div className="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>

@@ -4,6 +4,7 @@ import {
   Check,
   Database,
   Globe,
+  HardDrive,
   History,
   Lock,
   Pencil,
@@ -85,6 +86,30 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
   const [healthRepairing, setHealthRepairing] = useState(false);
   const [healthSummary, setHealthSummary] = useState<string[]>([]);
 
+  // Admin Storage & Runtime Diagnostics state
+  const [diagnostics, setDiagnostics] = useState<{
+    runtime: 'NODE_EXPRESS' | 'CLOUDFLARE_WORKERS';
+    stateVersion: number;
+    storage: {
+      d1Bound: boolean;
+      d1GdptSummariesCount: number;
+      r2Bound: boolean;
+      kvBound: boolean;
+      localUploadsCount: number;
+    };
+    counts: {
+      students: number;
+      teachers: number;
+      rooms: number;
+      timetableSlots: number;
+      scores: number;
+      tuition: number;
+      auditLogs: number;
+    };
+    timestamp: string;
+  } | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+
   // Editable courses state
   const [courseDrafts, setCourseDrafts] = useState<CoursePackage[]>(courses);
   const [savingCourseId, setSavingCourseId] = useState<string | null>(null);
@@ -110,6 +135,19 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
       setErrorMsg(err instanceof Error ? err.message : 'Không thể kiểm toán sức khỏe dữ liệu.');
     } finally {
       setHealthLoading(false);
+    }
+  }
+
+  async function handleLoadDiagnostics() {
+    setDiagLoading(true);
+    setErrorMsg('');
+    try {
+      const res = await apiRequest<NonNullable<typeof diagnostics>>('/api/v1/system/diagnostics');
+      setDiagnostics(res);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể tải thông số hạ tầng lưu trữ.');
+    } finally {
+      setDiagLoading(false);
     }
   }
 
@@ -1193,6 +1231,78 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
               </div>
             )}
           </div>
+
+          {/* SECTION 2.6: ADMIN STORAGE & RUNTIME DIAGNOSTICS (D1 / R2 / STATE VERSION) */}
+          {canManageOperationalRbac && (
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-950 flex items-center gap-2">
+                    <HardDrive className="w-4 h-4 text-blue-900" />
+                    <span>Chẩn đoán Hạ tầng Lưu trữ (D1 / R2 / Khóa phiên bản State)</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Kiểm tra phiên bản khóa ghi đồng thời (Optimistic Lock), trạng thái kết nối Cloudflare D1, kho ảnh R2/Local và tổng số bản ghi hệ thống.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleLoadDiagnostics()}
+                  disabled={diagLoading}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer whitespace-nowrap disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${diagLoading ? 'animate-spin' : ''}`} />
+                  <span>{diagLoading ? 'Đang kiểm tra...' : 'Tải thông số hạ tầng'}</span>
+                </button>
+              </div>
+
+              {diagnostics && (
+                <div className="space-y-3 pt-2 border-t border-slate-100">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                    <div className="p-3 rounded-lg border border-slate-200 bg-slate-50">
+                      <div className="text-slate-500">Môi trường chạy</div>
+                      <div className="font-mono-num font-bold text-blue-950 mt-1">
+                        {diagnostics.runtime === 'CLOUDFLARE_WORKERS'
+                          ? 'Cloudflare Workers'
+                          : 'Node Express'}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg border border-slate-200 bg-slate-50">
+                      <div className="text-slate-500">State Version Lock</div>
+                      <div className="font-mono-num text-base font-extrabold text-emerald-700 mt-0.5">
+                        v{diagnostics.stateVersion}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg border border-slate-200 bg-slate-50">
+                      <div className="text-slate-500">Cloudflare D1 / GDPT</div>
+                      <div className="font-mono-num font-bold text-slate-900 mt-1">
+                        {diagnostics.storage.d1Bound
+                          ? `D1 Bật · ${diagnostics.storage.d1GdptSummariesCount} tổng kết`
+                          : 'JSON Store cục bộ'}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg border border-slate-200 bg-slate-50">
+                      <div className="text-slate-500">Kho ảnh bài thi (R2/Local)</div>
+                      <div className="font-mono-num font-bold text-slate-900 mt-1">
+                        {diagnostics.storage.r2Bound
+                          ? 'Cloudflare R2 Sẵn sàng'
+                          : `Local: ${diagnostics.storage.localUploadsCount} ảnh`}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono-num text-slate-600">
+                    <span>HS: {diagnostics.counts.students}</span>
+                    <span>GV: {diagnostics.counts.teachers}</span>
+                    <span>Phòng: {diagnostics.counts.rooms}</span>
+                    <span>Ca TKB: {diagnostics.counts.timetableSlots}</span>
+                    <span>Bản ghi điểm: {diagnostics.counts.scores}</span>
+                    <span>Học phí: {diagnostics.counts.tuition}</span>
+                    <span>Audit: {diagnostics.counts.auditLogs}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* SECTION 3: ACCESS AUDIT LOGS */}
           <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
