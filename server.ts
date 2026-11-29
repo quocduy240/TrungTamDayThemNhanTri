@@ -39,6 +39,12 @@ import {
   generateSmartStudentCode,
 } from './src/lib/smartCodeAndQr.ts';
 import {
+  canonicalizeSubjectName,
+  DEFAULT_SUBJECT_CATALOG,
+  normalizeSubjectKey,
+  sanitizeSubjectCatalog,
+} from './src/lib/subjectCatalog.ts';
+import {
   buildUnlockedQrStudentData,
   bulkImportScores,
   bulkUpsertStudents,
@@ -471,6 +477,7 @@ app.get('/api/v1/bootstrap', (_req, res) => {
     },
     authPolicy: getPolicy(db),
     levelVisibility: levelVis,
+    subjectCatalog: sanitizeSubjectCatalog(db.subjectCatalog),
     socialChannels: (db.socialChannels || []).filter((c) => c.active),
     socialPosts: (db.socialPosts || []).filter((p) => p.visible),
     editorialArticles: (db.editorialArticles || []).filter((a) => a.status === 'PUBLISHED'),
@@ -1244,6 +1251,10 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
     notifications,
     authPolicy: getPolicy(db),
     levelVisibility: sanitizeLevelVisibility(db.levelVisibility),
+    subjectCatalog: sanitizeSubjectCatalog(db.subjectCatalog, [
+      ...db.teachers.flatMap((t) => (t.teacherGroup === 'SUBJECT' ? t.subjects || [] : [])),
+      ...db.timetable.filter((s) => s.slotType === 'MAIN').map((s) => s.subject),
+    ]),
     auditLogs: isAdminUser ? (db.auditLogs || []) : [],
     socialChannels: db.socialChannels || [],
     socialPosts: isManagerUser ? (db.socialPosts || []) : (db.socialPosts || []).filter((p) => p.visible),
@@ -1788,6 +1799,9 @@ app.post('/api/v1/teachers', requireAuth(['MANAGER']), (req: AuthedRequest, res)
     availability: Array.isArray(b.availability) && b.availability.length > 0 ? b.availability.map(String) : [...ALL_SHIFT_KEYS],
   };
   db.teachers.push(teacher);
+  if (group === 'SUBJECT') {
+    db.subjectCatalog = sanitizeSubjectCatalog(db.subjectCatalog, teacher.subjects);
+  }
   appendAuditLog(db, {
     actorEmail: req.user!.email,
     actorRole: req.user!.role,
@@ -1850,6 +1864,9 @@ app.patch('/api/v1/teachers/:id', requireAuth(['MANAGER']), (req: AuthedRequest,
   if (b.status === 'ACTIVE' || b.status === 'ON_LEAVE') teacher.status = b.status;
   if (Array.isArray(b.availability)) {
     teacher.availability = b.availability.map(String).filter((k: string) => ALL_SHIFT_KEYS.includes(k));
+  }
+  if (teacher.teacherGroup === 'SUBJECT') {
+    db.subjectCatalog = sanitizeSubjectCatalog(db.subjectCatalog, teacher.subjects);
   }
   const synced = cascadeSyncTeacherUpdate(db, teacher, oldName, oldShort);
   saveDb(db);
@@ -3655,6 +3672,63 @@ app.patch('/api/v1/system/level-visibility', requireAuth(['MANAGER']), (req: Aut
     summary: formatLevelVisibilitySummary(next),
     stateVersion: db.stateVersion || 1,
   });
+});
+
+app.get('/api/v1/system/subjects', requireAuth(['MANAGER', 'TEACHER']), (_req, res) => {
+  const db = loadDb();
+  const subjects = sanitizeSubjectCatalog(db.subjectCatalog, [
+    ...db.teachers.flatMap((t) => (t.teacherGroup === 'SUBJECT' ? t.subjects || [] : [])),
+    ...db.timetable.filter((s) => s.slotType === 'MAIN').map((s) => s.subject),
+  ]);
+  res.json({ subjects, stateVersion: db.stateVersion || 1 });
+});
+
+app.post('/api/v1/system/subjects', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const rawName = String(req.body?.name || '').trim();
+  if (rawName.length < 2 || rawName.length > 60) {
+    res.status(400).json({ error: 'Tên môn học cần từ 2 đến 60 ký tự.' });
+    return;
+  }
+  if (/[,;+]/.test(rawName)) {
+    res.status(400).json({ error: 'Vui lòng nhập từng môn học riêng lẻ (không gộp bằng dấu phẩy hoặc dấu +).' });
+    return;
+  }
+  const canonical = canonicalizeSubjectName(rawName);
+  const nextCatalog = sanitizeSubjectCatalog(db.subjectCatalog, [canonical]);
+  db.subjectCatalog = nextCatalog;
+  appendAuditLog(db, {
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'SUBJECT_CATALOG_ADD',
+    targetLabel: canonical,
+    detail: `Thêm môn học "${canonical}" vào danh mục môn học Trung tâm (tổng ${nextCatalog.length} môn).`,
+    status: 'UPDATED',
+  });
+  const expectedVer = Number(req.header('x-expected-version'));
+  saveDb(db, Number.isInteger(expectedVer) && expectedVer >= 1 ? expectedVer : undefined);
+  res.status(201).json({ subject: canonical, subjects: nextCatalog, stateVersion: db.stateVersion || 1 });
+});
+
+app.delete('/api/v1/system/subjects', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const rawName = String(req.body?.name || req.query?.name || '').trim();
+  const key = normalizeSubjectKey(rawName);
+  if (!key) {
+    res.status(400).json({ error: 'Thiếu tên môn học cần xóa.' });
+    return;
+  }
+  const isDefault = DEFAULT_SUBJECT_CATALOG.some((s) => normalizeSubjectKey(s) === key);
+  if (isDefault) {
+    res.status(400).json({ error: 'Không thể xóa môn học chuẩn mặc định của hệ thống.' });
+    return;
+  }
+  const current = sanitizeSubjectCatalog(db.subjectCatalog);
+  const next = current.filter((s) => normalizeSubjectKey(s) !== key);
+  db.subjectCatalog = next;
+  const expectedVer = Number(req.header('x-expected-version'));
+  saveDb(db, Number.isInteger(expectedVer) && expectedVer >= 1 ? expectedVer : undefined);
+  res.json({ subjects: next, stateVersion: db.stateVersion || 1 });
 });
 
 // ============================================================

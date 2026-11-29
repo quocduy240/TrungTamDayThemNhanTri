@@ -10,6 +10,13 @@ import type {
   TeacherLeave,
   TimetableSlot,
 } from '../types.ts';
+import {
+  canonicalizeSubjectName,
+  getTeacherCoreSubjects,
+  isMultiSubjectSpecialist,
+  subjectsAreEquivalent,
+  validateTeacherSlotSubject,
+} from './subjectCatalog.ts';
 
 export const MULTI_SUBJECT_SUPPORT_LABEL = 'Hỗ trợ nhiều môn';
 
@@ -208,13 +215,13 @@ export function teacherMatchesSubject(
 ): { exact: boolean; multiSupport: boolean } {
   if (!teacher) return { exact: false, multiSupport: false };
   const multiSupport = teacherSupportsMultiSubject(teacher);
-  const normSub = String(subject || '').trim().toLowerCase();
+  const normSub = canonicalizeSubjectName(subject).toLowerCase();
   if (!normSub) return { exact: false, multiSupport };
 
   const exact = (teacher.subjects || []).some((sub) => {
-    const s = sub.trim().toLowerCase();
+    const s = canonicalizeSubjectName(sub).toLowerCase();
     if (!s || s === MULTI_SUBJECT_SUPPORT_LABEL.toLowerCase()) return false;
-    return normSub.includes(s) || s.includes(normSub);
+    return subjectsAreEquivalent(sub, subject) || normSub.includes(s) || s.includes(normSub);
   });
 
   if (slotType !== 'MAIN' && (multiSupport || teacher.teacherGroup === 'TUTOR_REVIEW')) {
@@ -584,6 +591,22 @@ export function evaluateSlotConstraints(
       warnings.push(
         `Lưu ý khối lớp: ${teacher.shortName} đăng ký dạy ${formatTeachableGrades(teacher.teachableGrades)}, khác khối lớp ${candidate.centerClass}.`,
       );
+    }
+
+    if (candidate.slotType === 'MAIN' && teacher.teacherGroup === 'SUBJECT') {
+      const subjectCheck = validateTeacherSlotSubject(teacher, candidate.subject, candidate.slotType);
+      if (!subjectCheck.ok && subjectCheck.reason) {
+        hasNonRoomConflict = true;
+        hardConflicts.push(subjectCheck.reason);
+      } else if (
+        !isMultiSubjectSpecialist(teacher) &&
+        subjectCheck.availableSubjects.length > 0 &&
+        !teacherMatchesSubject(teacher, candidate.subject, 'MAIN').exact
+      ) {
+        warnings.push(
+          `Lưu ý chuyên môn: ${teacher.shortName} phụ trách môn ${getTeacherCoreSubjects(teacher).join(', ')}, khác môn "${candidate.subject}".`,
+        );
+      }
     }
   }
 

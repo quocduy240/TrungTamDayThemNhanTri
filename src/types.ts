@@ -877,6 +877,7 @@ export interface DatabaseState {
   timetableChanges?: TimetableChangeEvent[];
   authPolicy?: AuthPolicy;
   levelVisibility?: EducationLevelVisibilityConfig;
+  subjectCatalog?: string[];
   auditLogs?: AccessAuditLog[];
   adminPasscodeHash?: string;
   stateVersion?: number;

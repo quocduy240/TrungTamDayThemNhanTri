@@ -17,6 +17,10 @@ import type {
 } from '../types';
 import { apiRequest, type WorkspacePayload } from '../lib/api';
 import { DAYS, dayLabel, isSmallGroupSlotType, shiftLabel } from '../lib/timetableEngine';
+import {
+  sanitizeSubjectCatalog,
+  TUTOR_ACTIVITY_PRESETS,
+} from '../lib/subjectCatalog';
 import type {
   AutoScheduleDraftResult,
   AutoScheduleSubjectRequest,
@@ -85,6 +89,15 @@ export const TimetableAutoSchedulerModal: React.FC<TimetableAutoSchedulerModalPr
     workspace.timetable.forEach((t) => t.centerClass && set.add(t.centerClass));
     return Array.from(set).sort();
   }, [workspace.students, workspace.timetable]);
+
+  const catalogSubjects = useMemo(
+    () =>
+      sanitizeSubjectCatalog(
+        workspace.subjectCatalog,
+        workspace.teachers.flatMap((t) => (t.teacherGroup === 'SUBJECT' ? t.subjects : [])),
+      ),
+    [workspace.subjectCatalog, workspace.teachers],
+  );
 
   const [centerClass, setCenterClass] = useState(defaultClass || existingClasses[0] || 'Lớp 7A1');
   const [campus, setCampus] = useState<CampusCode | 'ANY'>('ANY');
@@ -367,9 +380,14 @@ export const TimetableAutoSchedulerModal: React.FC<TimetableAutoSchedulerModalPr
                   >
                     <input
                       type="text"
+                      list={smallGrp ? 'auto-sched-tutor-presets' : 'auto-sched-subjects'}
                       value={item.subject}
                       onChange={(e) => updateSubjectRow(idx, { subject: e.target.value })}
-                      placeholder="Tên môn (Toán, Ngữ Văn, Trả bài...)"
+                      placeholder={
+                        smallGrp
+                          ? 'VD: Trả bài & Kiểm tra soạn bài'
+                          : 'Chọn hoặc nhập môn học (Toán, Vật Lý...)'
+                      }
                       className="sm:col-span-3 min-h-[36px] px-2.5 py-1 bg-white border border-slate-300 rounded-lg text-xs font-semibold"
                     />
                     <select
@@ -454,6 +472,16 @@ export const TimetableAutoSchedulerModal: React.FC<TimetableAutoSchedulerModalPr
                   </div>
                 );
               })}
+              <datalist id="auto-sched-subjects">
+                {catalogSubjects.map((sub) => (
+                  <option key={sub} value={sub} />
+                ))}
+              </datalist>
+              <datalist id="auto-sched-tutor-presets">
+                {TUTOR_ACTIVITY_PRESETS.map((sub) => (
+                  <option key={sub} value={sub} />
+                ))}
+              </datalist>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

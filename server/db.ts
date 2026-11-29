@@ -16,6 +16,7 @@ import {
   ensureDefaultReusableBlocks,
 } from '../src/lib/contentStudioEngine.ts';
 import { sanitizeLevelVisibility } from '../src/lib/gradeLevelConfig.ts';
+import { sanitizeSubjectCatalog } from '../src/lib/subjectCatalog.ts';
 import { INITIAL_DB } from './seedData.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -168,6 +169,10 @@ function normalizeDbState(parsed: DatabaseState): DatabaseState {
       groupLabel: sl.groupLabel ? sl.groupLabel.trim() : undefined,
     };
   });
+  parsed.subjectCatalog = sanitizeSubjectCatalog(parsed.subjectCatalog, [
+    ...(parsed.teachers || []).flatMap((t) => (t.teacherGroup === 'SUBJECT' ? t.subjects || [] : [])),
+    ...(parsed.timetable || []).filter((s) => s.slotType === 'MAIN').map((s) => s.subject),
+  ]);
   const teacherByKey = new Map<string, string>();
   parsed.teachers.forEach((t) => {
     teacherByKey.set(normalizeLookupKey(t.name), t.id);

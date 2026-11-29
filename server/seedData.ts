@@ -1,6 +1,7 @@
 import type { DatabaseState, FanpagePost } from '../src/types.ts';
 import { DEFAULT_AUTH_POLICY } from '../src/lib/identityPolicy.ts';
 import { DEFAULT_LEVEL_VISIBILITY } from '../src/lib/gradeLevelConfig.ts';
+import { DEFAULT_SUBJECT_CATALOG } from '../src/lib/subjectCatalog.ts';
 
 export const OFFICIAL_FANPAGE_URL =
   'https://www.facebook.com/people/Trung-t%C3%A2m-d%E1%BA%A1y-th%C3%AAm-Nh%C3%A2n-Tr%C3%AD/61586568261774/';
@@ -618,6 +619,7 @@ export const INITIAL_DB: DatabaseState = {
   reminderDispatchLogs: [],
   authPolicy: { ...DEFAULT_AUTH_POLICY },
   levelVisibility: { ...DEFAULT_LEVEL_VISIBILITY },
+  subjectCatalog: [...DEFAULT_SUBJECT_CATALOG],
 
   auditLogs: [
     {

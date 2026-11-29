@@ -23,8 +23,10 @@ import {
   resolveCampusFromRoom,
   teacherSupportsMultiSubject,
 } from '../lib/timetableEngine';
+import { getTeacherCoreSubjects } from '../lib/subjectCatalog';
 import { normalizeLookupKey, type WorkspaceIndexes } from '../lib/workspaceIntegrity';
 import { InlineErrorAlert } from './ContextualReloginBanner';
+import { SubjectChecklistPicker } from './SubjectChecklistPicker';
 
 export type QuickDrawerTarget =
   | { type: 'STUDENT'; id: string }
@@ -120,7 +122,7 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
     name: '',
     shortName: '',
     teacherGroup: 'SUBJECT' as TeacherGroup,
-    subjects: '',
+    subjects: [] as string[],
     teachableGrades: [] as number[],
     campuses: ['CS1', 'CS2'] as CampusCode[],
     multiSubjectSupport: false,
@@ -161,7 +163,7 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
         name: teacher.name,
         shortName: teacher.shortName,
         teacherGroup: teacher.teacherGroup,
-        subjects: (teacher.subjects || []).join(', '),
+        subjects: getTeacherCoreSubjects(teacher),
         teachableGrades: Array.isArray(teacher.teachableGrades) ? [...teacher.teachableGrades] : [],
         campuses: Array.isArray(teacher.campuses) && teacher.campuses.length > 0 ? [...teacher.campuses] : ['CS1', 'CS2'],
         multiSubjectSupport: teacherSupportsMultiSubject(teacher),
@@ -270,10 +272,12 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
           name: teaForm.name,
           shortName: teaForm.shortName,
           teacherGroup: teaForm.teacherGroup,
-          subjects: teaForm.subjects
-            .split(/[,;]+/)
-            .map((s) => s.trim())
-            .filter(Boolean),
+          subjects:
+            teaForm.subjects.length > 0
+              ? teaForm.subjects
+              : teaForm.teacherGroup === 'TUTOR_REVIEW'
+                ? [MULTI_SUBJECT_SUPPORT_LABEL, 'Trả bài', 'Soạn bài']
+                : ['Toán'],
           teachableGrades: teaForm.teachableGrades,
           campuses: teaForm.campuses,
           multiSubjectSupport: teaForm.multiSubjectSupport,
@@ -761,23 +765,33 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
                   <select
                     disabled={!canEdit}
                     value={teaForm.teacherGroup}
-                    onChange={(e) =>
-                      setTeaForm({ ...teaForm, teacherGroup: e.target.value as TeacherGroup })
-                    }
+                    onChange={(e) => {
+                      const nextGroup = e.target.value as TeacherGroup;
+                      setTeaForm((prev) => ({
+                        ...prev,
+                        teacherGroup: nextGroup,
+                        multiSubjectSupport: nextGroup === 'TUTOR_REVIEW' ? true : prev.multiSubjectSupport,
+                      }));
+                    }}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
                   >
-                    <option value="SUBJECT">Giáo viên Bộ môn</option>
-                    <option value="TUTOR_REVIEW">Giáo viên Trả bài &amp; Kèm sát</option>
+                    <option value="SUBJECT">Nhóm 1: Giáo viên Bộ môn</option>
+                    <option value="TUTOR_REVIEW">Nhóm 2: Giáo viên Trả bài &amp; Kèm sát</option>
                   </select>
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Môn giảng dạy (phân cách dấu phẩy)</label>
-                  <input
-                    type="text"
-                    disabled={!canEdit}
+                  <SubjectChecklistPicker
+                    label={
+                      teaForm.teacherGroup === 'SUBJECT'
+                        ? 'Môn giảng dạy (Bảng check nhiều môn + Thêm môn mới)'
+                        : 'Môn thế mạnh hỗ trợ thêm (GV Trả bài)'
+                    }
                     value={teaForm.subjects}
-                    onChange={(e) => setTeaForm({ ...teaForm, subjects: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
+                    onChange={(nextSubjects) => setTeaForm((prev) => ({ ...prev, subjects: nextSubjects }))}
+                    catalog={workspace.subjectCatalog}
+                    onCatalogUpdated={() => void onSaved()}
+                    teacherGroup={teaForm.teacherGroup}
+                    disabled={!canEdit}
                   />
                 </div>
                 <div>
@@ -860,13 +874,39 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
                       Các khối lớp giảng dạy ({formatTeachableGrades(teaForm.teachableGrades)})
                     </span>
                     {canEdit && (
-                      <button
-                        type="button"
-                        onClick={() => setTeaForm((p) => ({ ...p, teachableGrades: [] }))}
-                        className="text-[11px] font-semibold text-[#1E3A8A] hover:underline"
-                      >
-                        Dạy mọi khối
-                      </button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setTeaForm((p) => ({ ...p, teachableGrades: [] }))}
+                          className="text-[11px] font-semibold text-[#1E3A8A] hover:underline cursor-pointer"
+                        >
+                          Mọi khối
+                        </button>
+                        <span className="text-slate-300">·</span>
+                        <button
+                          type="button"
+                          onClick={() => setTeaForm((p) => ({ ...p, teachableGrades: [1, 2, 3, 4, 5] }))}
+                          className="text-[11px] font-semibold text-slate-600 hover:text-[#1E3A8A] cursor-pointer"
+                        >
+                          Cấp 1 (1–5)
+                        </button>
+                        <span className="text-slate-300">·</span>
+                        <button
+                          type="button"
+                          onClick={() => setTeaForm((p) => ({ ...p, teachableGrades: [6, 7, 8, 9] }))}
+                          className="text-[11px] font-semibold text-slate-600 hover:text-[#1E3A8A] cursor-pointer"
+                        >
+                          Cấp 2
+                        </button>
+                        <span className="text-slate-300">·</span>
+                        <button
+                          type="button"
+                          onClick={() => setTeaForm((p) => ({ ...p, teachableGrades: [10, 11, 12] }))}
+                          className="text-[11px] font-semibold text-slate-600 hover:text-[#1E3A8A] cursor-pointer"
+                        >
+                          Cấp 3
+                        </button>
+                      </div>
                     )}
                   </div>
                   <div className="flex flex-wrap gap-1.5">

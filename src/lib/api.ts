@@ -304,6 +304,7 @@ export interface BootstrapPayload {
   };
   authPolicy?: AuthPolicy;
   levelVisibility?: EducationLevelVisibilityConfig;
+  subjectCatalog?: string[];
 }
 
 export interface WorkspacePayload {
@@ -341,6 +342,7 @@ export interface WorkspacePayload {
   timetableChanges?: TimetableChangeEvent[];
   authPolicy?: AuthPolicy;
   levelVisibility?: EducationLevelVisibilityConfig;
+  subjectCatalog?: string[];
   auditLogs?: AccessAuditLog[];
   stateVersion?: number;
 }

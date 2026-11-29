@@ -23,6 +23,12 @@ import {
   sanitizeLevelVisibility,
 } from '../src/lib/gradeLevelConfig.ts';
 import {
+  canonicalizeSubjectName,
+  DEFAULT_SUBJECT_CATALOG,
+  normalizeSubjectKey,
+  sanitizeSubjectCatalog,
+} from '../src/lib/subjectCatalog.ts';
+import {
   ALL_SHIFT_KEYS,
   evaluateMoveOrSwap,
   evaluateSlotConstraints,
@@ -625,6 +631,10 @@ function normalizeWorkerState(parsed: DatabaseState): DatabaseState {
     parsed.promoBanners = structuredClone(DEFAULT_PROMO_BANNERS);
   }
   parsed.levelVisibility = sanitizeLevelVisibility(parsed.levelVisibility);
+  parsed.subjectCatalog = sanitizeSubjectCatalog(parsed.subjectCatalog, [
+    ...(parsed.teachers || []).flatMap((t) => (t.teacherGroup === 'SUBJECT' ? t.subjects || [] : [])),
+    ...(parsed.timetable || []).filter((s) => s.slotType === 'MAIN').map((s) => s.subject),
+  ]);
   if (Array.isArray(parsed.courses)) {
     parsed.courses = parsed.courses.map((c) => {
       if (c.level === 'CAP_1' && !c.grades.includes('Lớp 1')) {
@@ -1080,6 +1090,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       },
       authPolicy: getPolicy(db),
       levelVisibility: levelVis,
+      subjectCatalog: sanitizeSubjectCatalog(db.subjectCatalog),
       socialChannels: (db.socialChannels || []).filter((c) => c.active),
       socialPosts: (db.socialPosts || []).filter((p) => p.visible),
       editorialArticles: (db.editorialArticles || []).filter((a) => a.status === 'PUBLISHED'),
@@ -1777,6 +1788,10 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       ),
       authPolicy: getPolicy(db),
       levelVisibility: sanitizeLevelVisibility(db.levelVisibility),
+      subjectCatalog: sanitizeSubjectCatalog(db.subjectCatalog, [
+        ...db.teachers.flatMap((t) => (t.teacherGroup === 'SUBJECT' ? t.subjects || [] : [])),
+        ...db.timetable.filter((s) => s.slotType === 'MAIN').map((s) => s.subject),
+      ]),
       auditLogs: isAdminUser ? (db.auditLogs || []) : [],
       socialChannels: db.socialChannels || [],
       socialPosts: isManagerUser ? (db.socialPosts || []) : (db.socialPosts || []).filter((p) => p.visible),
@@ -2164,6 +2179,63 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     });
   }
 
+  if (method === 'GET' && pathname === '/api/v1/system/subjects') {
+    const denied = requireRole(['MANAGER', 'TEACHER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const subjects = sanitizeSubjectCatalog(db.subjectCatalog, [
+      ...db.teachers.flatMap((t) => (t.teacherGroup === 'SUBJECT' ? t.subjects || [] : [])),
+      ...db.timetable.filter((s) => s.slotType === 'MAIN').map((s) => s.subject),
+    ]);
+    return json({ subjects, stateVersion: db.stateVersion || 1 });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/system/subjects') {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<{ name?: string }>();
+    const rawName = String(b.name || '').trim();
+    if (rawName.length < 2 || rawName.length > 60) {
+      return json({ error: 'Tên môn học cần từ 2 đến 60 ký tự.' }, 400);
+    }
+    if (/[,;+]/.test(rawName)) {
+      return json({ error: 'Vui lòng nhập từng môn học riêng lẻ (không gộp bằng dấu phẩy hoặc dấu +).' }, 400);
+    }
+    const canonical = canonicalizeSubjectName(rawName);
+    const nextCatalog = sanitizeSubjectCatalog(db.subjectCatalog, [canonical]);
+    db.subjectCatalog = nextCatalog;
+    appendAuditLog(db, {
+      actorEmail: user!.email,
+      actorRole: user!.role,
+      action: 'SUBJECT_CATALOG_ADD',
+      targetLabel: canonical,
+      detail: `Thêm môn học "${canonical}" vào danh mục môn học Trung tâm (tổng ${nextCatalog.length} môn).`,
+      status: 'UPDATED',
+    });
+    const expectedVer = Number(request.headers.get('x-expected-version'));
+    await saveState(env, db, Number.isInteger(expectedVer) && expectedVer >= 1 ? expectedVer : undefined);
+    return json({ subject: canonical, subjects: nextCatalog, stateVersion: db.stateVersion || 1 }, 201);
+  }
+
+  if (method === 'DELETE' && pathname === '/api/v1/system/subjects') {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<{ name?: string }>();
+    const rawName = String(b.name || url.searchParams.get('name') || '').trim();
+    const key = normalizeSubjectKey(rawName);
+    if (!key) return json({ error: 'Thiếu tên môn học cần xóa.' }, 400);
+    const isDefault = DEFAULT_SUBJECT_CATALOG.some((s) => normalizeSubjectKey(s) === key);
+    if (isDefault) return json({ error: 'Không thể xóa môn học chuẩn mặc định của hệ thống.' }, 400);
+    const current = sanitizeSubjectCatalog(db.subjectCatalog);
+    const next = current.filter((s) => normalizeSubjectKey(s) !== key);
+    db.subjectCatalog = next;
+    const expectedVer = Number(request.headers.get('x-expected-version'));
+    await saveState(env, db, Number.isInteger(expectedVer) && expectedVer >= 1 ? expectedVer : undefined);
+    return json({ subjects: next, stateVersion: db.stateVersion || 1 });
+  }
+
   if (method === 'POST' && pathname === '/api/v1/students/import') {
     const denied = requireRole(['MANAGER', 'TEACHER']);
     if (denied) return denied;
@@ -2331,6 +2403,9 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       availability: Array.isArray(b.availability) && b.availability.length > 0 ? b.availability.map(String) : [...ALL_SHIFT_KEYS],
     };
     db.teachers.push(teacher);
+    if (group === 'SUBJECT') {
+      db.subjectCatalog = sanitizeSubjectCatalog(db.subjectCatalog, teacher.subjects);
+    }
     await saveState(env, db);
     return json({ teacher }, 201);
   }
@@ -2555,6 +2630,9 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     if (b.status === 'ACTIVE' || b.status === 'ON_LEAVE') teacher.status = b.status;
     if (Array.isArray(b.availability)) {
       teacher.availability = b.availability.map(String).filter((k) => ALL_SHIFT_KEYS.includes(k));
+    }
+    if (teacher.teacherGroup === 'SUBJECT' && Array.isArray(teacher.subjects) && teacher.subjects.length > 0) {
+      db.subjectCatalog = sanitizeSubjectCatalog(db.subjectCatalog, teacher.subjects);
     }
     const synced = cascadeSyncTeacherUpdate(db, teacher, oldName, oldShort);
     await saveState(env, db);

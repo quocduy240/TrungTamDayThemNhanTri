@@ -73,6 +73,16 @@ import {
 } from '../lib/timetableEngine';
 import { isTimetableSlotPublished, sanitizeLevelVisibility } from '../lib/gradeLevelConfig';
 import {
+  canonicalizeSubjectName,
+  getTeacherCoreSubjects,
+  getTeacherSubjectWorkloadBreakdown,
+  isMultiSubjectSpecialist,
+  sanitizeSubjectCatalog,
+  subjectsAreEquivalent,
+  TUTOR_ACTIVITY_PRESETS,
+  validateTeacherSlotSubject,
+} from '../lib/subjectCatalog';
+import {
   SPECIAL_BLOCK_TYPE_LABELS,
   getSpecialBlockVisualStyle,
   resolveActiveSpecialBlocksForCell,
@@ -85,6 +95,7 @@ import { TimetableSpecialBlockStudio } from './TimetableSpecialBlockStudio';
 import { UniversalSmartImportModal } from './UniversalSmartImportModal';
 import { TimetablePdfDispatchModal } from './TimetablePdfDispatchModal';
 import { TimetableAutoSchedulerModal } from './TimetableAutoSchedulerModal';
+import { SubjectChecklistPicker } from './SubjectChecklistPicker';
 import { InlineErrorAlert } from './ContextualReloginBanner';
 import type { CrossNavIntent, QuickDrawerTarget } from './EntityQuickDrawer';
 
@@ -170,8 +181,14 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
   const [classFilter, setClassFilter] = useState(initialClassFilter || 'Tất cả lớp');
   const [teacherFilter, setTeacherFilter] = useState(initialTeacherFilter || 'ALL');
   const [groupFilter, setGroupFilter] = useState<'ALL' | TeacherGroup>('ALL');
+  const [subjectFilter, setSubjectFilter] = useState<string>('ALL');
   const [campusFilter, setCampusFilter] = useState<'ALL' | CampusCode>('ALL');
   const [showHiddenLevels, setShowHiddenLevels] = useState(false);
+
+  // Inline "+ Thêm môn học" right inside Modal 1 subject context
+  const [showInlineNewSubject, setShowInlineNewSubject] = useState(false);
+  const [inlineNewSubject, setInlineNewSubject] = useState('');
+  const [addingInlineSubject, setAddingInlineSubject] = useState(false);
 
   useEffect(() => {
     if (initialClassFilter) {
@@ -303,7 +320,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
     name: '',
     shortName: '',
     teacherGroup: 'SUBJECT' as TeacherGroup,
-    subjectsText: 'Toán',
+    subjects: ['Toán'] as string[],
     degree: 'Cử nhân Sư phạm',
     experienceYears: 5,
     phone: '',
@@ -366,6 +383,15 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
     [workspace.timetable, levelVis],
   );
 
+  const catalogSubjects = useMemo(
+    () =>
+      sanitizeSubjectCatalog(
+        workspace.subjectCatalog,
+        workspace.teachers.flatMap((t) => (t.teacherGroup === 'SUBJECT' ? t.subjects : [])),
+      ),
+    [workspace.subjectCatalog, workspace.teachers],
+  );
+
   const filteredSlots = useMemo(() => {
     return workspace.timetable.filter((slot) => {
       if (enforceCmsLevelFilter && !isTimetableSlotPublished(slot, levelVis)) return false;
@@ -375,6 +401,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
         const t = teacherMap.get(slot.teacherId);
         if (!t || t.teacherGroup !== groupFilter) return false;
       }
+      if (subjectFilter !== 'ALL' && !subjectsAreEquivalent(slot.subject, subjectFilter)) return false;
       if (campusFilter !== 'ALL') {
         const rm = workspace.rooms.find((r) => r.id === slot.roomId || r.name === slot.room);
         const slotCampus = slot.campus || resolveCampusFromRoom(rm, slot.room);
@@ -390,6 +417,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
     classFilter,
     teacherFilter,
     groupFilter,
+    subjectFilter,
     campusFilter,
     teacherMap,
   ]);
@@ -450,6 +478,91 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
       },
     );
   }, [editorMode, editingSlotId, slotDraft, engineCtx, workspace.rooms]);
+
+  const selectedSlotTeacher = useMemo(
+    () => (editorMode ? teacherMap.get(slotDraft.teacherId) || null : null),
+    [editorMode, teacherMap, slotDraft.teacherId],
+  );
+
+  const selectedTeacherCoreSubjects = useMemo(
+    () => (selectedSlotTeacher ? getTeacherCoreSubjects(selectedSlotTeacher) : []),
+    [selectedSlotTeacher],
+  );
+
+  const isSelectedTeacherMulti = useMemo(
+    () => Boolean(selectedSlotTeacher && isMultiSubjectSpecialist(selectedSlotTeacher)),
+    [selectedSlotTeacher],
+  );
+
+  const selectedTeacherSubjectLoads = useMemo(() => {
+    if (!selectedSlotTeacher) return new Map<string, number>();
+    const breakdown = getTeacherSubjectWorkloadBreakdown(selectedSlotTeacher.id, workspace.timetable);
+    const map = new Map<string, number>();
+    breakdown.forEach((b) => map.set(b.subject, b.count));
+    return map;
+  }, [selectedSlotTeacher, workspace.timetable]);
+
+  const slotSubjectValidation = useMemo(
+    () => validateTeacherSlotSubject(selectedSlotTeacher || undefined, slotDraft.subject, slotDraft.slotType),
+    [selectedSlotTeacher, slotDraft.subject, slotDraft.slotType],
+  );
+
+  async function handleAddInlineSubject() {
+    const canonical = canonicalizeSubjectName(inlineNewSubject);
+    if (canonical.length < 2) return;
+    setAddingInlineSubject(true);
+    setErrorMessage('');
+    try {
+      await apiRequest<{ subjects: string[]; added: string }>('/api/v1/system/subjects', {
+        method: 'POST',
+        body: JSON.stringify({ name: canonical }),
+      });
+      setSlotDraft((prev) => ({ ...prev, subject: canonical }));
+      setInlineNewSubject('');
+      setShowInlineNewSubject(false);
+      await onRefresh();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không thể thêm môn học mới.');
+    } finally {
+      setAddingInlineSubject(false);
+    }
+  }
+
+  function handleDraftTeacherChange(nextTeacherId: string) {
+    const nextTeacher = teacherMap.get(nextTeacherId);
+    if (!nextTeacher) {
+      setSlotDraft((prev) => ({ ...prev, teacherId: nextTeacherId }));
+      return;
+    }
+    setSlotDraft((prev) => {
+      if (nextTeacher.teacherGroup === 'SUBJECT') {
+        const core = getTeacherCoreSubjects(nextTeacher);
+        if (prev.slotType === 'MAIN' && core.length > 0) {
+          const alreadyMatches = core.some((s) => subjectsAreEquivalent(s, prev.subject));
+          if (!alreadyMatches) {
+            return {
+              ...prev,
+              teacherId: nextTeacherId,
+              subject: core[0],
+            };
+          }
+        }
+        return { ...prev, teacherId: nextTeacherId };
+      }
+      // Nhóm 2: GV Trả bài & Kèm sát
+      if (editorMode === 'CREATE' && prev.slotType === 'MAIN') {
+        const isSingleCoreAcademic = catalogSubjects.some((s) => subjectsAreEquivalent(s, prev.subject));
+        return {
+          ...prev,
+          teacherId: nextTeacherId,
+          slotType: 'TRA_BAI',
+          groupLabel: prev.groupLabel || 'Nhóm 1',
+          subject: isSingleCoreAcademic ? 'Trả bài & Kiểm tra soạn bài' : prev.subject,
+        };
+      }
+      return { ...prev, teacherId: nextTeacherId };
+    });
+  }
 
   const selectedTeacher = useMemo(() => {
     if (isTeacher && workspace.user.linkedTeacherId) {
@@ -801,7 +914,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
       name: '',
       shortName: '',
       teacherGroup: 'SUBJECT',
-      subjectsText: 'Toán',
+      subjects: ['Toán'],
       degree: 'Cử nhân Sư phạm',
       experienceYears: 5,
       phone: '',
@@ -818,7 +931,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
       name: t.name,
       shortName: t.shortName,
       teacherGroup: t.teacherGroup,
-      subjectsText: t.subjects.join(', '),
+      subjects: t.teacherGroup === 'TUTOR_REVIEW' ? ['Hỗ trợ nhiều môn'] : getTeacherCoreSubjects(t),
       degree: t.degree,
       experienceYears: t.experienceYears,
       phone: t.phone || '',
@@ -834,14 +947,18 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
     setBusy(true);
     setErrorMessage('');
     try {
+      const normalizedSubjects =
+        teacherDraft.teacherGroup === 'TUTOR_REVIEW'
+          ? ['Hỗ trợ nhiều môn']
+          : teacherDraft.subjects.length > 0
+            ? teacherDraft.subjects
+            : ['Toán'];
       const payload = {
         name: teacherDraft.name,
         shortName: teacherDraft.shortName || teacherDraft.name,
         teacherGroup: teacherDraft.teacherGroup,
-        subjects: teacherDraft.subjectsText
-          .split(/[,;]/)
-          .map((s) => s.trim())
-          .filter(Boolean),
+        subjects: normalizedSubjects,
+        multiSubjectSupport: teacherDraft.teacherGroup === 'TUTOR_REVIEW',
         degree: teacherDraft.degree,
         experienceYears: Number(teacherDraft.experienceYears) || 0,
         phone: teacherDraft.phone,
@@ -1437,9 +1554,25 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                 onChange={(e) => setGroupFilter(e.target.value as 'ALL' | TeacherGroup)}
                 className="h-8 px-2.5 border border-slate-300 rounded-lg text-slate-900 bg-white"
               >
-                <option value="ALL">Tất cả nhóm GV</option>
-                <option value="SUBJECT">Giáo viên bộ môn</option>
-                <option value="TUTOR_REVIEW">Giáo viên trả bài</option>
+                <option value="ALL">Tất cả 2 nhóm GV</option>
+                <option value="SUBJECT">Nhóm 1: GV Bộ môn</option>
+                <option value="TUTOR_REVIEW">Nhóm 2: GV Trả bài &amp; Kèm</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2 text-xs">
+              <span className="font-medium text-slate-600">Môn học:</span>
+              <select
+                value={subjectFilter}
+                onChange={(e) => setSubjectFilter(e.target.value)}
+                className="h-8 px-2.5 border border-slate-300 rounded-lg text-slate-900 bg-white"
+              >
+                <option value="ALL">Tất cả môn học</option>
+                {catalogSubjects.map((sub) => (
+                  <option key={sub} value={sub}>
+                    {sub}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -1464,11 +1597,19 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                 className="h-8 px-2.5 border border-slate-300 rounded-lg text-slate-900 bg-white"
               >
                 <option value="ALL">Tất cả giáo viên</option>
-                {workspace.teachers.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.shortName} · {t.teacherGroup === 'TUTOR_REVIEW' ? 'Trả bài' : t.subjects[0]}
-                  </option>
-                ))}
+                {workspace.teachers.map((t) => {
+                  const core = getTeacherCoreSubjects(t);
+                  return (
+                    <option key={t.id} value={t.id}>
+                      {t.shortName} ·{' '}
+                      {t.teacherGroup === 'TUTOR_REVIEW'
+                        ? 'GV Trả bài'
+                        : core.length > 1
+                          ? `Đa môn (${core.join(', ')})`
+                          : core[0] || 'Bộ môn'}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
@@ -1730,7 +1871,17 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                                   </span>
                                 </div>
 
-                                <p className="font-semibold text-slate-900 mt-0.5 leading-snug">{slot.subject}</p>
+                                <div className="flex items-center justify-between gap-1 mt-0.5">
+                                  <p className="font-semibold text-slate-900 leading-snug truncate">{slot.subject}</p>
+                                  {slot.slotType === 'MAIN' && teacherObj && isMultiSubjectSpecialist(teacherObj) && (
+                                    <span
+                                      title={`GV dạy nhiều môn (${getTeacherCoreSubjects(teacherObj).join(', ')}) — Ca này phân công dạy cụ thể môn ${slot.subject}`}
+                                      className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 text-[9px] font-bold shrink-0"
+                                    >
+                                      Môn ca
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="flex items-center justify-between gap-1 text-[11px] text-slate-600 mt-0.5">
                                   <span className="truncate">{slot.teacherName}</span>
                                   <span className="text-[10px] text-slate-500 shrink-0">
@@ -2109,24 +2260,47 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                   <label className="block font-medium text-slate-700 mb-1">Phân nhóm Giáo viên *</label>
                   <select
                     value={teacherDraft.teacherGroup}
-                    onChange={(e) =>
-                      setTeacherDraft({ ...teacherDraft, teacherGroup: e.target.value as TeacherGroup })
-                    }
+                    onChange={(e) => {
+                      const nextGroup = e.target.value as TeacherGroup;
+                      setTeacherDraft((prev) => ({
+                        ...prev,
+                        teacherGroup: nextGroup,
+                        subjects:
+                          nextGroup === 'TUTOR_REVIEW'
+                            ? ['Hỗ trợ nhiều môn']
+                            : prev.subjects.filter((s) => s !== 'Hỗ trợ nhiều môn').length > 0
+                              ? prev.subjects.filter((s) => s !== 'Hỗ trợ nhiều môn')
+                              : ['Toán'],
+                      }));
+                    }}
                     className="w-full h-9 px-3 border border-slate-300 rounded-lg bg-white"
                   >
-                    <option value="SUBJECT">Nhóm 2: Giáo viên bộ môn (Toán, Lý, Hóa, Anh...)</option>
-                    <option value="TUTOR_REVIEW">Nhóm 1: Giáo viên trả bài &amp; soạn bài (Mọi khối)</option>
+                    <option value="SUBJECT">Nhóm 1: Giáo viên Bộ môn (Toán, Lý, Hóa, Anh, Sinh, Văn...)</option>
+                    <option value="TUTOR_REVIEW">Nhóm 2: Giáo viên Trả bài &amp; Kèm sát (Hỗ trợ nhiều môn)</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block font-medium text-slate-700 mb-1">Môn phụ trách (cách nhau dấu phẩy)</label>
-                  <input
-                    type="text"
-                    value={teacherDraft.subjectsText}
-                    onChange={(e) => setTeacherDraft({ ...teacherDraft, subjectsText: e.target.value })}
-                    placeholder="Toán, Vật Lý"
-                    className="w-full h-9 px-3 border border-slate-300 rounded-lg"
-                  />
+                  <label className="block font-medium text-slate-700 mb-1">
+                    {teacherDraft.teacherGroup === 'SUBJECT'
+                      ? 'Môn học phụ trách (Bảng check & + Thêm môn) *'
+                      : 'Chế độ hỗ trợ'}
+                  </label>
+                  {teacherDraft.teacherGroup === 'SUBJECT' ? (
+                    <SubjectChecklistPicker
+                      catalog={catalogSubjects}
+                      value={teacherDraft.subjects}
+                      onChange={(next) => setTeacherDraft((prev) => ({ ...prev, subjects: next }))}
+                      teacherGroup={teacherDraft.teacherGroup}
+                      onCatalogUpdated={() => {
+                        void onRefresh();
+                      }}
+                      placeholder="Chọn các môn phụ trách..."
+                    />
+                  ) : (
+                    <div className="h-9 px-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center text-xs font-medium">
+                      Hỗ trợ nhiều môn (Trả bài · Kèm sát)
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">Số điện thoại</label>
@@ -3019,14 +3193,97 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
               </div>
 
               <div>
-                <label className="block font-medium text-slate-700 mb-1">Môn học / Nội dung *</label>
-                <input
+                <div className="flex items-center justify-between gap-1 mb-1">
+                  <label className="font-medium text-slate-700">Môn học / Nội dung *</label>
+                  {slotDraft.slotType === 'MAIN' && canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => setShowInlineNewSubject((v) => !v)}
+                      className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-blue-800 hover:text-blue-950 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Thêm môn</span>
+                    </button>
+                  )}
+                </div>
+                <select
                   required
-                  type="text"
                   value={slotDraft.subject}
-                  onChange={(e) => setSlotDraft({ ...slotDraft, subject: e.target.value })}
-                  className="w-full h-9 px-2.5 border border-slate-300 rounded-lg"
-                />
+                  onChange={(e) => {
+                    if (e.target.value === '__ADD_NEW_SUBJECT__') {
+                      setShowInlineNewSubject(true);
+                      return;
+                    }
+                    setSlotDraft({ ...slotDraft, subject: e.target.value });
+                  }}
+                  className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-medium text-slate-900"
+                >
+                  {slotDraft.subject &&
+                    !catalogSubjects.includes(slotDraft.subject) &&
+                    !TUTOR_ACTIVITY_PRESETS.includes(slotDraft.subject) && (
+                      <option value={slotDraft.subject}>{slotDraft.subject}</option>
+                    )}
+
+                  {slotDraft.slotType === 'MAIN' && selectedTeacherCoreSubjects.length > 0 && (
+                    <optgroup label={`★ Môn chuyên môn của ${selectedSlotTeacher?.shortName || 'GV'}`}>
+                      {selectedTeacherCoreSubjects.map((sub) => (
+                        <option key={`spec-${sub}`} value={sub}>
+                          {sub} ({selectedTeacherSubjectLoads.get(sub) || 0} ca/tuần)
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+
+                  {slotDraft.slotType !== 'MAIN' && (
+                    <optgroup label="Hoạt động Trả bài · Phụ đạo">
+                      {TUTOR_ACTIVITY_PRESETS.map((act) => (
+                        <option key={`act-${act}`} value={act}>
+                          {act}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+
+                  <optgroup label="Danh mục Môn học Trung tâm">
+                    {catalogSubjects
+                      .filter(
+                        (sub) =>
+                          slotDraft.slotType !== 'MAIN' ||
+                          !selectedTeacherCoreSubjects.some((s) => subjectsAreEquivalent(s, sub)),
+                      )
+                      .map((sub) => (
+                        <option key={`cat-${sub}`} value={sub}>
+                          {sub}
+                        </option>
+                      ))}
+                  </optgroup>
+                  {canEdit && <option value="__ADD_NEW_SUBJECT__">+ Thêm môn học mới vào danh mục...</option>}
+                </select>
+                {showInlineNewSubject && canEdit && (
+                  <div className="mt-1.5 flex items-center gap-1.5 p-1.5 rounded-lg bg-blue-50 border border-blue-200">
+                    <input
+                      type="text"
+                      value={inlineNewSubject}
+                      onChange={(e) => setInlineNewSubject(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddInlineSubject();
+                        }
+                      }}
+                      placeholder="VD: Tiếng Anh IELTS, Tin học..."
+                      className="flex-1 min-w-0 h-7 px-2 bg-white border border-blue-300 rounded text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={addingInlineSubject || inlineNewSubject.trim().length < 2}
+                      onClick={handleAddInlineSubject}
+                      className="h-7 px-2.5 rounded bg-blue-900 hover:bg-blue-800 disabled:opacity-50 text-white text-[11px] font-semibold cursor-pointer shrink-0"
+                    >
+                      {addingInlineSubject ? '...' : 'Lưu'}
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -3057,18 +3314,21 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                 </label>
                 <select
                   value={slotDraft.teacherId}
-                  onChange={(e) => setSlotDraft({ ...slotDraft, teacherId: e.target.value })}
+                  onChange={(e) => handleDraftTeacherChange(e.target.value)}
                   className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white"
                 >
                   {rankedDraftTeachers.length > 0 ? (
                     rankedDraftTeachers.map((opt) => {
                       const t = opt.teacher;
+                      const core = getTeacherCoreSubjects(t);
                       const roleTag =
                         t.teacherGroup === 'TUTOR_REVIEW'
                           ? teacherSupportsMultiSubject(t)
-                            ? 'GV Trả bài · Hỗ trợ nhiều môn'
-                            : 'GV Trả bài'
-                          : `GV Bộ môn: ${t.subjects.join(', ')} · ${formatTeachableGrades(t.teachableGrades)}`;
+                            ? 'Nhóm 2 · GV Trả bài (Hỗ trợ nhiều môn)'
+                            : 'Nhóm 2 · GV Trả bài'
+                          : core.length > 1
+                            ? `Nhóm 1 · GV Bộ môn · Đa môn (${core.join(', ')}) · ${formatTeachableGrades(t.teachableGrades)}`
+                            : `Nhóm 1 · GV Bộ môn (${core[0] || t.subjects.join(', ')}) · ${formatTeachableGrades(t.teachableGrades)}`;
                       const statusTag = opt.canAssign
                         ? `✓ Rảnh (${opt.weeklyLoad} ca/tuần)`
                         : `✕ ${opt.blockReason}`;
@@ -3079,11 +3339,19 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                       );
                     })
                   ) : (
-                    workspace.teachers.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.shortName} — {t.teacherGroup === 'TUTOR_REVIEW' ? '[GV Trả bài]' : `[GV Bộ môn: ${t.subjects.join(', ')}]`}
-                      </option>
-                    ))
+                    workspace.teachers.map((t) => {
+                      const core = getTeacherCoreSubjects(t);
+                      return (
+                        <option key={t.id} value={t.id}>
+                          {t.shortName} —{' '}
+                          {t.teacherGroup === 'TUTOR_REVIEW'
+                            ? '[Nhóm 2 · GV Trả bài]'
+                            : core.length > 1
+                              ? `[Nhóm 1 · GV Bộ môn · Đa môn: ${core.join(', ')}]`
+                              : `[Nhóm 1 · GV Bộ môn: ${core[0] || t.subjects.join(', ')}]`}
+                        </option>
+                      );
+                    })
                   )}
                 </select>
               </div>
@@ -3094,23 +3362,106 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                   value={slotDraft.slotType}
                   onChange={(e) => {
                     const nextType = e.target.value as TimetableSlot['slotType'];
-                    setSlotDraft({
-                      ...slotDraft,
-                      slotType: nextType,
-                      groupLabel:
-                        nextType === 'MAIN'
-                          ? ''
-                          : slotDraft.groupLabel || (nextType === 'TRA_BAI' ? 'Nhóm 1' : ''),
+                    setSlotDraft((prev) => {
+                      let nextSubject = prev.subject;
+                      if (
+                        nextType === 'MAIN' &&
+                        selectedSlotTeacher?.teacherGroup === 'SUBJECT' &&
+                        selectedTeacherCoreSubjects.length > 0 &&
+                        !selectedTeacherCoreSubjects.some((s) => subjectsAreEquivalent(s, prev.subject))
+                      ) {
+                        nextSubject = selectedTeacherCoreSubjects[0];
+                      }
+                      return {
+                        ...prev,
+                        slotType: nextType,
+                        subject: nextSubject,
+                        groupLabel:
+                          nextType === 'MAIN'
+                            ? ''
+                            : prev.groupLabel || (nextType === 'TRA_BAI' ? 'Nhóm 1' : ''),
+                      };
                     });
                   }}
                   className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white"
                 >
-                  <option value="MAIN">Học chính môn (GV Bộ môn)</option>
-                  <option value="TRA_BAI">Trả bài &amp; Kiểm tra (Nhóm nhỏ)</option>
+                  <option value="MAIN">Học chính môn (Nhóm 1: GV Bộ môn)</option>
+                  <option value="TRA_BAI">Trả bài &amp; Kiểm tra (Nhóm 2: Nhóm nhỏ)</option>
                   <option value="PHU_DAO">Phụ đạo / Bổ túc (Nhóm nhỏ)</option>
                   <option value="BU_THE_DUC">Học bù Thể dục</option>
                 </select>
               </div>
+
+              {/* Dedicated 1-Click Specific-Subject Selector when a Multi-Subject GV Bộ môn teaches a MAIN slot */}
+              {slotDraft.slotType === 'MAIN' && isSelectedTeacherMulti && selectedSlotTeacher && (
+                <div
+                  className={`sm:col-span-2 lg:col-span-3 rounded-xl border p-3.5 space-y-2.5 ${
+                    slotSubjectValidation.ok
+                      ? 'bg-indigo-50/70 border-indigo-200'
+                      : 'bg-red-50 border-red-300'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-bold text-indigo-950 flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                        <span>
+                          {selectedSlotTeacher.shortName} phụ trách nhiều môn ({selectedTeacherCoreSubjects.length} môn) — Chọn đúng 1 môn cho ca này:
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-slate-600 mt-0.5">
+                        Hiển thị số ca/tuần hiện tại của từng môn để bạn cân bằng khối lượng giảng dạy đồng đều.
+                      </p>
+                    </div>
+                    {slotSubjectValidation.ok ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 text-[11px] font-bold">
+                        <Check className="w-3.5 h-3.5" />
+                        Ca này dạy: {slotDraft.subject}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-100 text-red-900 text-[11px] font-bold">
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        Bắt buộc chọn 1 môn cụ thể
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {selectedTeacherCoreSubjects.map((sub) => {
+                      const active = subjectsAreEquivalent(slotDraft.subject, sub);
+                      const count = selectedTeacherSubjectLoads.get(sub) || 0;
+                      return (
+                        <button
+                          key={sub}
+                          type="button"
+                          onClick={() => setSlotDraft((prev) => ({ ...prev, subject: sub }))}
+                          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                            active
+                              ? 'bg-blue-900 text-white border-blue-900 shadow-sm'
+                              : 'bg-white text-slate-800 border-indigo-200 hover:border-blue-500 hover:bg-blue-50'
+                          }`}
+                        >
+                          <span
+                            className={`w-3.5 h-3.5 rounded-full flex items-center justify-center border ${
+                              active ? 'bg-white border-white text-blue-900' : 'border-slate-300'
+                            }`}
+                          >
+                            {active && <Check className="w-2.5 h-2.5" />}
+                          </span>
+                          <span>{sub}</span>
+                          <span
+                            className={`text-[10px] font-mono-num px-1.5 py-0.5 rounded ${
+                              active ? 'bg-blue-800 text-blue-100' : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {count} ca/tuần
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="block font-medium text-slate-700 mb-1">
