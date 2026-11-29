@@ -219,7 +219,7 @@ export const TimetableAutoSchedulerModal: React.FC<TimetableAutoSchedulerModalPr
           <div>
             <div className="text-[11px] font-bold uppercase tracking-wider text-blue-900 flex items-center gap-1.5">
               <Wand2 className="w-3.5 h-3.5 text-amber-600" />
-              Trợ lý Xếp Thời khóa biểu Tự động Thông minh (5 lớp chống trùng)
+              Trợ lý Xếp Thời khóa biểu Tự động Thông minh (6 lớp chống trùng)
             </div>
             <h2 className="text-lg font-bold text-slate-950 mt-0.5">
               Tự động ghép Lịch học, Giáo viên, Phòng trống &amp; Nhóm Trả bài song song
@@ -574,7 +574,7 @@ export const TimetableAutoSchedulerModal: React.FC<TimetableAutoSchedulerModalPr
         {/* Footer */}
         <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-slate-600">
-            Mọi ca xếp tự động đều qua kiểm duyệt 5 lớp chống trùng trước khi lưu.
+            Mọi ca xếp tự động đều qua kiểm duyệt 6 lớp chống trùng (gồm loại trừ 2 chiều TKB Chính ↔ TKB Phụ) trước khi lưu.
           </div>
           <div className="flex items-center gap-2">
             <button

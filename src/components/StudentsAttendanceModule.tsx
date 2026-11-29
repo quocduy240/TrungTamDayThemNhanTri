@@ -59,6 +59,7 @@ interface StudentsAttendanceModuleProps {
   initialClassFilter?: string;
   initialShiftLabel?: string;
   initialTeacherId?: string;
+  quickAction?: { nonce: number; type: 'CREATE' | 'IMPORT' } | null;
   onOpenDrawer?: (target: QuickDrawerTarget) => void;
   onCrossNavigate?: (intent: CrossNavIntent) => void;
   onRequestRelogin?: () => void;
@@ -121,6 +122,7 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
   initialClassFilter,
   initialShiftLabel,
   initialTeacherId,
+  quickAction,
   onOpenDrawer,
   onCrossNavigate,
   onRequestRelogin,
@@ -212,6 +214,17 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
 
   // Multi-Dimensional Smart Import, Dynamic QR Card & Camera Attendance Scanner
   const [smartImportOpen, setSmartImportOpen] = useState(false);
+  const lastQuickNonceRef = React.useRef<number>(0);
+
+  useEffect(() => {
+    if (!quickAction || !isStaff || quickAction.nonce === lastQuickNonceRef.current) return;
+    lastQuickNonceRef.current = quickAction.nonce;
+    if (quickAction.type === 'CREATE') {
+      setShowAdd(true);
+    } else if (quickAction.type === 'IMPORT') {
+      setSmartImportOpen(true);
+    }
+  }, [quickAction, isStaff]);
   const [qrCardStudent, setQrCardStudent] = useState<StudentRecord | null>(null);
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
   const [classQrPrintHtml, setClassQrPrintHtml] = useState<string | null>(null);

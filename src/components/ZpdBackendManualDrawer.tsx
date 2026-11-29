@@ -127,7 +127,9 @@ export const ZpdBackendManualDrawer: React.FC<ZpdBackendManualDrawerProps> = ({
     }
   }, [activeTab, autoSync]);
 
-  const chapter = BACKEND_ZPD_MANUALS[selectedChapterId] || BACKEND_ZPD_MANUALS.overview;
+  const chapter = BACKEND_ZPD_MANUALS[selectedChapterId] || BACKEND_ZPD_MANUALS.general;
+  const isGeneralMode = selectedChapterId === 'general';
+  const contextualChapter = BACKEND_ZPD_MANUALS[activeTab] || BACKEND_ZPD_MANUALS.overview;
 
   const filteredChapterIds = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -344,8 +346,44 @@ export const ZpdBackendManualDrawer: React.FC<ZpdBackendManualDrawerProps> = ({
         </div>
       </div>
 
-      {/* Search + Sync Indicator Bar */}
+      {/* Search + General / Contextual Switcher Bar */}
       <div className="px-4 py-2.5 border-b border-slate-200 bg-white space-y-2 shrink-0">
+        {/* 2-Mode Quick Switch: Contextual Screen Guide vs General System Handbook */}
+        <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+          <button
+            type="button"
+            onClick={() => {
+              setAutoSync(true);
+              setSelectedChapterId(BACKEND_ZPD_MANUALS[activeTab] ? activeTab : 'overview');
+              setActiveNodeIdx(0);
+            }}
+            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer truncate ${
+              !isGeneralMode
+                ? 'bg-white text-blue-950 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+            title={`Hướng dẫn chi tiết cho màn hình: ${contextualChapter.title}`}
+          >
+            Ngữ cảnh màn hình này
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAutoSync(false);
+              setSelectedChapterId('general');
+              setActiveNodeIdx(0);
+            }}
+            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer truncate ${
+              isGeneralMode
+                ? 'bg-blue-900 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+            title="Cẩm nang tổng quan toàn hệ thống Nhân Trí CMS"
+          >
+            Cẩm nang Tổng quan
+          </button>
+        </div>
+
         <div className="flex items-center gap-2">
           <div className="relative flex-1">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -353,7 +391,7 @@ export const ZpdBackendManualDrawer: React.FC<ZpdBackendManualDrawerProps> = ({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Tìm menu, quy trình TKB, nhập Excel, mẫu in..."
+              placeholder="Tìm TKB Phụ, 2 nhóm GV, cấp học, nhập nhanh..."
               className="w-full pl-8 pr-7 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-900"
             />
             {query && (
@@ -383,7 +421,7 @@ export const ZpdBackendManualDrawer: React.FC<ZpdBackendManualDrawerProps> = ({
             }`}
             title="Tự đổi bài hướng dẫn theo menu bạn đang mở"
           >
-            {autoSync ? 'Đồng bộ menu: Bật' : 'Đồng bộ menu: Tắt'}
+            {autoSync ? 'Tự đồng bộ: Bật' : 'Tự đồng bộ: Tắt'}
           </button>
         </div>
 
@@ -392,7 +430,9 @@ export const ZpdBackendManualDrawer: React.FC<ZpdBackendManualDrawerProps> = ({
           <select
             value={selectedChapterId}
             onChange={(e) => {
-              setSelectedChapterId(e.target.value);
+              const nextId = e.target.value;
+              setSelectedChapterId(nextId);
+              if (nextId === 'general') setAutoSync(false);
               setActiveNodeIdx(0);
             }}
             className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-900 focus:outline-none focus:border-blue-900"
@@ -401,6 +441,7 @@ export const ZpdBackendManualDrawer: React.FC<ZpdBackendManualDrawerProps> = ({
               const ch = BACKEND_ZPD_MANUALS[id];
               return (
                 <option key={id} value={id}>
+                  {id === 'general' ? '[Cẩm nang chung] ' : ''}
                   {ch.title} {id === activeTab ? '(Đang mở)' : ''}
                 </option>
               );
@@ -415,7 +456,7 @@ export const ZpdBackendManualDrawer: React.FC<ZpdBackendManualDrawerProps> = ({
         {isExpanded && (
           <nav className="hidden sm:flex w-56 border-r border-slate-200 bg-slate-50/80 flex-col overflow-y-auto p-2.5 space-y-1 shrink-0">
             <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              Mục lục 11 màn hình ({filteredChapterIds.length})
+              Cẩm nang chung &amp; Ngữ cảnh ({filteredChapterIds.length})
             </div>
             {filteredChapterIds.map((id) => {
               const ch = BACKEND_ZPD_MANUALS[id];
@@ -464,7 +505,7 @@ export const ZpdBackendManualDrawer: React.FC<ZpdBackendManualDrawerProps> = ({
                 <Sparkles className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                 <span>{chapter.zpdPromise}</span>
               </div>
-              {selectedChapterId !== activeTab && (
+              {selectedChapterId !== activeTab && selectedChapterId !== 'general' && (
                 <button
                   type="button"
                   onClick={() => onNavigateTab(selectedChapterId)}

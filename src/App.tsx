@@ -6,23 +6,28 @@ import {
   BookOpen,
   Calendar,
   Check,
+  ChevronDown,
   DoorOpen,
   ExternalLink,
   FileBarChart2,
   GraduationCap,
   Home,
+  Layers,
   LayoutDashboard,
   LogIn,
   LogOut,
   Menu,
   MessageSquare,
   Pencil,
+  Plus,
   Settings,
   ShieldCheck,
   Tv,
+  Upload,
   UserCheck,
   Users,
   Wallet,
+  Wand2,
   X,
 } from 'lucide-react';
 import type {
@@ -259,9 +264,36 @@ export default function App() {
     classFilter?: string;
     teacherId?: string;
     studentId?: string;
-    timetableSubTab?: 'SCHEDULE' | 'AVAILABILITY' | 'LEAVES' | 'ROOMS';
+    timetableSubTab?: 'SCHEDULE' | 'REVIEW_GRID' | 'AVAILABILITY' | 'LEAVES' | 'ROOMS';
     shiftLabel?: string;
   } | null>(null);
+
+  // Global Quick Data-Entry Menu (+ Nhập liệu nhanh) across all Backend screens
+  const [quickEntryOpen, setQuickEntryOpen] = useState(false);
+  const quickEntryRef = useRef<HTMLDivElement | null>(null);
+  const [studentQuickAction, setStudentQuickAction] = useState<{
+    nonce: number;
+    type: 'CREATE' | 'IMPORT';
+  } | null>(null);
+  const [teacherQuickAction, setTeacherQuickAction] = useState<{
+    nonce: number;
+    type: 'CREATE' | 'IMPORT';
+  } | null>(null);
+  const [timetableQuickAction, setTimetableQuickAction] = useState<{
+    nonce: number;
+    type: 'CREATE_MAIN' | 'SPLIT_REVIEW' | 'IMPORT' | 'AUTO_SCHEDULE';
+  } | null>(null);
+
+  useEffect(() => {
+    if (!quickEntryOpen) return;
+    const onOutsideClick = (e: MouseEvent) => {
+      if (quickEntryRef.current && !quickEntryRef.current.contains(e.target as Node)) {
+        setQuickEntryOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutsideClick);
+    return () => document.removeEventListener('mousedown', onOutsideClick);
+  }, [quickEntryOpen]);
 
   // Notifications, Preferences, Attendance Preset, Level Visibility Modal & Mobile Drawer
   const [showNotifDrawer, setShowNotifDrawer] = useState(false);
@@ -1058,128 +1090,298 @@ export default function App() {
 
   const showTeacherPortalNav =
     activeRole === 'TEACHER' || activeRole === 'MANAGER' || isAdminOrSuper(activeRole);
+  const canQuickEntry = isTimetableManager(activeRole);
+
+  interface HubChildTab {
+    id: CmsTab;
+    label: string;
+    shortLabel: string;
+    icon: React.ReactNode;
+    count?: number;
+  }
+  interface NavHub {
+    id: string;
+    defaultTab: CmsTab;
+    label: string;
+    shortLabel: string;
+    icon: React.ReactNode;
+    badgeCount?: number;
+    children: HubChildTab[];
+  }
+
+  const totalStudentsCount = workspace?.students.length ?? 0;
+  const totalTeachersCount = workspace?.teachers.length ?? 0;
+  const pendingLeavesCount =
+    workspace?.teacherLeaves.filter((l) => l.status === 'PENDING').length ?? 0;
+  const openTicketsCount =
+    workspace?.tickets.filter((t) => t.status === 'OPEN').length ?? 0;
+
+  const opsChildren: HubChildTab[] = [
+    {
+      id: 'overview',
+      label: lang === 'vi' ? 'Tổng quan & Phân tích' : 'Analytics Overview',
+      shortLabel: 'Tổng quan',
+      icon: <LayoutDashboard className="w-3.5 h-3.5 shrink-0" />,
+    },
+    {
+      id: 'operations',
+      label: lang === 'vi' ? 'Sổ Liên Lạc & Tự động hóa' : 'Reports & Automation',
+      shortLabel: 'Sổ Liên Lạc',
+      icon: <ShieldCheck className="w-3.5 h-3.5 shrink-0" />,
+    },
+    ...(showTeacherPortalNav && activeRole !== 'TEACHER'
+      ? [
+          {
+            id: 'teacher-portal' as CmsTab,
+            label: lang === 'vi' ? 'Không gian Giáo viên' : 'Teacher Space',
+            shortLabel: 'Cổng GV',
+            icon: <UserCheck className="w-3.5 h-3.5 shrink-0" />,
+          },
+        ]
+      : []),
+  ];
+
+  const directoryChildren: HubChildTab[] = [
+    {
+      id: 'students',
+      label: lang === 'vi' ? 'Học sinh & Điểm danh' : 'Students & Attendance',
+      shortLabel: 'Học sinh',
+      icon: <GraduationCap className="w-3.5 h-3.5 shrink-0" />,
+      count: totalStudentsCount,
+    },
+    ...(showTeachersNav
+      ? [
+          {
+            id: 'teachers' as CmsTab,
+            label: lang === 'vi' ? 'Giáo viên (Bộ môn & Trả bài)' : 'Teachers (2 Groups)',
+            shortLabel: 'Giáo viên',
+            icon: <Users className="w-3.5 h-3.5 shrink-0" />,
+            count: totalTeachersCount,
+          },
+        ]
+      : []),
+  ];
+
+  const academicChildren: HubChildTab[] = [
+    {
+      id: 'scores',
+      label: lang === 'vi' ? 'Học bạ Online & Điểm AI' : 'Report Card & AI Scan',
+      shortLabel: 'Học bạ & Điểm',
+      icon: <FileBarChart2 className="w-3.5 h-3.5 shrink-0" />,
+    },
+    {
+      id: 'exams',
+      label: lang === 'vi' ? 'Thư viện Đề chuẩn' : 'National Exam Bank',
+      shortLabel: 'Đề chuẩn',
+      icon: <BookOpen className="w-3.5 h-3.5 shrink-0" />,
+    },
+  ];
+
+  const adminSystemChildren: HubChildTab[] = [
+    ...(showSocialCmsNav
+      ? [
+          {
+            id: 'social' as CmsTab,
+            label: lang === 'vi' ? 'Bài viết, Banner & Truyền thông' : 'Articles & Social',
+            shortLabel: 'Truyền thông',
+            icon: <Tv className="w-3.5 h-3.5 shrink-0" />,
+          },
+        ]
+      : []),
+    ...(showSystemCmsNav
+      ? [
+          {
+            id: 'system' as CmsTab,
+            label: lang === 'vi' ? 'Cấu hình CMS & Toàn vẹn' : 'Site CMS & Integrity',
+            shortLabel: 'Cấu hình CMS',
+            icon: <Settings className="w-3.5 h-3.5 shrink-0" />,
+          },
+        ]
+      : []),
+    {
+      id: 'support',
+      label: lang === 'vi' ? 'Hỗ trợ 24/7 & Hạ tầng' : '24/7 Support',
+      shortLabel: 'Hỗ trợ 24/7',
+      icon: <MessageSquare className="w-3.5 h-3.5 shrink-0" />,
+      count: openTicketsCount > 0 ? openTicketsCount : undefined,
+    },
+  ];
 
   const rawNavGroups: {
     id: string;
     title: string;
-    items: { id: CmsTab; label: string; icon: React.ReactNode }[];
+    hubs: NavHub[];
   }[] = [
     {
-      id: 'operations',
-      title: lang === 'vi' ? 'Điều hành & Học vụ' : 'Operations',
-      items: [
-        {
-          id: 'overview',
-          label: lang === 'vi' ? 'Tổng quan & Phân tích' : 'Analytics Overview',
-          icon: <LayoutDashboard className="w-4 h-4 shrink-0" />,
-        },
-        ...(showTeacherPortalNav
+      id: 'ops-schedule',
+      title: lang === 'vi' ? '1. Điều hành & Lịch học' : '1. Operations & Schedule',
+      hubs: [
+        ...(activeRole === 'TEACHER'
           ? [
               {
-                id: 'teacher-portal' as CmsTab,
-                label:
-                  activeRole === 'TEACHER'
-                    ? lang === 'vi'
-                      ? 'Lịch & Hồ sơ của tôi'
-                      : 'My Schedule & Profile'
-                    : lang === 'vi'
-                      ? 'Không gian Giáo viên'
-                      : 'Teacher Self-Service',
+                id: 'hub-my-teacher',
+                defaultTab: 'teacher-portal' as CmsTab,
+                label: lang === 'vi' ? 'Lịch & Hồ sơ của tôi' : 'My Schedule & Profile',
+                shortLabel: 'Của tôi',
                 icon: <UserCheck className="w-4 h-4 shrink-0" />,
+                children: [
+                  {
+                    id: 'teacher-portal' as CmsTab,
+                    label: lang === 'vi' ? 'Lịch & Hồ sơ của tôi' : 'My Schedule & Profile',
+                    shortLabel: 'Của tôi',
+                    icon: <UserCheck className="w-3.5 h-3.5 shrink-0" />,
+                  },
+                ],
               },
             ]
           : []),
         {
-          id: 'operations',
-          label: lang === 'vi' ? 'Sổ Liên Lạc & Tự động hóa' : 'Reports & Automation',
-          icon: <ShieldCheck className="w-4 h-4 shrink-0" />,
+          id: 'hub-ops',
+          defaultTab: 'overview',
+          label: lang === 'vi' ? 'Tổng quan & Điều hành' : 'Overview & Ops',
+          shortLabel: 'Tổng quan',
+          icon: <LayoutDashboard className="w-4 h-4 shrink-0" />,
+          children: opsChildren,
         },
         {
-          id: 'timetable',
-          label: lang === 'vi' ? 'Thời khóa biểu & Phòng học' : 'Timetable & Rooms',
+          id: 'hub-timetable',
+          defaultTab: 'timetable',
+          label: lang === 'vi' ? 'Thời khóa biểu (Chính & Phụ)' : 'Dual Timetables',
+          shortLabel: 'TKB Chính/Phụ',
           icon: <Calendar className="w-4 h-4 shrink-0" />,
+          badgeCount: pendingLeavesCount > 0 ? pendingLeavesCount : undefined,
+          children: [
+            {
+              id: 'timetable',
+              label: lang === 'vi' ? 'Thời khóa biểu (Chính & Phụ)' : 'Timetable & Rooms',
+              shortLabel: 'TKB',
+              icon: <Calendar className="w-3.5 h-3.5 shrink-0" />,
+            },
+          ],
         },
       ],
     },
     {
-      id: 'directory',
-      title: lang === 'vi' ? 'Hồ sơ Nhân sự & Học viên' : 'Directory',
-      items: [
-        ...(showTeachersNav
-          ? [
-              {
-                id: 'teachers' as CmsTab,
-                label: lang === 'vi' ? 'Quản lý Giáo viên' : 'Teachers Directory',
-                icon: <Users className="w-4 h-4 shrink-0" />,
-              },
-            ]
-          : []),
+      id: 'people-academics',
+      title: lang === 'vi' ? '2. Hồ sơ & Đào tạo' : '2. Directory & Academics',
+      hubs: [
         {
-          id: 'students',
-          label: lang === 'vi' ? 'Quản lý Học sinh & Điểm danh' : 'Students & Attendance',
+          id: 'hub-directory',
+          defaultTab: 'students',
+          label:
+            showTeachersNav
+              ? lang === 'vi'
+                ? 'Học sinh & Giáo viên'
+                : 'Students & Teachers'
+              : lang === 'vi'
+                ? 'Học sinh & Điểm danh'
+                : 'Students',
+          shortLabel: showTeachersNav ? 'HS & GV' : 'Học sinh',
           icon: <GraduationCap className="w-4 h-4 shrink-0" />,
+          children: directoryChildren,
         },
-      ],
-    },
-    {
-      id: 'academics',
-      title: lang === 'vi' ? 'Đào tạo & Chuyên môn' : 'Academics',
-      items: [
         {
-          id: 'scores',
-          label: lang === 'vi' ? 'Học bạ Online & Điểm AI' : 'Report Card & AI Scan',
+          id: 'hub-academics',
+          defaultTab: 'scores',
+          label: lang === 'vi' ? 'Học bạ, Điểm AI & Đề chuẩn' : 'Scores & Exam Bank',
+          shortLabel: 'Học tập',
           icon: <FileBarChart2 className="w-4 h-4 shrink-0" />,
-        },
-        {
-          id: 'exams',
-          label: lang === 'vi' ? 'Thư viện Đề chuẩn' : 'National Exam Bank',
-          icon: <BookOpen className="w-4 h-4 shrink-0" />,
+          children: academicChildren,
         },
       ],
     },
     {
-      id: 'finance-system',
-      title: lang === 'vi' ? 'Tài chính & Hệ thống' : 'Finance & System',
-      items: [
+      id: 'finance-admin',
+      title: lang === 'vi' ? '3. Tài chính & Quản trị' : '3. Finance & Admin',
+      hubs: [
         ...(showTuitionNav
           ? [
               {
-                id: 'tuition' as CmsTab,
+                id: 'hub-tuition',
+                defaultTab: 'tuition' as CmsTab,
                 label: lang === 'vi' ? 'Học phí & Công nợ' : 'Tuition & Billing',
+                shortLabel: 'Học phí',
                 icon: <Wallet className="w-4 h-4 shrink-0" />,
-              },
-            ]
-          : []),
-        ...(showSocialCmsNav
-          ? [
-              {
-                id: 'social' as CmsTab,
-                label: lang === 'vi' ? 'Bài viết, Banner & Truyền thông' : 'Articles, Banners & Social',
-                icon: <Tv className="w-4 h-4 shrink-0" />,
-              },
-            ]
-          : []),
-        ...(showSystemCmsNav
-          ? [
-              {
-                id: 'system' as CmsTab,
-                label: lang === 'vi' ? 'Cấu hình CMS & Toàn vẹn' : 'Site CMS & Integrity',
-                icon: <Settings className="w-4 h-4 shrink-0" />,
+                children: [
+                  {
+                    id: 'tuition' as CmsTab,
+                    label: lang === 'vi' ? 'Học phí & Công nợ' : 'Tuition & Billing',
+                    shortLabel: 'Học phí',
+                    icon: <Wallet className="w-3.5 h-3.5 shrink-0" />,
+                  },
+                ],
               },
             ]
           : []),
         {
-          id: 'support',
-          label: lang === 'vi' ? 'Hỗ trợ 24/7 & Hạ tầng' : '24/7 AI & System',
-          icon: <MessageSquare className="w-4 h-4 shrink-0" />,
+          id: 'hub-admin',
+          defaultTab: showSocialCmsNav ? 'social' : showSystemCmsNav ? 'system' : 'support',
+          label:
+            showSocialCmsNav || showSystemCmsNav
+              ? lang === 'vi'
+                ? 'Truyền thông & Hệ thống'
+                : 'Media & System'
+              : lang === 'vi'
+                ? 'Hỗ trợ 24/7'
+                : 'Support 24/7',
+          shortLabel: showSocialCmsNav || showSystemCmsNav ? 'Hệ thống' : 'Hỗ trợ',
+          icon: <Settings className="w-4 h-4 shrink-0" />,
+          badgeCount: openTicketsCount > 0 ? openTicketsCount : undefined,
+          children: adminSystemChildren,
         },
       ],
     },
   ];
-  const navGroups = rawNavGroups.filter((g) => g.items.length > 0);
+  const navGroups = rawNavGroups.filter((g) => g.hubs.length > 0);
+  const allNavHubs = navGroups.flatMap((g) => g.hubs);
+  const activeHub =
+    allNavHubs.find((h) => h.children.some((c) => c.id === activeTab)) || allNavHubs[0];
+  const activeChildMeta = activeHub?.children.find((c) => c.id === activeTab);
+  const activeNavLabel = activeChildMeta?.label || activeHub?.label || 'Tổng quan';
 
-  const navItems = navGroups.flatMap((g) => g.items);
-  const activeNavLabel = navItems.find((n) => n.id === activeTab)?.label || 'Tổng quan';
+  function triggerQuickEntry(
+    action:
+      | 'NEW_STUDENT'
+      | 'NEW_TEACHER'
+      | 'NEW_MAIN_SLOT'
+      | 'SPLIT_REVIEW_GROUPS'
+      | 'AUTO_SCHEDULE'
+      | 'IMPORT_STUDENTS'
+      | 'IMPORT_TEACHERS'
+      | 'IMPORT_TIMETABLE',
+  ) {
+    const nonce = Date.now();
+    setQuickEntryOpen(false);
+    setMobileMenuOpen(false);
+    setViewShell('CMS');
+    if (action === 'NEW_STUDENT') {
+      setActiveTab('students');
+      setStudentQuickAction({ nonce, type: 'CREATE' });
+    } else if (action === 'IMPORT_STUDENTS') {
+      setActiveTab('students');
+      setStudentQuickAction({ nonce, type: 'IMPORT' });
+    } else if (action === 'NEW_TEACHER') {
+      setActiveTab('teachers');
+      setTeacherQuickAction({ nonce, type: 'CREATE' });
+    } else if (action === 'IMPORT_TEACHERS') {
+      setActiveTab('teachers');
+      setTeacherQuickAction({ nonce, type: 'IMPORT' });
+    } else if (action === 'NEW_MAIN_SLOT') {
+      setActiveTab('timetable');
+      setCrossNavPreset({ nonce, timetableSubTab: 'SCHEDULE' });
+      setTimetableQuickAction({ nonce, type: 'CREATE_MAIN' });
+    } else if (action === 'SPLIT_REVIEW_GROUPS') {
+      setActiveTab('timetable');
+      setCrossNavPreset({ nonce, timetableSubTab: 'REVIEW_GRID' });
+      setTimetableQuickAction({ nonce, type: 'SPLIT_REVIEW' });
+    } else if (action === 'AUTO_SCHEDULE') {
+      setActiveTab('timetable');
+      setTimetableQuickAction({ nonce, type: 'AUTO_SCHEDULE' });
+    } else if (action === 'IMPORT_TIMETABLE') {
+      setActiveTab('timetable');
+      setTimetableQuickAction({ nonce, type: 'IMPORT' });
+    }
+  }
 
   // Dynamic QR Student Card, Electronic Progress Report & E-Receipt Landing Views
   if (activeReportToken) {
@@ -1283,28 +1485,99 @@ export default function App() {
 
             <nav
               aria-label="Menu quản trị Nhân Trí CMS"
-              className="flex-1 min-h-0 overflow-y-auto scroll-touch px-2.5 py-2 space-y-2.5"
+              className="flex-1 min-h-0 overflow-y-auto scroll-touch px-2.5 py-2.5 space-y-3"
             >
               {navGroups.map((group) => (
-                <div key={group.id} className="space-y-0.5">
-                  <p className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                <div key={group.id} className="space-y-1">
+                  <p className="px-2.5 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     {group.title}
                   </p>
-                  {group.items.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setActiveTab(item.id)}
-                      className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[13px] font-medium transition-colors cursor-pointer ${
-                        activeTab === item.id
-                          ? 'bg-blue-900 text-white shadow-xs'
-                          : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
-                      }`}
-                    >
-                      {item.icon}
-                      <span className="truncate">{item.label}</span>
-                    </button>
-                  ))}
+                  {group.hubs.map((hub) => {
+                    const isHubActive = hub.children.some((c) => c.id === activeTab);
+                    const hasSubTabs = hub.children.length > 1;
+                    return (
+                      <div key={hub.id} className="space-y-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!isHubActive) setActiveTab(hub.defaultTab);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-[13px] font-semibold transition-colors cursor-pointer ${
+                            isHubActive
+                              ? 'bg-blue-900 text-white shadow-xs'
+                              : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            {hub.icon}
+                            <span className="truncate">{hub.label}</span>
+                          </span>
+                          {typeof hub.badgeCount === 'number' && hub.badgeCount > 0 && (
+                            <span
+                              className={`text-[11px] font-bold tabular-nums shrink-0 ${
+                                isHubActive ? 'text-amber-300' : 'text-red-700'
+                              }`}
+                            >
+                              {hub.badgeCount}
+                            </span>
+                          )}
+                        </button>
+                        {isHubActive && hasSubTabs && (
+                          <div className="pl-3.5 pr-1 py-0.5 space-y-0.5">
+                            {hub.children.map((child) => {
+                              const isChildActive = activeTab === child.id;
+                              return (
+                                <button
+                                  key={child.id}
+                                  type="button"
+                                  onClick={() => setActiveTab(child.id)}
+                                  className={`w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-md text-xs transition-colors cursor-pointer ${
+                                    isChildActive
+                                      ? 'bg-blue-50 text-blue-950 font-bold'
+                                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium'
+                                  }`}
+                                >
+                                  <span className="flex items-center gap-1.5 min-w-0">
+                                    {child.icon}
+                                    <span className="truncate">{child.shortLabel}</span>
+                                  </span>
+                                  {typeof child.count === 'number' && (
+                                    <span className="text-[11px] tabular-nums text-slate-500 font-semibold shrink-0">
+                                      {child.count}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                        {isHubActive && hub.id === 'hub-timetable' && canQuickEntry && (
+                          <div className="pl-3.5 pr-1 py-0.5 space-y-0.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCrossNavPreset({ nonce: Date.now(), timetableSubTab: 'SCHEDULE' })
+                              }
+                              className="w-full flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold text-blue-900 hover:bg-blue-50 cursor-pointer"
+                            >
+                              <Calendar className="w-3 h-3 shrink-0" />
+                              <span className="truncate">TKB Chính · GV Bộ môn</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCrossNavPreset({ nonce: Date.now(), timetableSubTab: 'REVIEW_GRID' })
+                              }
+                              className="w-full flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold text-teal-800 hover:bg-teal-50 cursor-pointer"
+                            >
+                              <Layers className="w-3 h-3 shrink-0" />
+                              <span className="truncate">TKB Phụ · Trả kiểm bài</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               ))}
             </nav>
@@ -1390,24 +1663,68 @@ export default function App() {
                         <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                           {group.title}
                         </p>
-                        {group.items.map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              setActiveTab(item.id);
-                              setMobileMenuOpen(false);
-                            }}
-                            className={`w-full min-h-[44px] flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-[13px] font-medium cursor-pointer transition-colors ${
-                              activeTab === item.id
-                                ? 'bg-blue-900 text-white'
-                                : 'text-slate-700 hover:bg-slate-100'
-                            }`}
-                          >
-                            {item.icon}
-                            <span className="truncate">{item.label}</span>
-                          </button>
-                        ))}
+                        {group.hubs.map((hub) => {
+                          const isHubActive = hub.children.some((c) => c.id === activeTab);
+                          return (
+                            <div key={hub.id} className="space-y-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveTab(hub.defaultTab);
+                                  setMobileMenuOpen(false);
+                                }}
+                                className={`w-full min-h-[42px] flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-[13px] font-semibold cursor-pointer transition-colors ${
+                                  isHubActive
+                                    ? 'bg-blue-900 text-white'
+                                    : 'text-slate-700 hover:bg-slate-100'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2.5 min-w-0">
+                                  {hub.icon}
+                                  <span className="truncate">{hub.label}</span>
+                                </span>
+                                {typeof hub.badgeCount === 'number' && hub.badgeCount > 0 && (
+                                  <span
+                                    className={`text-[11px] font-bold tabular-nums ${
+                                      isHubActive ? 'text-amber-300' : 'text-red-700'
+                                    }`}
+                                  >
+                                    {hub.badgeCount}
+                                  </span>
+                                )}
+                              </button>
+                              {hub.children.length > 1 && (
+                                <div className="pl-4 space-y-0.5">
+                                  {hub.children.map((child) => (
+                                    <button
+                                      key={child.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setActiveTab(child.id);
+                                        setMobileMenuOpen(false);
+                                      }}
+                                      className={`w-full min-h-[36px] flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
+                                        activeTab === child.id
+                                          ? 'bg-blue-50 text-blue-950 font-bold'
+                                          : 'text-slate-600 hover:bg-slate-100 font-medium'
+                                      }`}
+                                    >
+                                      <span className="flex items-center gap-2 truncate">
+                                        {child.icon}
+                                        <span className="truncate">{child.label}</span>
+                                      </span>
+                                      {typeof child.count === 'number' && (
+                                        <span className="text-[11px] tabular-nums text-slate-500 font-semibold">
+                                          {child.count}
+                                        </span>
+                                      )}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
                     ))}
                   </nav>
@@ -1482,6 +1799,98 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                {canQuickEntry && (
+                  <div ref={quickEntryRef} className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setQuickEntryOpen((o) => !o)}
+                      aria-expanded={quickEntryOpen}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 py-1.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Nhập liệu nhanh</span>
+                      <ChevronDown className="w-3.5 h-3.5 hidden sm:inline" />
+                    </button>
+                    {quickEntryOpen && (
+                      <div className="absolute right-0 mt-1.5 w-72 bg-white border border-slate-200 rounded-xl shadow-xl p-2 z-50 space-y-1">
+                        <p className="px-2.5 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Tạo mới nhanh (1 chạm)
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => triggerQuickEntry('NEW_STUDENT')}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-800 hover:bg-blue-50 hover:text-blue-950 cursor-pointer text-left"
+                        >
+                          <GraduationCap className="w-4 h-4 text-blue-900 shrink-0" />
+                          <span>+ Thêm Học sinh mới (Tự sinh mã NT26)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => triggerQuickEntry('NEW_TEACHER')}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-800 hover:bg-blue-50 hover:text-blue-950 cursor-pointer text-left"
+                        >
+                          <Users className="w-4 h-4 text-blue-900 shrink-0" />
+                          <span>+ Thêm Giáo viên (Bộ môn / Trả bài)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => triggerQuickEntry('NEW_MAIN_SLOT')}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-800 hover:bg-blue-50 hover:text-blue-950 cursor-pointer text-left"
+                        >
+                          <Calendar className="w-4 h-4 text-blue-900 shrink-0" />
+                          <span>+ Xếp ca TKB Chính (GV Bộ môn)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => triggerQuickEntry('SPLIT_REVIEW_GROUPS')}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-teal-900 hover:bg-teal-50 cursor-pointer text-left"
+                        >
+                          <Layers className="w-4 h-4 text-teal-700 shrink-0" />
+                          <span>+ Chia 3 nhóm TKB Phụ (6–7 HS/nhóm)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => triggerQuickEntry('AUTO_SCHEDULE')}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-emerald-900 hover:bg-emerald-50 cursor-pointer text-left"
+                        >
+                          <Wand2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                          <span>Xếp TKB Tự động (6 lớp chống trùng)</span>
+                        </button>
+                        <div className="border-t border-slate-100 my-1 pt-1">
+                          <p className="px-2.5 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            Nhập hàng loạt (Excel · Ảnh · PDF · AI)
+                          </p>
+                          <div className="grid grid-cols-3 gap-1 px-1">
+                            <button
+                              type="button"
+                              onClick={() => triggerQuickEntry('IMPORT_STUDENTS')}
+                              className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-50 hover:bg-blue-50 text-slate-800 hover:text-blue-950 border border-slate-200 cursor-pointer"
+                            >
+                              <Upload className="w-3 h-3" />
+                              <span>Học sinh</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => triggerQuickEntry('IMPORT_TEACHERS')}
+                              className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-50 hover:bg-blue-50 text-slate-800 hover:text-blue-950 border border-slate-200 cursor-pointer"
+                            >
+                              <Upload className="w-3 h-3" />
+                              <span>Giáo viên</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => triggerQuickEntry('IMPORT_TIMETABLE')}
+                              className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-50 hover:bg-blue-50 text-slate-800 hover:text-blue-950 border border-slate-200 cursor-pointer"
+                            >
+                              <Upload className="w-3 h-3" />
+                              <span>Lịch TKB</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <a
                   href={typeof window !== 'undefined' ? `${window.location.origin}/?view=frontend` : '/?view=frontend'}
                   target="_blank"
@@ -1506,7 +1915,7 @@ export default function App() {
                   className="inline-flex items-center justify-center gap-1.5 min-h-[38px] min-w-[38px] sm:min-w-0 px-2 sm:px-3 py-1.5 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg cursor-pointer whitespace-nowrap"
                 >
                   <BellRing className="w-3.5 h-3.5 text-amber-700" />
-                  <span className="hidden md:inline">Nhắc trước 10p</span>
+                  <span className="hidden xl:inline">Nhắc trước 10p</span>
                 </button>
                 <button
                   type="button"
@@ -1525,27 +1934,38 @@ export default function App() {
               </div>
             </header>
 
-            {/* Tablet & Mobile Full Visible Menu Ribbon — guarantees EVERY CMS menu item is directly accessible without clipping */}
+            {/* Tablet & Mobile Compact Grouped Hub Ribbon — Only 6-7 clean hub buttons, 100% visible */}
             <nav
-              aria-label="Menu đầy đủ phân hệ CMS"
+              aria-label="Menu nhóm phân hệ CMS"
               className="lg:hidden bg-white border-b border-slate-200 px-3 py-2"
             >
               <div className="flex flex-wrap gap-1.5">
-                {navItems.map((item) => {
-                  const isActive = activeTab === item.id;
+                {allNavHubs.map((hub) => {
+                  const isActive = hub.children.some((c) => c.id === activeTab);
                   return (
                     <button
-                      key={item.id}
+                      key={hub.id}
                       type="button"
-                      onClick={() => setActiveTab(item.id)}
+                      onClick={() => {
+                        if (!isActive) setActiveTab(hub.defaultTab);
+                      }}
                       className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                         isActive
                           ? 'bg-blue-900 text-white'
                           : 'bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100'
                       }`}
                     >
-                      {item.icon}
-                      <span>{item.label}</span>
+                      {hub.icon}
+                      <span>{hub.shortLabel}</span>
+                      {typeof hub.badgeCount === 'number' && hub.badgeCount > 0 && (
+                        <span
+                          className={`text-[10px] font-bold tabular-nums ${
+                            isActive ? 'text-amber-300' : 'text-red-700'
+                          }`}
+                        >
+                          {hub.badgeCount}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -1570,6 +1990,44 @@ export default function App() {
             )}
 
             <main className="flex-1 p-3.5 sm:p-5 lg:p-8 pb-24 lg:pb-8 max-w-[1360px] w-full mx-auto min-w-0">
+              {/* In-Page Grouped Hub Sub-Navigation Bar (when active Hub has 2+ related workspaces) */}
+              {activeHub && activeHub.children.length > 1 && (
+                <div className="mb-4 bg-white border border-slate-200 rounded-xl p-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1">
+                    {activeHub.children.map((child) => {
+                      const isActiveChild = activeTab === child.id;
+                      return (
+                        <button
+                          key={child.id}
+                          type="button"
+                          onClick={() => setActiveTab(child.id)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                            isActiveChild
+                              ? 'bg-blue-900 text-white shadow-xs'
+                              : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
+                          }`}
+                        >
+                          {child.icon}
+                          <span>{child.label}</span>
+                          {typeof child.count === 'number' && (
+                            <span
+                              className={`text-[11px] tabular-nums font-bold ${
+                                isActiveChild ? 'text-blue-200' : 'text-slate-500'
+                              }`}
+                            >
+                              · {child.count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="text-[11px] text-slate-400 px-2 hidden md:inline whitespace-nowrap">
+                    Nhóm: <strong className="text-slate-600">{activeHub.label}</strong>
+                  </span>
+                </div>
+              )}
+
               <SessionExpiredBanner
                 reason={sessionExpiredReason}
                 recovering={recoveringSession}
@@ -1670,6 +2128,7 @@ export default function App() {
                     initialClassFilter={crossNavPreset?.classFilter}
                     initialTeacherFilter={crossNavPreset?.teacherId}
                     initialSubTab={crossNavPreset?.timetableSubTab}
+                    quickAction={timetableQuickAction}
                     onRefresh={refreshWorkspace}
                     onOpenDrawer={setDrawerTarget}
                     onCrossNavigate={handleCrossNavigate}
@@ -1681,6 +2140,7 @@ export default function App() {
                     workspace={workspace}
                     indexes={workspaceIndexes}
                     siteConfig={siteConfig}
+                    quickAction={teacherQuickAction}
                     onRefresh={refreshWorkspace}
                     onOpenDrawer={setDrawerTarget}
                     onCrossNavigate={handleCrossNavigate}
@@ -1696,6 +2156,7 @@ export default function App() {
                     initialClassFilter={crossNavPreset?.classFilter || attendancePreset?.centerClass}
                     initialShiftLabel={crossNavPreset?.shiftLabel || attendancePreset?.shiftLabel}
                     initialTeacherId={crossNavPreset?.teacherId}
+                    quickAction={studentQuickAction}
                     onOpenDrawer={setDrawerTarget}
                     onCrossNavigate={handleCrossNavigate}
                     onRequestRelogin={() => setShowReloginModal(true)}

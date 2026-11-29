@@ -1696,7 +1696,7 @@ export const SupportSystemModule: React.FC<SupportSystemModuleProps> = ({
                 />
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Khối lớp (3–12)</label>
+                <label className="block font-semibold text-slate-700 mb-1">Khối lớp (1–12)</label>
                 <select
                   value={convertForm.grade}
                   onChange={(e) => {

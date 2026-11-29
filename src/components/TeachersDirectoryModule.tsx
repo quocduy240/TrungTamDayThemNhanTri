@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Calendar,
@@ -47,6 +47,7 @@ interface TeachersDirectoryModuleProps {
   workspace: WorkspacePayload;
   indexes: WorkspaceIndexes | null;
   siteConfig?: Partial<SiteConfig>;
+  quickAction?: { nonce: number; type: 'CREATE' | 'IMPORT' } | null;
   onRefresh: () => Promise<void>;
   onOpenDrawer: (target: QuickDrawerTarget) => void;
   onCrossNavigate: (intent: CrossNavIntent) => void;
@@ -57,6 +58,7 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
   workspace,
   indexes,
   siteConfig,
+  quickAction,
   onRefresh,
   onOpenDrawer,
   onCrossNavigate,
@@ -76,6 +78,17 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [showPrintStudio, setShowPrintStudio] = useState(false);
+  const lastQuickNonceRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!quickAction || !canManage || quickAction.nonce === lastQuickNonceRef.current) return;
+    lastQuickNonceRef.current = quickAction.nonce;
+    if (quickAction.type === 'CREATE') {
+      setShowCreateForm(true);
+    } else if (quickAction.type === 'IMPORT') {
+      setShowImportModal(true);
+    }
+  }, [quickAction, canManage]);
   const [localTemplates, setLocalTemplates] = useState<PrintTemplate[]>(() =>
     ensureSystemPrintTemplates(workspace.printTemplates),
   );

@@ -109,7 +109,8 @@ interface TimetableModuleProps {
   siteConfig?: SiteConfig;
   initialClassFilter?: string;
   initialTeacherFilter?: string;
-  initialSubTab?: 'SCHEDULE' | 'AVAILABILITY' | 'LEAVES' | 'ROOMS';
+  initialSubTab?: 'SCHEDULE' | 'REVIEW_GRID' | 'AVAILABILITY' | 'LEAVES' | 'ROOMS';
+  quickAction?: { nonce: number; type: 'CREATE_MAIN' | 'SPLIT_REVIEW' | 'IMPORT' | 'AUTO_SCHEDULE' } | null;
   onRefresh: () => Promise<void>;
   onOpenDrawer?: (target: QuickDrawerTarget) => void;
   onCrossNavigate?: (intent: CrossNavIntent) => void;
@@ -168,6 +169,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
   initialClassFilter,
   initialTeacherFilter,
   initialSubTab,
+  quickAction,
   onRefresh,
   onOpenDrawer,
   onCrossNavigate,
@@ -207,12 +209,32 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
       if (canEdit) setActiveTab(initialSubTab === 'AVAILABILITY' ? 'TEACHERS' : 'GRID');
     }
     if (initialSubTab && canEdit) {
-      if (initialSubTab === 'AVAILABILITY') setActiveTab('TEACHERS');
+      if (initialSubTab === 'REVIEW_GRID') setActiveTab('REVIEW_GRID');
+      else if (initialSubTab === 'AVAILABILITY') setActiveTab('TEACHERS');
       else if (initialSubTab === 'LEAVES') setActiveTab('LEAVES');
       else if (initialSubTab === 'ROOMS') setActiveTab('ROOMS');
       else setActiveTab('GRID');
     }
   }, [initialClassFilter, initialTeacherFilter, initialSubTab, canEdit]);
+
+  const lastQuickNonceRef = React.useRef<number>(0);
+  useEffect(() => {
+    if (!quickAction || !canEdit || quickAction.nonce === lastQuickNonceRef.current) return;
+    lastQuickNonceRef.current = quickAction.nonce;
+    if (quickAction.type === 'CREATE_MAIN') {
+      setActiveTab('GRID');
+      setSlotDraft((prev) => ({ ...prev, slotType: 'MAIN' }));
+      setEditingSlotId(null);
+      setEditorMode('CREATE');
+    } else if (quickAction.type === 'SPLIT_REVIEW') {
+      setActiveTab('REVIEW_GRID');
+      setReviewSplitModalSignal((n) => n + 1);
+    } else if (quickAction.type === 'IMPORT') {
+      setSmartImportEntity('TIMETABLE');
+    } else if (quickAction.type === 'AUTO_SCHEDULE') {
+      setAutoSchedulerOpen(true);
+    }
+  }, [quickAction, canEdit]);
 
   // Smart Multi-Dimensional Import & Personalized PDF Dispatch Modals
   const [smartImportEntity, setSmartImportEntity] = useState<SmartImportEntityType | null>(null);
@@ -699,7 +721,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
           method: 'POST',
           body: JSON.stringify(slotDraft),
         });
-        setStatusMessage('Đã thêm ca học mới và kiểm duyệt đủ 5 lớp chống xung đột.');
+        setStatusMessage('Đã thêm ca học mới và kiểm duyệt đủ 6 lớp chống xung đột.');
       } else if (editorMode === 'EDIT' && editingSlotId) {
         await apiRequest(`/api/v1/timetable/${editingSlotId}`, {
           method: 'PATCH',
@@ -1340,7 +1362,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
           </h1>
           <p className="text-sm text-slate-600 mt-1">
             {canEdit
-              ? 'Kéo-thả trực tiếp block ca học, hoán đổi 2 chiều tự kiểm tra 5 lớp chống trùng, cấu hình phòng học & duyệt nghỉ đột xuất.'
+              ? 'Tách bạch TKB Chính (GV Bộ môn) & TKB Phụ (Trả kiểm bài · chia 3 nhóm 6–7 HS), kiểm duyệt 6 lớp chống trùng & loại trừ 2 chiều.'
               : isTeacher
                 ? 'Xem lịch dạy cá nhân, đăng ký khung giờ rảnh hàng tuần và gửi đơn xin nghỉ đột xuất tới Quản lý.'
                 : 'Thời khóa biểu cá nhân hóa đồng bộ trực tiếp từ hệ thống điều phối Nhân Trí.'}
@@ -3700,7 +3722,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
               <div className="space-y-2">
                 <p className="text-xs text-emerald-700 font-medium flex items-center gap-1.5">
                   <Check className="w-4 h-4" />
-                  Hợp lệ cả 5 lớp: không trùng giáo viên, phòng trống, khớp lịch rảnh &amp; hỗ trợ chia nhóm nhỏ song song.
+                  Hợp lệ cả 6 lớp: không trùng GV, phòng trống, khớp lịch rảnh &amp; đảm bảo loại trừ 2 chiều TKB Chính ↔ TKB Phụ.
                 </p>
                 {draftConstraintResult.warnings && draftConstraintResult.warnings.length > 0 && (
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 space-y-1">
@@ -3904,7 +3926,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
           <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-5">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <p className="text-xs font-semibold text-red-700">Bố trí Giáo viên dạy thay (Lọc đủ 5 lớp)</p>
+                <p className="text-xs font-semibold text-red-700">Bố trí Giáo viên dạy thay (Lọc đủ 6 lớp)</p>
                 <h3 className="text-lg font-bold text-slate-950 mt-0.5">
                   {subModal.slot.centerClass} · {subModal.slot.subject} ({dayLabel(subModal.slot.day)}{' '}
                   {subModal.slot.timeRange})

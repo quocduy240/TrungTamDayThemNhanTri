@@ -37,7 +37,7 @@ export interface CrossNavIntent {
   classFilter?: string;
   teacherId?: string;
   studentId?: string;
-  timetableSubTab?: 'SCHEDULE' | 'AVAILABILITY' | 'LEAVES' | 'ROOMS';
+  timetableSubTab?: 'SCHEDULE' | 'REVIEW_GRID' | 'AVAILABILITY' | 'LEAVES' | 'ROOMS';
   shiftLabel?: string;
 }
 
