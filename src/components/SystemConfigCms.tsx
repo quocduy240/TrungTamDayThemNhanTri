@@ -29,12 +29,18 @@ import type {
   AutoBackupEntry,
   CoursePackage,
   DataHealthReport,
+  EducationLevelVisibilityConfig,
   FrontendMode,
+  NationalExam,
   RoleInviteDoc,
   SiteConfig,
+  Student,
+  TimetableSlot,
   UserProfileDoc,
   UserRole,
 } from '../types';
+import { LevelVisibilityControl } from './LevelVisibilityControl';
+import { DEFAULT_LEVEL_VISIBILITY } from '../lib/gradeLevelConfig';
 import type { SnapshotDiffPreview } from '../lib/operationsEngine';
 import { ADMIN_EMAIL, ADMIN_EMAIL_SECONDARY, SUPER_ADMIN_EMAIL } from '../lib/firebase';
 import {
@@ -54,6 +60,10 @@ interface SystemConfigCmsProps {
   currentUser: AuthUser;
   siteConfig: SiteConfig;
   authPolicy: AuthPolicy;
+  levelVisibility?: EducationLevelVisibilityConfig;
+  workspaceStudents?: Student[];
+  workspaceTimetable?: TimetableSlot[];
+  workspaceExams?: NationalExam[];
   auditLogs: AccessAuditLog[];
   archivedStudents?: ArchivedStudentRecord[];
   archivedTeachers?: ArchivedTeacherRecord[];
@@ -61,6 +71,7 @@ interface SystemConfigCmsProps {
   bootstrap: BootstrapPayload;
   onConfigSaved: (next: SiteConfig) => void;
   onUpdateAuthPolicy: (next: AuthPolicy) => Promise<void>;
+  onUpdateLevelVisibility?: (next: EducationLevelVisibilityConfig) => Promise<void>;
   onJumpToInlineEdit: () => void;
   onRefreshWorkspace?: () => Promise<void>;
 }
@@ -69,6 +80,10 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
   currentUser,
   siteConfig,
   authPolicy,
+  levelVisibility,
+  workspaceStudents = [],
+  workspaceTimetable = [],
+  workspaceExams = [],
   auditLogs,
   archivedStudents = [],
   archivedTeachers = [],
@@ -76,6 +91,7 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
   bootstrap,
   onConfigSaved,
   onUpdateAuthPolicy,
+  onUpdateLevelVisibility,
   onJumpToInlineEdit,
   onRefreshWorkspace,
 }) => {
@@ -563,6 +579,19 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Always-Accessible School Level & Grade Publish/Unpublish Control Panel */}
+      {onUpdateLevelVisibility && (
+        <LevelVisibilityControl
+          variant="panel"
+          visibility={levelVisibility || siteConfig.levelVisibility || DEFAULT_LEVEL_VISIBILITY}
+          canEdit={canManageOperationalRbac}
+          students={workspaceStudents}
+          timetable={workspaceTimetable}
+          exams={workspaceExams}
+          onChange={onUpdateLevelVisibility}
+        />
+      )}
 
       {/* Sub-navigation Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">

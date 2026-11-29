@@ -15,6 +15,7 @@ import {
   DEFAULT_PROMO_BANNERS,
   ensureDefaultReusableBlocks,
 } from '../src/lib/contentStudioEngine.ts';
+import { sanitizeLevelVisibility } from '../src/lib/gradeLevelConfig.ts';
 import { INITIAL_DB } from './seedData.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -107,6 +108,36 @@ function normalizeDbState(parsed: DatabaseState): DatabaseState {
   }
   if (!Array.isArray(parsed.timetableSpecialBlocks)) {
     parsed.timetableSpecialBlocks = [];
+  }
+  parsed.levelVisibility = sanitizeLevelVisibility(parsed.levelVisibility);
+  // Upgrade persisted Cấp 1 course copy if it still only lists Grades 3-5
+  if (Array.isArray(parsed.courses)) {
+    parsed.courses = parsed.courses.map((c) => {
+      if (c.level === 'CAP_1' && !c.grades.includes('Lớp 1')) {
+        const seedCap1 = INITIAL_DB.courses.find((sc) => sc.level === 'CAP_1');
+        return {
+          ...c,
+          title: c.title.includes('Khối 3, 4, 5')
+            ? c.title.replace('Khối 3, 4, 5', 'Khối 1, 2, 3, 4, 5')
+            : c.title,
+          titleEn: c.titleEn.includes('3, 4, 5')
+            ? c.titleEn.replace('3, 4, 5', '1–5')
+            : c.titleEn,
+          grades: seedCap1?.grades || 'Lớp 1 · Lớp 2 · Lớp 3 · Lớp 4 · Lớp 5',
+        };
+      }
+      return c;
+    });
+  }
+  // Ensure Grade 1-2 starter exams are present if missing from legacy snapshot
+  if (Array.isArray(parsed.exams)) {
+    const existingExamIds = new Set(parsed.exams.map((e) => e.id));
+    const starterPrimaryExams = INITIAL_DB.exams.filter(
+      (e) => e.level === 'CAP_1' && !existingExamIds.has(e.id),
+    );
+    if (starterPrimaryExams.length > 0) {
+      parsed.exams = [...starterPrimaryExams, ...parsed.exams];
+    }
   }
   parsed.teachers = (parsed.teachers || []).map((t) => {
     const teacherGroup =

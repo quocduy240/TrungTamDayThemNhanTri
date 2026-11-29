@@ -33,6 +33,8 @@ import type {
   AuthUser,
   CoursePackage,
   DayOfWeek,
+  EducationLevel,
+  EducationLevelVisibilityConfig,
   FrontendMode,
   Language,
   NationalExam,
@@ -53,6 +55,20 @@ import {
 import { buildTuitionTransferMemo, buildVietQrUrl } from '../lib/vietqr';
 import { calculateTuitionBreakdown, findFamilyForStudent } from '../lib/tuitionCalculator';
 import { studentBelongsToClass } from '../lib/timetableEngine';
+import {
+  applyVisibilityToCourse,
+  DEFAULT_LEVEL_VISIBILITY,
+  EDUCATION_LEVELS,
+  formatGradesShortRange,
+  formatLevelVisibilitySummary,
+  getPublishedGradesForLevel,
+  getPublishedLevels,
+  getPublishedLevelsHeadline,
+  hasAnyHiddenGradeOrLevel,
+  isClassNamePublished,
+  isGradePublished,
+  sanitizeLevelVisibility,
+} from '../lib/gradeLevelConfig';
 import {
   buildExamDocumentHtml,
   buildReportCardDocumentHtml,
@@ -81,6 +97,7 @@ interface FrontendPortalProps {
   workspace: WorkspacePayload | null;
   siteConfig: SiteConfig;
   authPolicy: AuthPolicy;
+  levelVisibility?: EducationLevelVisibilityConfig;
   courses: CoursePackage[];
   currentUser: AuthUser | null;
   frontendMode: FrontendMode;
@@ -183,6 +200,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   workspace,
   siteConfig,
   authPolicy,
+  levelVisibility,
   courses,
   currentUser,
   frontendMode,
@@ -299,13 +317,47 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
     message: '',
   });
 
+  const activeLevelVis = useMemo(
+    () =>
+      sanitizeLevelVisibility(
+        levelVisibility ||
+          workspace?.levelVisibility ||
+          bootstrap.levelVisibility ||
+          siteConfig.levelVisibility ||
+          DEFAULT_LEVEL_VISIBILITY,
+      ),
+    [levelVisibility, workspace?.levelVisibility, bootstrap.levelVisibility, siteConfig.levelVisibility],
+  );
+
+  const publishedLevels = useMemo(() => getPublishedLevels(activeLevelVis), [activeLevelVis]);
+
+  const visibleCourses = useMemo(
+    () =>
+      courses
+        .map((c) => applyVisibilityToCourse(c, activeLevelVis))
+        .filter((c): c is CoursePackage => Boolean(c)),
+    [courses, activeLevelVis],
+  );
+
+  // Auto-keep tuition calculator synced to an active published level
+  useEffect(() => {
+    if (publishedLevels.length > 0 && !publishedLevels.includes(calcLevel)) {
+      setCalcLevel(publishedLevels[0]);
+    }
+  }, [publishedLevels, calcLevel]);
+
   const liveTimetable: TimetableSlot[] = useMemo(() => {
-    return workspace?.timetable || bootstrap.timetable || [];
-  }, [workspace, bootstrap]);
+    const raw = workspace?.timetable || bootstrap.timetable || [];
+    if (currentUser?.role === 'STUDENT' || currentUser?.role === 'PARENT') {
+      return raw;
+    }
+    return raw.filter((slot) => isClassNamePublished(slot.centerClass, activeLevelVis));
+  }, [workspace, bootstrap, currentUser?.role, activeLevelVis]);
 
   const liveExams: NationalExam[] = useMemo(() => {
-    return workspace?.exams || bootstrap.exams || [];
-  }, [workspace, bootstrap]);
+    const raw = workspace?.exams || bootstrap.exams || [];
+    return raw.filter((ex) => isGradePublished(ex.grade, activeLevelVis));
+  }, [workspace, bootstrap, activeLevelVis]);
 
   const classOptions = useMemo(() => {
     const set = new Set(liveTimetable.map((s) => s.centerClass));
@@ -321,7 +373,8 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   }, [liveTimetable, filterClass, filterPeriod]);
 
   const estimatedFee = useMemo(() => {
-    const course = courses.find((c) => c.level === calcLevel) || courses[1] || courses[0];
+    const course =
+      visibleCourses.find((c) => c.level === calcLevel) || visibleCourses[0] || courses[0];
     if (!course) {
       return {
         monthlyBase: 0,
@@ -504,12 +557,14 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   }
 
   function handleCopyEstimateForZalo() {
+    const activeGrades = getPublishedGradesForLevel(calcLevel, activeLevelVis);
+    const rangeLabel = formatGradesShortRange(activeGrades);
     const levelLabel =
       calcLevel === 'CAP_1'
-        ? 'Cấp 1 (Tiểu học Lớp 3–5)'
+        ? `Cấp 1 (Tiểu học Lớp ${rangeLabel})`
         : calcLevel === 'CAP_2'
-          ? 'Cấp 2 (THCS Trọn gói Lớp 6–9)'
-          : `Cấp 3 (THPT · ${calcSubjectsCount} môn)`;
+          ? `Cấp 2 (THCS Trọn gói Lớp ${rangeLabel})`
+          : `Cấp 3 (THPT Lớp ${rangeLabel} · ${calcSubjectsCount} môn)`;
     const addons = [
       calcLevel !== 'CAP_3' && calcBoarding ? 'Bán trú cơm nước' : null,
       calcLevel !== 'CAP_3' && calcShuttle ? 'Đưa rước tận nơi' : null,
@@ -538,7 +593,9 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   }
 
   function openCourseModal(course: CoursePackage) {
-    const defaultGrade = course.level === 'CAP_1' ? 5 : course.level === 'CAP_2' ? 7 : 10;
+    const allowedGrades = getPublishedGradesForLevel(course.level, activeLevelVis);
+    const defaultGrade =
+      allowedGrades[0] ?? (course.level === 'CAP_1' ? 1 : course.level === 'CAP_2' ? 6 : 10);
     setSelectedCourse(course);
     setEnrollResult(null);
     setEnrollError('');
@@ -700,9 +757,9 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
         </div>
       )}
 
-      {/* Strict 3-Zone Top Bar with Ultra-Slim 3-Mode Frontend Dropdown */}
+      {/* Full Non-Clipped Responsive Navigation Bar */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 min-h-[3.5rem] sm:min-h-[4rem] py-2 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
           {/* Zone 1: Brand Mark */}
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 min-w-0">
             <BrandLogo size="sm" />
@@ -719,17 +776,41 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             </div>
           </div>
 
-          {/* Zone 2: Ultra-Slim Dropdown Switcher for 3 Refined Frontend Display Modes */}
-          <div className="relative" ref={dropdownRef}>
+          {/* Zone 2: Full Direct Mode Switcher Tabs (Visible directly on lg+ so NO menu item is hidden) */}
+          <nav
+            aria-label="Chọn cổng giao diện Frontend"
+            className="hidden lg:flex items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl"
+          >
+            {MODE_OPTIONS.map((opt) => {
+              const isActive = opt.id === frontendMode;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeFrontendMode(opt.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    isActive
+                      ? 'bg-blue-900 text-white shadow-xs'
+                      : 'text-slate-700 hover:bg-white hover:text-slate-950'
+                  }`}
+                >
+                  <span className={isActive ? 'text-blue-200' : 'text-blue-900'}>{opt.icon}</span>
+                  <span>{lang === 'vi' ? opt.labelVi : opt.labelEn}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Compact Dropdown Switcher on Tablet/Mobile (< lg) */}
+          <div className="relative lg:hidden" ref={dropdownRef}>
             <button
               type="button"
               onClick={() => setDropdownOpen((o) => !o)}
               aria-expanded={dropdownOpen}
-              className="inline-flex items-center gap-1.5 sm:gap-2 min-h-[40px] px-2.5 sm:px-3.5 text-xs sm:text-sm font-medium text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-200/90 rounded-lg transition-colors cursor-pointer whitespace-nowrap max-w-[165px] sm:max-w-none"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 text-xs font-medium text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-200/90 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
             >
               <span className="text-blue-900 shrink-0">{activeModeMeta.icon}</span>
-              <span className="text-slate-400 hidden md:inline text-xs font-normal">Giao diện:</span>
-              <span className="font-semibold text-slate-950 truncate">
+              <span className="font-semibold text-slate-950">
                 {lang === 'vi' ? activeModeMeta.labelVi : activeModeMeta.labelEn}
               </span>
               <ChevronDown
@@ -740,7 +821,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             </button>
 
             {dropdownOpen && (
-              <div className="absolute right-0 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 mt-2 w-[min(20rem,calc(100vw-1.5rem))] bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-50">
+              <div className="absolute left-0 sm:left-1/2 sm:-translate-x-1/2 mt-2 w-[min(20rem,calc(100vw-1.5rem))] bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-50">
                 <p className="px-2.5 py-1.5 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
                   Chọn chế độ hiển thị Frontend
                 </p>
@@ -783,24 +864,24 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             )}
           </div>
 
-          {/* Zone 3: ZPD Guide + Language + Gmail Sign-In / CMS Entry */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Zone 3: ZPD Guide + Language + Gmail Sign-In / CMS Entry (wraps cleanly, zero clipped actions) */}
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <PWAInstallButton variant="header" />
 
             <button
               type="button"
               onClick={() => setShowZpdManual(true)}
               title="Mở Cẩm nang hướng dẫn theo đối tượng"
-              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] sm:min-w-0 px-2 sm:px-2.5 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-2.5 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
               <BookOpen className="w-3.5 h-3.5 text-blue-900" />
-              <span className="hidden md:inline">Cẩm nang</span>
+              <span>Cẩm nang</span>
             </button>
 
             <button
               type="button"
               onClick={onToggleLang}
-              className="hidden sm:inline-flex items-center justify-center min-h-[40px] px-2.5 text-xs font-semibold text-slate-600 hover:text-slate-950 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center min-h-[38px] px-2 text-xs font-semibold text-slate-600 hover:text-slate-950 hover:bg-slate-100 border border-slate-200/70 rounded-lg transition-colors cursor-pointer"
             >
               {lang === 'vi' ? 'EN' : 'VI'}
             </button>
@@ -812,10 +893,10 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                   onClick={() =>
                     onOpenCms(currentUser.role === 'TEACHER' ? 'teacher-portal' : 'overview')
                   }
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-2.5 sm:px-3.5 text-xs sm:text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <LayoutDashboard className="w-3.5 h-3.5" />
-                  <span className="hidden xs:inline">
+                  <span>
                     {currentUser.role === 'TEACHER'
                       ? 'Cổng GV'
                       : isAdminOrSuper(currentUser.role)
@@ -827,7 +908,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                   type="button"
                   onClick={() => onLogout()}
                   title="Đăng xuất"
-                  className="inline-flex items-center justify-center gap-1 min-h-[40px] min-w-[40px] sm:min-w-0 px-2 sm:px-2.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1 min-h-[38px] px-2.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Đăng xuất</span>
@@ -841,24 +922,67 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                   onClick={() => {
                     onSignInGmail('AUTO').catch(() => {});
                   }}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-2.5 sm:px-3.5 text-xs sm:text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <LogIn className="w-3.5 h-3.5" />
-                  <span className="sm:hidden">{authBusy ? '...' : 'Đăng nhập'}</span>
-                  <span className="hidden sm:inline">
-                    {authBusy ? 'Đang kết nối...' : 'Đăng nhập Gmail'}
-                  </span>
+                  <span>{authBusy ? 'Đang kết nối...' : 'Đăng nhập Gmail'}</span>
                 </button>
                 {authPolicy.allowDemoPreview && (
                   <button
                     type="button"
                     onClick={onOpenRoleModal}
-                    className="hidden md:inline-flex items-center min-h-[40px] px-3 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                    className="inline-flex items-center min-h-[38px] px-2.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                   >
                     Dùng thử vai trò
                   </button>
                 )}
               </div>
+            )}
+          </div>
+        </div>
+
+        {/* Full Section Anchor Sub-Menu Bar (Wraps cleanly so all page sections stay visible & 1-click reachable) */}
+        <div className="border-t border-slate-100 bg-slate-50/95">
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2">
+            <nav aria-label="Điều hướng mục nội dung" className="flex flex-wrap items-center gap-1.5">
+              {(frontendMode === 'NEW_CUSTOMER'
+                ? [
+                    { href: '#khoa-hoc', label: 'Khóa học & Biểu phí' },
+                    { href: '#quy-trinh', label: 'Quy trình Dạy & Học' },
+                    { href: '#doi-ngu-gv', label: 'Đội ngũ Giáo viên' },
+                    { href: '#tu-van', label: 'Dự toán 30s & Tư vấn AI' },
+                    { href: '#hoat-dong-nhantri', label: 'Tin tức & Hoạt động' },
+                  ]
+                : frontendMode === 'TEACHER_STUDENT'
+                  ? [
+                      { href: '#tkb-tuan', label: 'Thời khóa biểu tuần' },
+                      { href: '#luyen-de-gdpt', label: 'Ngân hàng Đề GDPT 2018' },
+                      { href: '#hoat-dong-nhantri', label: 'Tin tức & Hoạt động' },
+                    ]
+                  : [
+                      { href: '#hoc-ba-phu-huynh', label: 'Học bạ & Chuyên cần' },
+                      { href: '#hoat-dong-nhantri', label: 'Tin tức & Hoạt động' },
+                    ]
+              ).map((item) => (
+                <a
+                  key={item.href}
+                  href={item.href}
+                  className="px-2.5 py-1 text-[11px] sm:text-xs font-semibold text-slate-700 hover:text-blue-950 hover:bg-white rounded-md border border-transparent hover:border-slate-200 transition-colors whitespace-nowrap"
+                >
+                  {item.label}
+                </a>
+              ))}
+            </nav>
+
+            {canInlineEdit && hasAnyHiddenGradeOrLevel(activeLevelVis) && (
+              <button
+                type="button"
+                onClick={() => onOpenCms('system')}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold text-amber-900 bg-amber-50 border border-amber-200 hover:bg-amber-100 cursor-pointer whitespace-nowrap"
+                title={formatLevelVisibilitySummary(activeLevelVis)}
+              >
+                <span>Đang tạm ẩn một số cấp/khối · Quản lý trong CMS</span>
+              </button>
             )}
           </div>
         </div>
@@ -2201,8 +2325,12 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
 
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-10 pt-8 border-t border-slate-200">
                 <div>
-                  <p className="font-mono-num text-2xl font-bold text-blue-950">3 Cấp học</p>
-                  <p className="text-xs text-slate-600 mt-1">Tiểu học (3–5) · THCS (6–9) · THPT (10–12)</p>
+                  <p className="font-mono-num text-2xl font-bold text-blue-950">
+                    {publishedLevels.length} Cấp học
+                  </p>
+                  <p className="text-xs text-slate-600 mt-1">
+                    {getPublishedLevelsHeadline(activeLevelVis)}
+                  </p>
                 </div>
                 <div>
                   <p className="font-mono-num text-2xl font-bold text-blue-950">
@@ -2238,8 +2366,35 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
               </p>
             </div>
 
-            <div className="grid lg:grid-cols-3 gap-6">
-              {courses.map((course) => (
+            {visibleCourses.length === 0 ? (
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-8 text-center space-y-3">
+                <p className="text-base font-bold text-slate-900">
+                  Trung tâm đang cập nhật lịch chiêu sinh các khối lớp mới
+                </p>
+                <p className="text-sm text-slate-600 max-w-lg mx-auto">
+                  Quý Phụ huynh và Học sinh vui lòng liên hệ trực tiếp Zalo {siteConfig.hotlineZalo} để được tư vấn lộ trình phù hợp.
+                </p>
+                <a
+                  href={sanitizeSafeUrl(siteConfig.zaloUrl, false) || `tel:${hotlineDigits}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg"
+                >
+                  <Phone className="w-4 h-4" />
+                  <span>Nhắn Zalo {siteConfig.hotlineZalo}</span>
+                </a>
+              </div>
+            ) : (
+            <div
+              className={`grid gap-6 ${
+                visibleCourses.length === 1
+                  ? 'max-w-xl mx-auto'
+                  : visibleCourses.length === 2
+                    ? 'lg:grid-cols-2 max-w-4xl mx-auto'
+                    : 'lg:grid-cols-3'
+              }`}
+            >
+              {visibleCourses.map((course) => (
                 <article
                   key={course.id}
                   className="flex flex-col justify-between bg-white border border-slate-200 rounded-xl overflow-hidden hover:border-blue-300 transition-colors"
@@ -2324,6 +2479,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                 </article>
               ))}
             </div>
+            )}
           </section>
 
           {/* Teaching Process & Authentic Center Gallery */}
@@ -2396,7 +2552,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
           </section>
 
           {/* Faculty Directory */}
-          <section className="max-w-7xl mx-auto px-6 py-16">
+          <section id="doi-ngu-gv" className="max-w-7xl mx-auto px-6 py-16">
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
               <div>
                 <p className="text-xs font-semibold text-blue-900">Tốt nghiệp Thạc sĩ, Cử nhân · Tận tâm, tận lực</p>
@@ -2438,25 +2594,32 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                 <div className="space-y-4 bg-slate-900 border border-slate-800 rounded-xl p-6">
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-2">Chọn cấp học</label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {[
-                        { id: 'CAP_1', label: 'Cấp 1 (3–5)' },
-                        { id: 'CAP_2', label: 'Cấp 2 (6–9)' },
-                        { id: 'CAP_3', label: 'Cấp 3 (10–12)' },
-                      ].map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => setCalcLevel(opt.id as 'CAP_1' | 'CAP_2' | 'CAP_3')}
-                          className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                            calcLevel === opt.id
-                              ? 'bg-blue-700 text-white'
-                              : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
+                    <div
+                      className={`grid gap-2 ${
+                        publishedLevels.length === 1
+                          ? 'grid-cols-1'
+                          : publishedLevels.length === 2
+                            ? 'grid-cols-2'
+                            : 'grid-cols-3'
+                      }`}
+                    >
+                      {EDUCATION_LEVELS.filter((lv) => publishedLevels.includes(lv.code)).map((lv) => {
+                        const activeGrades = getPublishedGradesForLevel(lv.code, activeLevelVis);
+                        return (
+                          <button
+                            key={lv.code}
+                            type="button"
+                            onClick={() => setCalcLevel(lv.code as EducationLevel)}
+                            className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                              calcLevel === lv.code
+                                ? 'bg-blue-700 text-white'
+                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                            }`}
+                          >
+                            {lv.shortLabel} ({formatGradesShortRange(activeGrades)})
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -2584,7 +2747,8 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        const c = courses.find((x) => x.level === calcLevel) || courses[0];
+                        const c =
+                          visibleCourses.find((x) => x.level === calcLevel) || visibleCourses[0];
                         if (c) openCourseModal(c);
                       }}
                       className="flex-1 py-2.5 px-4 bg-white text-slate-950 font-semibold text-sm rounded-lg hover:bg-slate-100 cursor-pointer whitespace-nowrap"
@@ -2884,12 +3048,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                       onChange={(e) => setEnrollForm({ ...enrollForm, grade: Number(e.target.value) })}
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                     >
-                      {(selectedCourse.level === 'CAP_1'
-                        ? [3, 4, 5]
-                        : selectedCourse.level === 'CAP_2'
-                          ? [6, 7, 8, 9]
-                          : [10, 11, 12]
-                      ).map((g) => (
+                      {getPublishedGradesForLevel(selectedCourse.level, activeLevelVis).map((g) => (
                         <option key={g} value={g}>
                           Lớp {g}
                         </option>

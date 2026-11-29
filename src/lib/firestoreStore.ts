@@ -20,6 +20,7 @@ import {
 } from './firebase';
 import type { BootstrapPayload } from './api';
 import { DEFAULT_AUTH_POLICY } from './identityPolicy';
+import { DEFAULT_LEVEL_VISIBILITY, sanitizeLevelVisibility } from './gradeLevelConfig';
 import type {
   AuthPolicy,
   AuthUser,
@@ -49,7 +50,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   campus1: 'Cơ sở 1: 35 Lý Thường Kiệt, TP. Long Xuyên, Tỉnh An Giang',
   campus2: 'Cơ sở 2: Trung Tâm Nhân Trí 2 — TP. Long Xuyên, Tỉnh An Giang',
   announcementBanner:
-    '🎉 Chiêu sinh thường xuyên năm học 2026–2027 (Tiểu học Lớp 3–5 · THCS Trọn gói Lớp 6–9 · Luyện thi vào Lớp 10 & THPT Toán - Văn - Anh - Lý - Hóa - Sinh) · Phụ đạo bù bài MIỄN PHÍ · Liên hệ Cô Tâm: 0947 376 444.',
+    '🎉 Chiêu sinh thường xuyên năm học 2026–2027 (Tiểu học Lớp 1–5 · THCS Trọn gói Lớp 6–9 · Luyện thi vào Lớp 10 & THPT Toán - Văn - Anh - Lý - Hóa - Sinh) · Phụ đạo bù bài MIỄN PHÍ · Liên hệ Cô Tâm: 0947 376 444.',
   showAnnouncement: true,
   defaultFrontendMode: 'NEW_CUSTOMER',
   heroTitleTeacherStudent: 'Cổng Học Tập & Giảng Dạy Nhân Trí',
@@ -60,7 +61,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
     'Tra cứu Học bạ Online của con, xem chuyên cần & lịch học bù Thể dục, đồng bộ Google Calendar, xuất báo cáo Zalo và thanh toán học phí qua mã VietQR/MoMo.',
   heroTitleCustomer: 'Trung Tâm Dạy Thêm Nhân Trí — Trao tri thức, Gửi yêu thương',
   heroSubtitleCustomer:
-    'Hệ thống giáo dục chuẩn mực từ Lớp 3 đến Lớp 12 tại 35 Lý Thường Kiệt, TP. Long Xuyên: Dạy kèm Cấp 1 (phụ đạo bù bài miễn phí), Trọn gói Cấp 2 luyện thi Lớp 10 và Chuyên sâu 6 môn THPT & ĐGNL.',
+    'Hệ thống giáo dục chuẩn mực từ Lớp 1 đến Lớp 12 tại 35 Lý Thường Kiệt, TP. Long Xuyên: Dạy kèm Cấp 1 (phụ đạo bù bài miễn phí), Trọn gói Cấp 2 luyện thi Lớp 10 và Chuyên sâu 6 môn THPT & ĐGNL.',
   heroImageUrl: '/assets/aistudio/IMG_9559_62d21d91.webp',
   heroCaption: 'Thầy cô và học sinh Trung Tâm Dạy Thêm Học Thêm Nhân Trí tại TP. Long Xuyên, An Giang.',
   annualDiscountPercent: 10,
@@ -72,6 +73,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   enableOnlineExams: true,
   enableOnlinePayment: true,
   authPolicy: { ...DEFAULT_AUTH_POLICY },
+  levelVisibility: { ...DEFAULT_LEVEL_VISIBILITY },
 };
 
 const ADMIN_ALLOWED_CONFIG_KEYS = new Set<keyof SiteConfig>([
@@ -97,6 +99,7 @@ const ADMIN_ALLOWED_CONFIG_KEYS = new Set<keyof SiteConfig>([
   'heroImageUrl',
   'heroCaption',
   'annualDiscountPercent',
+  'levelVisibility',
   'updatedBy',
   'updatedAt',
 ]);
@@ -170,6 +173,7 @@ function sanitizeSiteConfig(cfg: SiteConfig): SiteConfig {
     enableOnlineExams: Boolean(cfg.enableOnlineExams),
     enableOnlinePayment: Boolean(cfg.enableOnlinePayment),
     authPolicy: sanitizeAuthPolicy(cfg.authPolicy),
+    levelVisibility: sanitizeLevelVisibility(cfg.levelVisibility),
     updatedBy: clampStr(cfg.updatedBy, 128, 'system'),
     updatedAt: clampStr(cfg.updatedAt, 60, new Date().toISOString()),
   };

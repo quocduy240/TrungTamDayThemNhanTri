@@ -13,7 +13,7 @@ import type {
 
 export const MULTI_SUBJECT_SUPPORT_LABEL = 'Hỗ trợ nhiều môn';
 
-export const ALL_GRADES: number[] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+export const ALL_GRADES: number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
 export const CAMPUS_OPTIONS: { code: CampusCode; shortLabel: string; label: string }[] = [
   { code: 'CS1', shortLabel: 'CS1', label: 'Cơ sở 1 (35 Lý Thường Kiệt)' },
@@ -135,7 +135,7 @@ export function sanitizeCampuses(input: unknown): CampusCode[] {
 
 export function formatTeachableGrades(grades?: number[]): string {
   if (!Array.isArray(grades) || grades.length === 0 || grades.length >= ALL_GRADES.length) {
-    return 'Mọi khối (3–12)';
+    return 'Mọi khối (1–12)';
   }
   const sorted = [...grades].sort((a, b) => a - b);
   const ranges: string[] = [];
@@ -155,7 +155,7 @@ export function formatTeachableGrades(grades?: number[]): string {
 }
 
 export function extractGradesFromClassName(className: string): number[] {
-  const matches = String(className || '').match(/\b(1[0-2]|[1-9])\b|(?:lớp|lop|khối|khoi)\s*(1[0-2]|[1-9])|(1[0-2]|[3-9])(?=[a-zA-Z])/gi);
+  const matches = String(className || '').match(/\b(1[0-2]|[1-9])\b|(?:lớp|lop|khối|khoi)\s*(1[0-2]|[1-9])|(1[0-2]|[1-9])(?=[a-zA-Z])/gi);
   if (!matches) return [];
   const found = new Set<number>();
   for (const m of matches) {

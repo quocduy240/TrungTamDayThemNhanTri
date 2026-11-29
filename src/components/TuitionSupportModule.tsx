@@ -1710,7 +1710,7 @@ export const SupportSystemModule: React.FC<SupportSystemModuleProps> = ({
                   }}
                   className="w-full h-9 px-3 border border-slate-300 rounded-lg bg-white"
                 >
-                  {[3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((g) => (
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((g) => (
                     <option key={g} value={g}>
                       Khối {g}
                     </option>

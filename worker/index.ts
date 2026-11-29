@@ -15,6 +15,14 @@ import {
   normalizePhoneVN,
 } from '../src/lib/identityPolicy.ts';
 import {
+  applyVisibilityToCourse,
+  formatLevelVisibilitySummary,
+  isGradePublished,
+  isStudentPublished,
+  isTeacherPublishedForLevels,
+  sanitizeLevelVisibility,
+} from '../src/lib/gradeLevelConfig.ts';
+import {
   ALL_SHIFT_KEYS,
   evaluateMoveOrSwap,
   evaluateSlotConstraints,
@@ -616,6 +624,34 @@ function normalizeWorkerState(parsed: DatabaseState): DatabaseState {
   if (!Array.isArray(parsed.promoBanners) || parsed.promoBanners.length === 0) {
     parsed.promoBanners = structuredClone(DEFAULT_PROMO_BANNERS);
   }
+  parsed.levelVisibility = sanitizeLevelVisibility(parsed.levelVisibility);
+  if (Array.isArray(parsed.courses)) {
+    parsed.courses = parsed.courses.map((c) => {
+      if (c.level === 'CAP_1' && !c.grades.includes('Lớp 1')) {
+        const seedCap1 = INITIAL_DB.courses.find((sc) => sc.level === 'CAP_1');
+        return {
+          ...c,
+          title: c.title.includes('Khối 3, 4, 5')
+            ? c.title.replace('Khối 3, 4, 5', 'Khối 1, 2, 3, 4, 5')
+            : c.title,
+          titleEn: c.titleEn.includes('3, 4, 5')
+            ? c.titleEn.replace('3, 4, 5', '1–5')
+            : c.titleEn,
+          grades: seedCap1?.grades || 'Lớp 1 · Lớp 2 · Lớp 3 · Lớp 4 · Lớp 5',
+        };
+      }
+      return c;
+    });
+  }
+  if (Array.isArray(parsed.exams)) {
+    const existingExamIds = new Set(parsed.exams.map((e) => e.id));
+    const starterPrimaryExams = INITIAL_DB.exams.filter(
+      (e) => e.level === 'CAP_1' && !existingExamIds.has(e.id),
+    );
+    if (starterPrimaryExams.length > 0) {
+      parsed.exams = [...starterPrimaryExams, ...parsed.exams];
+    }
+  }
   parsed.students = (parsed.students || []).map((st) => {
     let homeroomTeacherId = st.homeroomTeacherId;
     if (!homeroomTeacherId && st.homeroomTeacher) {
@@ -971,7 +1007,21 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
   // 1. BOOTSTRAP (STRICTLY PUBLIC — NO TIMETABLE OR TEACHER PII)
   if (method === 'GET' && pathname === '/api/v1/bootstrap') {
     const db = await loadState(env);
+    const levelVis = sanitizeLevelVisibility(db.levelVisibility);
     const hasEnvPass = Boolean(env.ADMIN_PASSCODE && env.ADMIN_PASSCODE.trim());
+    const visibleCourses = db.courses
+      .map((c) => applyVisibilityToCourse(c, levelVis))
+      .filter((c): c is NonNullable<typeof c> => Boolean(c));
+    const visibleExams = db.exams.filter((ex) => isGradePublished(ex.grade, levelVis));
+    const visibleTeachers = db.teachers
+      .filter((t) => isTeacherPublishedForLevels(t, levelVis))
+      .map(({ phone: _omitPhone, email: _omitEmail, ...pub }) => ({
+        ...pub,
+        phone: '',
+      }));
+    const visibleActiveStudentsCount = db.students.filter(
+      (s) => s.status === 'ACTIVE' && isStudentPublished(s, levelVis),
+    ).length;
     return json({
       center: {
         name: 'TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ',
@@ -988,15 +1038,12 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         facebookUrl: OFFICIAL_FANPAGE_URL,
         domain: 'daythemnhantri.com',
       },
-      courses: db.courses,
-      teachers: db.teachers.map(({ phone: _omitPhone, email: _omitEmail, ...pub }) => ({
-        ...pub,
-        phone: '',
-      })),
-      exams: db.exams,
+      courses: visibleCourses,
+      teachers: visibleTeachers,
+      exams: visibleExams,
       gallery: REAL_CENTER_GALLERY,
       fanpagePosts: FANPAGE_POSTS_FEED,
-      examsSummary: db.exams.map(
+      examsSummary: visibleExams.map(
         ({
           id,
           title,
@@ -1022,9 +1069,9 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         }),
       ),
       stats: {
-        activeStudents: db.students.filter((s) => s.status === 'ACTIVE').length,
-        teachersCount: db.teachers.length,
-        examsCount: db.exams.length,
+        activeStudents: visibleActiveStudentsCount,
+        teachersCount: visibleTeachers.length,
+        examsCount: visibleExams.length,
         campusesCount: 2,
       },
       security: {
@@ -1032,6 +1079,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         usingEnvPasscode: hasEnvPass,
       },
       authPolicy: getPolicy(db),
+      levelVisibility: levelVis,
       socialChannels: (db.socialChannels || []).filter((c) => c.active),
       socialPosts: (db.socialPosts || []).filter((p) => p.visible),
       editorialArticles: (db.editorialArticles || []).filter((a) => a.status === 'PUBLISHED'),
@@ -1728,6 +1776,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
           (user!.role === 'MANAGER' && n.targetRole === 'MANAGER'),
       ),
       authPolicy: getPolicy(db),
+      levelVisibility: sanitizeLevelVisibility(db.levelVisibility),
       auditLogs: isAdminUser ? (db.auditLogs || []) : [],
       socialChannels: db.socialChannels || [],
       socialPosts: isManagerUser ? (db.socialPosts || []) : (db.socialPosts || []).filter((p) => p.visible),
@@ -1781,7 +1830,15 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     const db = await loadState(env);
     const course = db.courses.find((c) => c.id === b.courseId) || db.courses[1] || db.courses[0];
     if (!course) return json({ error: 'Hệ thống chưa có khóa học nào được cấu hình.' }, 400);
-    const numericGrade = Math.min(12, Math.max(3, Number(b.grade) || 6));
+    const numericGrade = Math.min(12, Math.max(1, Number(b.grade) || 6));
+    if (!isGradePublished(numericGrade, db.levelVisibility)) {
+      return json(
+        {
+          error: `Khối lớp ${numericGrade} hiện đang tạm đóng tuyển sinh công khai. Vui lòng liên hệ Zalo Cô Tâm (0947 376 444) để được hỗ trợ.`,
+        },
+        400,
+      );
+    }
     const subjectsArray =
       Array.isArray(b.selectedSubjects) && b.selectedSubjects.length > 0
         ? b.selectedSubjects.map((s) => String(s || '').trim().slice(0, 60)).filter(Boolean).slice(0, 12)
@@ -1946,7 +2003,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     const fullName = String(b.fullName || '').trim();
     if (!fullName) return json({ error: 'Thiếu họ tên học sinh.' }, 400);
     const db = await loadState(env);
-    const grade = Math.min(12, Math.max(3, Number(b.grade) || 7));
+    const grade = Math.min(12, Math.max(1, Number(b.grade) || 7));
     const centerClass = String(b.centerClass || `Lớp ${grade}A1`);
     const requestedCode = typeof b.code === 'string' ? b.code.trim().toUpperCase() : '';
     const existingCodes = db.students.map((s) => s.code);
@@ -2065,6 +2122,48 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     return json({ authPolicy: nextPolicy, auditLogs: db.auditLogs || [] });
   }
 
+  if (method === 'GET' && pathname === '/api/v1/system/level-visibility') {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    return json({
+      levelVisibility: sanitizeLevelVisibility(db.levelVisibility),
+      stateVersion: db.stateVersion || 1,
+    });
+  }
+
+  if (method === 'PATCH' && pathname === '/api/v1/system/level-visibility') {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const prev = sanitizeLevelVisibility(db.levelVisibility);
+    const b = await readJson<Record<string, unknown>>();
+    const next = sanitizeLevelVisibility(
+      {
+        ...b,
+        updatedAt: new Date().toISOString(),
+        updatedBy: user!.email,
+      },
+      prev,
+    );
+    db.levelVisibility = next;
+    appendAuditLog(db, {
+      actorEmail: user!.email,
+      actorRole: user!.role,
+      action: 'LEVEL_VISIBILITY_UPDATE',
+      targetLabel: 'Hiển thị Cấp học & Khối lớp (Công khai / Tạm ẩn)',
+      detail: formatLevelVisibilitySummary(next),
+      status: 'UPDATED',
+    });
+    const expectedVer = Number(request.headers.get('x-expected-version'));
+    await saveState(env, db, Number.isInteger(expectedVer) && expectedVer >= 1 ? expectedVer : undefined);
+    return json({
+      levelVisibility: next,
+      summary: formatLevelVisibilitySummary(next),
+      stateVersion: db.stateVersion || 1,
+    });
+  }
+
   if (method === 'POST' && pathname === '/api/v1/students/import') {
     const denied = requireRole(['MANAGER', 'TEACHER']);
     if (denied) return denied;
@@ -2078,7 +2177,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       if (!fullName) continue;
       const centerClass = String(row.centerClass || 'Lớp 7A1').trim();
       const gradeMatch = centerClass.match(/\d+/);
-      const grade = gradeMatch ? Math.min(12, Math.max(3, Number(gradeMatch[0]))) : 7;
+      const grade = gradeMatch ? Math.min(12, Math.max(1, Number(gradeMatch[0]))) : 7;
       const rawPhone = String(row.parentPhone || '0918000000').trim();
       imported.push({
         id: `st-imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -4335,13 +4434,14 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       const db = await loadState(env);
       const ai = getGeminiClient(env);
       const lang = b.language === 'en' ? 'en' : 'vi';
+      const levelSummary = formatLevelVisibilitySummary(db.levelVisibility);
       const systemInstruction =
         lang === 'en'
-          ? 'You are the 24/7 Academic Advisor of Trung Tâm Dạy Thêm Học Thêm Nhân Trí (35 Lý Thường Kiệt, Long Xuyên, An Giang · Hotline/Zalo Cô Tâm: 0947 376 444). Answer concisely in English: Primary (Grades 3-5) small-group Math/English/Vietnamese 1.1M VND/month with FREE makeup tutoring; Middle School (Grades 6-9) all-in-one 1.85M VND/month (+950k boarding, +450k shuttle) with Grade 10 entrance prep; High School (Grades 10-12) 650k/subject/month for all 6 subjects (Math, Literature, English, Physics, Chemistry, Biology) + V-ACT/V-SAT/BCA/HCMUE aptitude prep; 10% annual prepayment discount; automatic 17:30-19:00 makeup for PE conflicts.'
-          : 'Bạn là Trợ lý Học vụ & Tư vấn 24/7 của Trung Tâm Dạy Thêm Học Thêm Nhân Trí (Cơ sở 1: 35 Lý Thường Kiệt, TP. Long Xuyên, An Giang · Hotline/Zalo Cô Tâm: 0947 376 444 · Email: trungtamnhantri.lxag@gmail.com). Trả lời rõ ràng, ngắn gọn: Cấp 1 (Lớp 3-5) nhóm nhỏ tích hợp Toán - Anh - Việt 1.100.000đ/tháng, phụ đạo bù bài MIỄN PHÍ khi lỡ buổi; Cấp 2 (Lớp 6-9) trọn gói 1.850.000đ/tháng (có trả bài, lộ trình Thời điểm vàng lớp 8-9 luyện thi vào Lớp 10, tùy chọn bán trú +950k, đưa rước +450k); Cấp 3 (Lớp 10-12) theo môn 650.000đ/môn/tháng đủ 6 môn Toán, Văn, Anh, Lý, Hóa, Sinh + luyện thi ĐGNL (V-ACT, V-SAT, Bộ Công an, HCMUE); đóng nguyên năm giảm 10%; trùng Thể dục tự xếp bù tối 17h30–19h00.';
+          ? 'You are the 24/7 Academic Advisor of Trung Tâm Dạy Thêm Học Thêm Nhân Trí (35 Lý Thường Kiệt, Long Xuyên, An Giang · Hotline/Zalo Cô Tâm: 0947 376 444). Answer concisely in English and ONLY recommend levels currently PUBLISHED: Primary (Grades 1-5) small-group Math/English/Vietnamese 1.1M VND/month with FREE makeup tutoring; Middle School (Grades 6-9) all-in-one 1.85M VND/month (+950k boarding, +450k shuttle) with Grade 10 entrance prep; High School (Grades 10-12) 650k/subject/month for all 6 subjects (Math, Literature, English, Physics, Chemistry, Biology) + V-ACT/V-SAT/BCA/HCMUE aptitude prep; 10% annual prepayment discount; automatic 17:30-19:00 makeup for PE conflicts.'
+          : 'Bạn là Trợ lý Học vụ & Tư vấn 24/7 của Trung Tâm Dạy Thêm Học Thêm Nhân Trí (Cơ sở 1: 35 Lý Thường Kiệt, TP. Long Xuyên, An Giang · Hotline/Zalo Cô Tâm: 0947 376 444 · Email: trungtamnhantri.lxag@gmail.com). Trả lời rõ ràng, ngắn gọn và CHỈ tư vấn mở lớp đối với các cấp/khối đang Công khai (nếu cấp nào đang Tạm ẩn, lịch sự báo đang tạm ngưng nhận lớp): Cấp 1 (Lớp 1–5) nhóm nhỏ nền tảng Toán - Tiếng Việt - Tiếng Anh 1.100.000đ/tháng, phụ đạo bù bài MIỄN PHÍ khi lỡ buổi; Cấp 2 (Lớp 6–9) trọn gói 1.850.000đ/tháng (có trả bài, lộ trình Thời điểm vàng lớp 8–9 luyện thi vào Lớp 10, tùy chọn bán trú +950k, đưa rước +450k); Cấp 3 (Lớp 10–12) theo môn 650.000đ/môn/tháng đủ 6 môn Toán, Văn, Anh, Lý, Hóa, Sinh + luyện thi ĐGNL (V-ACT, V-SAT, Bộ Công an, HCMUE); đóng nguyên năm giảm 10%; trùng Thể dục tự xếp bù tối 17h30–19h00.';
       const response = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',
-        contents: `Hiện có ${db.students.length} học sinh, ${db.teachers.length} giáo viên, ${db.exams.length} đề thi mẫu.\nCâu hỏi: ${question}`,
+        contents: `Trạng thái hiển thị các cấp học: ${levelSummary}. Hiện có ${db.students.length} học sinh, ${db.teachers.length} giáo viên, ${db.exams.length} đề thi mẫu.\nCâu hỏi: ${question}`,
         config: { systemInstruction },
       });
       return json({ answer: (response.text ?? '').trim() });

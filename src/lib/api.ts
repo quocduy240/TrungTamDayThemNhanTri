@@ -9,6 +9,7 @@ import type {
   ClassCheckInRecord,
   CoursePackage,
   EditorialArticle,
+  EducationLevelVisibilityConfig,
   ExpenseRecord,
   FamilyProfile,
   FanpagePost,
@@ -302,6 +303,7 @@ export interface BootstrapPayload {
     usingEnvPasscode: boolean;
   };
   authPolicy?: AuthPolicy;
+  levelVisibility?: EducationLevelVisibilityConfig;
 }
 
 export interface WorkspacePayload {
@@ -338,6 +340,7 @@ export interface WorkspacePayload {
   timetableVersion?: number;
   timetableChanges?: TimetableChangeEvent[];
   authPolicy?: AuthPolicy;
+  levelVisibility?: EducationLevelVisibilityConfig;
   auditLogs?: AccessAuditLog[];
   stateVersion?: number;
 }

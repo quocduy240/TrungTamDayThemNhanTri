@@ -10,6 +10,21 @@ export type Language = 'vi' | 'en';
 
 export type EducationLevel = 'CAP_1' | 'CAP_2' | 'CAP_3';
 
+export interface EducationLevelVisibilityConfig {
+  /** Bật/tắt công khai (publish/unpublish) toàn khối trong Cấp 1 (Khối 1–5). */
+  CAP_1: boolean;
+  /** Bật/tắt công khai (publish/unpublish) toàn khối trong Cấp 2 (Khối 6–9). */
+  CAP_2: boolean;
+  /** Bật/tắt công khai (publish/unpublish) toàn khối trong Cấp 3 (Khối 10–12). */
+  CAP_3: boolean;
+  /** Danh sách khối lớp cụ thể bị tạm ẩn riêng lẻ (1..12), cho phép ẩn/hiện chi tiết trong từng cấp. */
+  hiddenGrades?: number[];
+  /** Áp dụng tự động lọc khối đang tạm ẩn ngay trong các phân hệ quản trị CMS (có nút xem nhanh để quản trị viên bật lại). */
+  applyInCmsViews?: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export type SessionPeriod = 'SANG' | 'CHIEU' | 'TOI';
 
 export type ShiftCode = 'CA_1' | 'CA_2';
@@ -96,6 +111,7 @@ export interface SiteConfig {
   enableOnlineExams: boolean;
   enableOnlinePayment: boolean;
   authPolicy?: AuthPolicy;
+  levelVisibility?: EducationLevelVisibilityConfig;
   updatedBy?: string;
   updatedAt?: string;
 }
@@ -161,7 +177,7 @@ export interface Teacher {
   shortName: string;
   teacherGroup: TeacherGroup;
   subjects: string[];
-  /** Các khối lớp GV có thể giảng dạy (3..12). Rỗng/undefined = dạy linh hoạt mọi khối. */
+  /** Các khối lớp GV có thể giảng dạy (1..12). Rỗng/undefined = dạy linh hoạt mọi khối. */
   teachableGrades?: number[];
   /** Các cơ sở GV có thể nhận lớp (CS1, CS2). Mặc định hỗ trợ cả CS1 & CS2, dạy linh hoạt mọi phòng. */
   campuses?: CampusCode[];
@@ -860,6 +876,7 @@ export interface DatabaseState {
   timetableVersion?: number;
   timetableChanges?: TimetableChangeEvent[];
   authPolicy?: AuthPolicy;
+  levelVisibility?: EducationLevelVisibilityConfig;
   auditLogs?: AccessAuditLog[];
   adminPasscodeHash?: string;
   stateVersion?: number;

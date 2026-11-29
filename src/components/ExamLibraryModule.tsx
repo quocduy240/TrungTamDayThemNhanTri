@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, CheckCircle2, Clock, Printer, RotateCcw, XCircle } from 'lucide-react';
+import { BookOpen, CheckCircle2, Clock, Eye, EyeOff, Printer, RotateCcw, XCircle } from 'lucide-react';
 import type { NationalExam, SiteConfig } from '../types';
 import { apiRequest, type WorkspacePayload } from '../lib/api';
+import { isGradePublished, sanitizeLevelVisibility } from '../lib/gradeLevelConfig';
 import { buildExamDocumentHtml } from '../lib/brandedDocumentExporter';
 import { BrandedPrintModal } from './BrandedPrintModal';
 import { ExamSmartWorkbench } from './ExamSmartWorkbench';
@@ -31,6 +32,7 @@ export const ExamLibraryModule: React.FC<ExamLibraryModuleProps> = ({
   onRefresh,
 }) => {
   const [levelFilter, setLevelFilter] = useState<'ALL' | 'CAP_1' | 'CAP_2' | 'CAP_3'>('ALL');
+  const [showHiddenLevels, setShowHiddenLevels] = useState(false);
   const [activeExam, setActiveExam] = useState<NationalExam | null>(null);
   const [answers, setAnswers] = useState<number[]>([]);
   const [secondsLeft, setSecondsLeft] = useState(0);
@@ -266,9 +268,14 @@ export const ExamLibraryModule: React.FC<ExamLibraryModuleProps> = ({
     );
   }
 
-  const visibleExams = workspace.exams.filter(
-    (ex) => levelFilter === 'ALL' || ex.level === levelFilter,
-  );
+  const levelVis = sanitizeLevelVisibility(workspace.levelVisibility);
+  const enforceCmsLevelFilter = levelVis.applyInCmsViews !== false && !showHiddenLevels;
+  const hiddenExamsCount = workspace.exams.filter((ex) => !isGradePublished(ex.grade, levelVis)).length;
+
+  const visibleExams = workspace.exams.filter((ex) => {
+    if (enforceCmsLevelFilter && !isGradePublished(ex.grade, levelVis)) return false;
+    return levelFilter === 'ALL' || ex.level === levelFilter;
+  });
 
   return (
     <div className="space-y-6">
@@ -278,28 +285,49 @@ export const ExamLibraryModule: React.FC<ExamLibraryModuleProps> = ({
             Thư viện Đề chuẩn Quốc gia &amp; Thi Trắc nghiệm Online
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Luyện đề bám sát GDPT 2018 trên máy tính và smartphone. Chấm điểm tự động và lưu thẳng vào Học bạ Online.
+            Luyện đề bám sát GDPT 2018 (Khối 1–12) trên máy tính và smartphone. Chấm điểm tự động và lưu thẳng vào Học bạ Online.
           </p>
         </div>
 
-        <div className="inline-flex items-center p-1 bg-slate-100 rounded-lg self-start">
-          {[
-            { id: 'ALL', label: 'Tất cả' },
-            { id: 'CAP_1', label: 'Cấp 1 (3–5)' },
-            { id: 'CAP_2', label: 'Cấp 2 (6–9)' },
-            { id: 'CAP_3', label: 'Cấp 3 (10–12)' },
-          ].map((tab) => (
+        <div className="flex flex-wrap items-center gap-2 self-start">
+          <div className="inline-flex flex-wrap items-center p-1 bg-slate-100 rounded-lg">
+            {[
+              { id: 'ALL', label: 'Tất cả' },
+              { id: 'CAP_1', label: 'Cấp 1 (1–5)' },
+              { id: 'CAP_2', label: 'Cấp 2 (6–9)' },
+              { id: 'CAP_3', label: 'Cấp 3 (10–12)' },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setLevelFilter(tab.id as 'ALL' | 'CAP_1' | 'CAP_2' | 'CAP_3')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap ${
+                  levelFilter === tab.id ? 'bg-white text-blue-950 shadow-sm' : 'text-slate-600'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {hiddenExamsCount > 0 && levelVis.applyInCmsViews !== false && (
             <button
-              key={tab.id}
               type="button"
-              onClick={() => setLevelFilter(tab.id as 'ALL' | 'CAP_1' | 'CAP_2' | 'CAP_3')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap ${
-                levelFilter === tab.id ? 'bg-white text-blue-950 shadow-sm' : 'text-slate-600'
+              onClick={() => setShowHiddenLevels((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                showHiddenLevels
+                  ? 'bg-amber-50 border-amber-300 text-amber-900'
+                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
               }`}
             >
-              {tab.label}
+              {showHiddenLevels ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+              <span>
+                {showHiddenLevels
+                  ? `Đang hiện cả ${hiddenExamsCount} đề thuộc cấp tạm ẩn`
+                  : `Hiện cả ${hiddenExamsCount} đề thuộc cấp đang tạm ẩn`}
+              </span>
             </button>
-          ))}
+          )}
         </div>
       </div>
 

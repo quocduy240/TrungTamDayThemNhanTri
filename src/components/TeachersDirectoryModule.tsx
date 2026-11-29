@@ -505,7 +505,7 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-slate-800">Khối lớp có thể giảng dạy</span>
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1">
                   <button
                     type="button"
                     onClick={() => setNewTeacher((p) => ({ ...p, teachableGrades: [] }))}
@@ -516,6 +516,13 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
                     }`}
                   >
                     Mọi khối
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewTeacher((p) => ({ ...p, teachableGrades: [1, 2, 3, 4, 5] }))}
+                    className="px-2 py-0.5 rounded text-[11px] font-semibold bg-white text-slate-600 border border-slate-300 hover:border-[#1E3A8A] cursor-pointer"
+                  >
+                    Cấp 1 (1–5)
                   </button>
                   <button
                     type="button"

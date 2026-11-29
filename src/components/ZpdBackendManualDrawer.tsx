@@ -46,10 +46,11 @@ function clampManualButtonPos(pos: { x: number; y: number }): { x: number; y: nu
 }
 
 function getDefaultTopRightPos(): { x: number; y: number } {
-  if (typeof window === 'undefined') return { x: 1000, y: 76 };
+  if (typeof window === 'undefined') return { x: 1000, y: 640 };
+  const bottomOffset = window.innerWidth < 1024 ? 80 : 20;
   return clampManualButtonPos({
     x: window.innerWidth - BTN_ESTIMATED_WIDTH - 16,
-    y: 76,
+    y: window.innerHeight - BTN_ESTIMATED_HEIGHT - bottomOffset,
   });
 }
 

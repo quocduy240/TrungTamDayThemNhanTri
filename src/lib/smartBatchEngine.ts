@@ -137,26 +137,26 @@ function extractGradesRangeFromText(raw: string): number[] {
   const norm = normLower(raw);
   const grades = new Set<number>();
 
-  // Range: "khoi 6-9", "lop 3 den 5", "6 - 9", "6->9"
-  const rangeRegex = /(?:khoi|lop|cap)?\s*(1[0-2]|[3-9])\s*(?:-|–|->|den|toi)\s*(1[0-2]|[3-9])/g;
+  // Range: "khoi 6-9", "lop 1 den 5", "6 - 9", "6->9"
+  const rangeRegex = /(?:khoi|lop|cap)?\s*(1[0-2]|[1-9])\s*(?:-|–|->|den|toi)\s*(1[0-2]|[1-9])/g;
   let m: RegExpExecArray | null;
   while ((m = rangeRegex.exec(norm)) !== null) {
     const a = Number(m[1]);
     const b = Number(m[2]);
     for (let g = Math.min(a, b); g <= Math.max(a, b); g++) {
-      if (g >= 3 && g <= 12) grades.add(g);
+      if (g >= 1 && g <= 12) grades.add(g);
     }
   }
 
-  // Explicit list: "khoi 6, 7, 8"
-  const listMatch = norm.match(/(?:khoi|lop)\s*((?:1[0-2]|[3-9])(?:\s*[,/&va]+\s*(?:1[0-2]|[3-9]))*)/);
+  // Explicit list: "khoi 1, 2, 3" or "khoi 6, 7, 8"
+  const listMatch = norm.match(/(?:khoi|lop)\s*((?:1[0-2]|[1-9])(?:\s*[,/&va]+\s*(?:1[0-2]|[1-9]))*)/);
   if (listMatch) {
-    const nums = listMatch[1].match(/1[0-2]|[3-9]/g) || [];
+    const nums = listMatch[1].match(/1[0-2]|[1-9]/g) || [];
     nums.forEach((n) => grades.add(Number(n)));
   }
 
   if (norm.includes('tieu hoc') || norm.includes('cap 1')) {
-    [3, 4, 5].forEach((g) => grades.add(g));
+    [1, 2, 3, 4, 5].forEach((g) => grades.add(g));
   }
   if (norm.includes('thcs') || norm.includes('cap 2')) {
     [6, 7, 8, 9].forEach((g) => grades.add(g));
@@ -1132,7 +1132,7 @@ export interface BulkStudentPatch {
 function inferGradeAndLevel(centerClass: string, fallbackGrade: number): { grade: number; level: EducationLevel } {
   const m = centerClass.match(/(\d{1,2})/);
   const parsed = m ? Number(m[1]) : fallbackGrade;
-  const grade = Number.isFinite(parsed) && parsed >= 3 && parsed <= 12 ? parsed : fallbackGrade;
+  const grade = Number.isFinite(parsed) && parsed >= 1 && parsed <= 12 ? parsed : fallbackGrade;
   const level: EducationLevel = grade <= 5 ? 'CAP_1' : grade <= 9 ? 'CAP_2' : 'CAP_3';
   return { grade, level };
 }

@@ -58,11 +58,11 @@ function todayIsoLocal(): string {
 
 function parseGradeFromClass(centerClass: string, explicitGrade?: unknown): number {
   const gNum = Number(explicitGrade);
-  if (Number.isFinite(gNum) && gNum >= 3 && gNum <= 12) return Math.round(gNum);
+  if (Number.isFinite(gNum) && gNum >= 1 && gNum <= 12) return Math.round(gNum);
   const m = String(centerClass || '').match(/(\d{1,2})/);
   if (m) {
     const parsed = Number(m[1]);
-    if (parsed >= 3 && parsed <= 12) return parsed;
+    if (parsed >= 1 && parsed <= 12) return parsed;
   }
   return 6;
 }

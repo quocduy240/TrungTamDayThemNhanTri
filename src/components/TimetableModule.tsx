@@ -10,6 +10,8 @@ import {
   Clock,
   Copy,
   Download,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   GripVertical,
   Layers,
@@ -69,6 +71,7 @@ import {
   teacherSupportsMultiSubject,
   type MoveOrSwapEvaluation,
 } from '../lib/timetableEngine';
+import { isTimetableSlotPublished, sanitizeLevelVisibility } from '../lib/gradeLevelConfig';
 import {
   SPECIAL_BLOCK_TYPE_LABELS,
   getSpecialBlockVisualStyle,
@@ -99,6 +102,9 @@ interface TimetableModuleProps {
 
 const CLASS_OPTIONS = [
   'Tất cả lớp',
+  'Lớp 1A1',
+  'Lớp 2A1',
+  'Lớp 3A1',
   'Lớp 4,5',
   'Lớp 6A1',
   'Lớp 6A2',
@@ -165,6 +171,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
   const [teacherFilter, setTeacherFilter] = useState(initialTeacherFilter || 'ALL');
   const [groupFilter, setGroupFilter] = useState<'ALL' | TeacherGroup>('ALL');
   const [campusFilter, setCampusFilter] = useState<'ALL' | CampusCode>('ALL');
+  const [showHiddenLevels, setShowHiddenLevels] = useState(false);
 
   useEffect(() => {
     if (initialClassFilter) {
@@ -349,8 +356,19 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
     return map;
   }, [workspace.teachers]);
 
+  const levelVis = useMemo(
+    () => sanitizeLevelVisibility(workspace.levelVisibility),
+    [workspace.levelVisibility],
+  );
+  const enforceCmsLevelFilter = levelVis.applyInCmsViews !== false && !showHiddenLevels;
+  const hiddenSlotsCount = useMemo(
+    () => workspace.timetable.filter((slot) => !isTimetableSlotPublished(slot, levelVis)).length,
+    [workspace.timetable, levelVis],
+  );
+
   const filteredSlots = useMemo(() => {
     return workspace.timetable.filter((slot) => {
+      if (enforceCmsLevelFilter && !isTimetableSlotPublished(slot, levelVis)) return false;
       if (classFilter !== 'Tất cả lớp' && slot.centerClass !== classFilter) return false;
       if (teacherFilter !== 'ALL' && slot.teacherId !== teacherFilter) return false;
       if (groupFilter !== 'ALL') {
@@ -364,7 +382,17 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
       }
       return true;
     });
-  }, [workspace.timetable, workspace.rooms, classFilter, teacherFilter, groupFilter, campusFilter, teacherMap]);
+  }, [
+    workspace.timetable,
+    workspace.rooms,
+    enforceCmsLevelFilter,
+    levelVis,
+    classFilter,
+    teacherFilter,
+    groupFilter,
+    campusFilter,
+    teacherMap,
+  ]);
 
   const draggedSlot = useMemo(
     () => (draggedSlotId ? workspace.timetable.find((s) => s.id === draggedSlotId) || null : null),
@@ -1382,6 +1410,25 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                 ))}
               </select>
             </div>
+
+            {hiddenSlotsCount > 0 && levelVis.applyInCmsViews !== false && (
+              <button
+                type="button"
+                onClick={() => setShowHiddenLevels((v) => !v)}
+                className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                  showHiddenLevels
+                    ? 'bg-amber-50 border-amber-300 text-amber-900'
+                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {showHiddenLevels ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                <span>
+                  {showHiddenLevels
+                    ? `Đang hiện cả ${hiddenSlotsCount} ca thuộc cấp tạm ẩn`
+                    : `Hiện cả ${hiddenSlotsCount} ca thuộc cấp đang tạm ẩn`}
+                </span>
+              </button>
+            )}
 
             <div className="flex items-center gap-2 text-xs">
               <span className="font-medium text-slate-600">Nhóm GV:</span>

@@ -7,6 +7,8 @@ import {
   Copy,
   CreditCard,
   Download,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   Image as ImageIcon,
   KeyRound,
@@ -26,6 +28,7 @@ import {
 } from 'lucide-react';
 import type { PrintTemplate, SiteConfig, StudentAccessStatus, StudentRecord } from '../types';
 import { apiRequest, type WorkspacePayload } from '../lib/api';
+import { isStudentPublished, sanitizeLevelVisibility } from '../lib/gradeLevelConfig';
 import {
   buildZaloAccessCardText,
   DEFAULT_AUTH_POLICY,
@@ -139,6 +142,7 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
 
   const [search, setSearch] = useState(initialClassFilter || '');
   const [gradeFilter, setGradeFilter] = useState<'ALL' | 'CAP_1' | 'CAP_2' | 'CAP_3'>('ALL');
+  const [showHiddenLevels, setShowHiddenLevels] = useState(false);
   const [classSelect, setClassSelect] = useState<string>(initialClassFilter || 'ALL');
   const [teacherFilter, setTeacherFilter] = useState<string>(initialTeacherId || 'ALL');
   const [serviceFilter, setServiceFilter] = useState<'ALL' | 'BOARDING' | 'SHUTTLE' | 'ANNUAL'>('ALL');
@@ -265,9 +269,20 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
     );
   }, [teacherFilter, indexes, workspace.students, workspace.teachers]);
 
+  const levelVis = useMemo(
+    () => sanitizeLevelVisibility(workspace.levelVisibility),
+    [workspace.levelVisibility],
+  );
+  const enforceCmsLevelFilter = levelVis.applyInCmsViews !== false && !showHiddenLevels;
+  const hiddenByLevelCount = useMemo(
+    () => workspace.students.filter((st) => !isStudentPublished(st, levelVis)).length,
+    [workspace.students, levelVis],
+  );
+
   const filteredStudents = useMemo(() => {
     const q = search.trim().toLowerCase();
     return workspace.students.filter((st) => {
+      if (enforceCmsLevelFilter && !isStudentPublished(st, levelVis)) return false;
       if (gradeFilter !== 'ALL' && st.level !== gradeFilter) return false;
       if (classSelect !== 'ALL' && st.centerClass !== classSelect) return false;
       if (teacherStudentIds && !teacherStudentIds.has(st.id)) return false;
@@ -285,7 +300,17 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
         st.parentPhone.toLowerCase().includes(q)
       );
     });
-  }, [workspace.students, search, gradeFilter, classSelect, teacherStudentIds, serviceFilter, statusFilter]);
+  }, [
+    workspace.students,
+    enforceCmsLevelFilter,
+    levelVis,
+    search,
+    gradeFilter,
+    classSelect,
+    teacherStudentIds,
+    serviceFilter,
+    statusFilter,
+  ]);
 
   const activeFilterSummary = useMemo(() => {
     const parts: string[] = [];
@@ -519,9 +544,18 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
     e.preventDefault();
     setErrorMsg('');
     try {
+      const matchGrade = Number((newStudent.centerClass.match(/(\d{1,2})/) || [])[1]);
+      const inferredGrade =
+        Number.isFinite(matchGrade) && matchGrade >= 1 && matchGrade <= 12
+          ? matchGrade
+          : Math.max(1, Math.min(12, Number(newStudent.grade) || 7));
       await apiRequest('/api/v1/students', {
         method: 'POST',
-        body: JSON.stringify(newStudent),
+        body: JSON.stringify({
+          ...newStudent,
+          grade: inferredGrade,
+          schoolClass: newStudent.schoolClass || `${inferredGrade}A`,
+        }),
       });
       await onRefresh();
       setShowAdd(false);
@@ -577,15 +611,21 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
     setErrorMsg('');
     try {
       const cls = quickStu.centerClass.trim() || 'Lớp 7A1';
-      const gradeNum = Number((cls.match(/(\d{1,2})/) || [])[1]) || 7;
+      const gradeNum = Math.max(1, Math.min(12, Number((cls.match(/(\d{1,2})/) || [])[1]) || 7));
+      const defaultSchool =
+        gradeNum <= 5
+          ? 'Tiểu học Hoàng Hoa Thám'
+          : gradeNum <= 9
+            ? 'THCS Lý Thường Kiệt'
+            : 'THPT Nguyễn Đình Chiểu';
       await apiRequest('/api/v1/students', {
         method: 'POST',
         body: JSON.stringify({
           fullName: quickStu.fullName.trim(),
-          grade: Math.max(3, Math.min(12, gradeNum)),
+          grade: gradeNum,
           centerClass: cls.toLowerCase().startsWith('lớp') ? cls : `Lớp ${cls}`,
           schoolClass: `${gradeNum}A`,
-          school: 'THCS Lý Thường Kiệt',
+          school: defaultSchool,
           parentName: `PH em ${quickStu.fullName.trim().split(/\s+/).slice(-1)[0]}`,
           parentPhone: quickStu.parentPhone.trim() || '0947376444',
           hasBoarding: quickStu.hasBoarding,
@@ -1046,18 +1086,18 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
               />
             </div>
 
-            <div className="inline-flex items-center p-1 bg-slate-100 rounded-lg">
+            <div className="inline-flex flex-wrap items-center p-1 bg-slate-100 rounded-lg">
               {[
                 { id: 'ALL', label: 'Tất cả' },
-                { id: 'CAP_1', label: 'Cấp 1' },
-                { id: 'CAP_2', label: 'Cấp 2' },
-                { id: 'CAP_3', label: 'Cấp 3' },
+                { id: 'CAP_1', label: 'Cấp 1 (1–5)' },
+                { id: 'CAP_2', label: 'Cấp 2 (6–9)' },
+                { id: 'CAP_3', label: 'Cấp 3 (10–12)' },
               ].map((f) => (
                 <button
                   key={f.id}
                   type="button"
                   onClick={() => setGradeFilter(f.id as 'ALL' | 'CAP_1' | 'CAP_2' | 'CAP_3')}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded-md cursor-pointer ${
+                  className={`px-2.5 py-1 text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap ${
                     gradeFilter === f.id ? 'bg-white text-blue-950 shadow-sm' : 'text-slate-600'
                   }`}
                 >
@@ -1065,6 +1105,25 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
                 </button>
               ))}
             </div>
+
+            {hiddenByLevelCount > 0 && levelVis.applyInCmsViews !== false && (
+              <button
+                type="button"
+                onClick={() => setShowHiddenLevels((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                  showHiddenLevels
+                    ? 'bg-amber-50 border-amber-300 text-amber-900'
+                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {showHiddenLevels ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                <span>
+                  {showHiddenLevels
+                    ? `Đang hiện cả ${hiddenByLevelCount} HS thuộc cấp tạm ẩn`
+                    : `Hiện cả ${hiddenByLevelCount} HS thuộc cấp đang tạm ẩn`}
+                </span>
+              </button>
+            )}
           </div>
 
           {isStaff && (

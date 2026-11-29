@@ -53,7 +53,7 @@ const SUBJECT_PRESETS: {
   },
   {
     id: 'CAP1',
-    label: 'Combo Tiểu học (Toán·TV·Anh + Kèm 2 nhóm)',
+    label: 'Combo Tiểu học (Khối 1–5 · Toán·TV·Anh + Kèm 2 nhóm)',
     items: [
       { subject: 'Toán', slotsPerWeek: 2, slotType: 'MAIN' },
       { subject: 'Tiếng Việt', slotsPerWeek: 2, slotType: 'MAIN' },

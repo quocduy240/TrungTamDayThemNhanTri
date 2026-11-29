@@ -1,5 +1,6 @@
 import type { DatabaseState, FanpagePost } from '../src/types.ts';
 import { DEFAULT_AUTH_POLICY } from '../src/lib/identityPolicy.ts';
+import { DEFAULT_LEVEL_VISIBILITY } from '../src/lib/gradeLevelConfig.ts';
 
 export const OFFICIAL_FANPAGE_URL =
   'https://www.facebook.com/people/Trung-t%C3%A2m-d%E1%BA%A1y-th%C3%AAm-Nh%C3%A2n-Tr%C3%AD/61586568261774/';
@@ -107,27 +108,27 @@ export const INITIAL_DB: DatabaseState = {
     {
       id: 'course-cap1',
       level: 'CAP_1',
-      title: 'Cấp 1 — Nhóm nhỏ tích hợp 3 môn cốt lõi (Khối 3, 4, 5)',
-      titleEn: 'Primary Core Foundation Tutoring (Grades 3, 4, 5)',
-      grades: 'Lớp 3 · Lớp 4 · Lớp 5',
+      title: 'Cấp 1 — Tiểu học nền tảng & Nhóm nhỏ tích hợp (Khối 1, 2, 3, 4, 5)',
+      titleEn: 'Primary Core Foundation Tutoring (Grades 1–5)',
+      grades: 'Lớp 1 · Lớp 2 · Lớp 3 · Lớp 4 · Lớp 5',
       billingModel: 'TUTORING',
       monthlyPrice: 1100000,
       annualDiscountPercent: 10,
       boardingAddonPrice: 750000,
       shuttleAddonPrice: 400000,
       subjects: [
-        'Toán học: Rèn luyện tư duy, phương pháp giải toán linh hoạt',
-        'Tiếng Anh: Tăng phản xạ, tự tin làm chủ các dạng bài tập',
-        'Tiếng Việt: Rèn kỹ năng đọc hiểu và tư duy viết văn sâu sắc',
-        'Khoa học & Rèn chữ (Cô Tâm)',
+        'Lớp 1–2: Tập đọc, Chính tả, Luyện chữ đẹp & Toán tư duy nền tảng',
+        'Lớp 3–5: Toán học tư duy linh hoạt & Tiếng Việt đọc hiểu – viết văn',
+        'Tiếng Anh Tiểu học: Tăng phản xạ nghe – nói và nắm chắc ngữ pháp cơ bản',
+        'Khoa học & Rèn nề nếp tự học (Cô Tâm)',
       ],
       highlights: [
-        'Chương trình nhóm nhỏ tích hợp 3 môn cốt lõi Toán – Anh – Việt tạo bước đệm vững chắc vào Cấp 2',
+        'Đầy đủ lộ trình Tiểu học Khối 1, 2, 3, 4, 5 — rèn chữ, đọc viết vững từ lớp 1–2 và tạo bước đệm chắc vào Cấp 2 ở lớp 3–5',
         'Hỗ trợ phụ đạo thêm MIỄN PHÍ nếu học sinh chưa theo kịp bài hoặc lỡ buổi học cùng gia đình',
         'Báo cáo tiến độ và nề nếp học tập hằng tuần qua Zalo phụ huynh (Cô Tâm: 0947 376 444)',
       ],
       highlightsEn: [
-        'Small-group integrated Math, English & Vietnamese foundation for middle school transition',
+        'Complete Primary roadmap across Grades 1–5 with reading, writing, Math & English foundations',
         'FREE makeup tutoring sessions if students fall behind or miss class with family',
         'Weekly parent progress updates via Zalo and Online Report Card',
       ],
@@ -221,6 +222,74 @@ export const INITIAL_DB: DatabaseState = {
   expenses: [],
 
   exams: [
+    {
+      id: 'exam-toan-1',
+      title: 'Đề chuẩn GDPT 2018 — Toán Lớp 1: Phép cộng, trừ trong phạm vi 20 (15 phút)',
+      level: 'CAP_1',
+      grade: 1,
+      subject: 'Toán',
+      durationMinutes: 15,
+      curriculumStandard: 'Chương trình GDPT 2018 · Tiểu học',
+      difficulty: 'CO_BAN',
+      attemptsCount: 64,
+      questions: [
+        {
+          id: 'q1-1',
+          prompt: 'Kết quả của phép tính 8 + 7 bằng bao nhiêu?',
+          options: ['13', '14', '15', '16'],
+          correctIndex: 2,
+          explanation: 'Tách 7 = 2 + 5, ta có 8 + 2 = 10, rồi 10 + 5 = 15.',
+        },
+        {
+          id: 'q1-2',
+          prompt: 'Lan có 16 bút màu, Lan cho em 6 bút màu. Hỏi Lan còn lại mấy bút màu?',
+          options: ['9 bút màu', '10 bút màu', '11 bút màu', '12 bút màu'],
+          correctIndex: 1,
+          explanation: 'Số bút màu còn lại của Lan là: 16 − 6 = 10 (bút màu).',
+        },
+        {
+          id: 'q1-3',
+          prompt: 'Số liền sau của số 19 là số nào?',
+          options: ['18', '19', '20', '21'],
+          correctIndex: 2,
+          explanation: 'Số liền sau của một số thì lớn hơn số đó 1 đơn vị: 19 + 1 = 20.',
+        },
+      ],
+    },
+    {
+      id: 'exam-tv-2',
+      title: 'Đề chuẩn GDPT 2018 — Tiếng Việt & Toán Lớp 2: Bảng nhân 2, 5 & Từ chỉ hoạt động (15 phút)',
+      level: 'CAP_1',
+      grade: 2,
+      subject: 'Toán',
+      durationMinutes: 15,
+      curriculumStandard: 'Chương trình GDPT 2018 · Tiểu học',
+      difficulty: 'CO_BAN',
+      attemptsCount: 78,
+      questions: [
+        {
+          id: 'q2-1',
+          prompt: 'Mỗi hộp có 5 chiếc bánh. Hỏi 6 hộp như thế có tất cả bao nhiêu chiếc bánh?',
+          options: ['11 chiếc bánh', '25 chiếc bánh', '30 chiếc bánh', '35 chiếc bánh'],
+          correctIndex: 2,
+          explanation: 'Số chiếc bánh có tất cả là: 5 × 6 = 30 (chiếc bánh).',
+        },
+        {
+          id: 'q2-2',
+          prompt: 'Tính: 45 + 28 − 13 bằng bao nhiêu?',
+          options: ['50', '60', '63', '73'],
+          correctIndex: 1,
+          explanation: '45 + 28 = 73; 73 − 13 = 60.',
+        },
+        {
+          id: 'q2-3',
+          prompt: 'Một sợi dây dài 1 dm và 5 cm. Sợi dây đó dài bao nhiêu xăng-ti-mét?',
+          options: ['15 cm', '6 cm', '51 cm', '105 cm'],
+          correctIndex: 0,
+          explanation: 'Đổi 1 dm = 10 cm. Tổng độ dài là 10 cm + 5 cm = 15 cm.',
+        },
+      ],
+    },
     {
       id: 'exam-toan-6',
       title: 'Đề chuẩn GDPT 2018 — Số học 6: Tập hợp & Lũy thừa (15 phút)',
@@ -548,6 +617,7 @@ export const INITIAL_DB: DatabaseState = {
   classCheckins: [],
   reminderDispatchLogs: [],
   authPolicy: { ...DEFAULT_AUTH_POLICY },
+  levelVisibility: { ...DEFAULT_LEVEL_VISIBILITY },
 
   auditLogs: [
     {

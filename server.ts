@@ -64,6 +64,14 @@ import {
   normalizePhoneVN,
 } from './src/lib/identityPolicy.ts';
 import {
+  applyVisibilityToCourse,
+  formatLevelVisibilitySummary,
+  isGradePublished,
+  isStudentPublished,
+  isTeacherPublishedForLevels,
+  sanitizeLevelVisibility,
+} from './src/lib/gradeLevelConfig.ts';
+import {
   ALL_SHIFT_KEYS,
   evaluateMoveOrSwap,
   evaluateSlotConstraints,
@@ -404,7 +412,21 @@ function sanitizeEmailList(raw: unknown): string[] {
 
 app.get('/api/v1/bootstrap', (_req, res) => {
   const db = loadDb();
+  const levelVis = sanitizeLevelVisibility(db.levelVisibility);
   const hasEnvAdminPasscode = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim());
+  const visibleCourses = db.courses
+    .map((c) => applyVisibilityToCourse(c, levelVis))
+    .filter((c): c is NonNullable<typeof c> => Boolean(c));
+  const visibleExams = db.exams.filter((ex) => isGradePublished(ex.grade, levelVis));
+  const visibleTeachers = db.teachers
+    .filter((t) => isTeacherPublishedForLevels(t, levelVis))
+    .map(({ phone: _omitPhone, email: _omitEmail, ...publicTeacher }) => ({
+      ...publicTeacher,
+      phone: '',
+    }));
+  const visibleActiveStudentsCount = db.students.filter(
+    (s) => s.status === 'ACTIVE' && isStudentPublished(s, levelVis),
+  ).length;
   res.json({
     center: {
       name: 'TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ',
@@ -420,15 +442,12 @@ app.get('/api/v1/bootstrap', (_req, res) => {
       facebookUrl: OFFICIAL_FANPAGE_URL,
       domain: 'daythemnhantri.com',
     },
-    courses: db.courses,
-    teachers: db.teachers.map(({ phone: _omitPhone, email: _omitEmail, ...publicTeacher }) => ({
-      ...publicTeacher,
-      phone: '',
-    })),
-    exams: db.exams,
+    courses: visibleCourses,
+    teachers: visibleTeachers,
+    exams: visibleExams,
     gallery: REAL_CENTER_GALLERY,
     fanpagePosts: FANPAGE_POSTS_FEED,
-    examsSummary: db.exams.map(({ id, title, level, grade, subject, durationMinutes, curriculumStandard, difficulty, attemptsCount, questions }) => ({
+    examsSummary: visibleExams.map(({ id, title, level, grade, subject, durationMinutes, curriculumStandard, difficulty, attemptsCount, questions }) => ({
       id,
       title,
       level,
@@ -441,9 +460,9 @@ app.get('/api/v1/bootstrap', (_req, res) => {
       questionCount: questions.length,
     })),
     stats: {
-      activeStudents: db.students.filter((s) => s.status === 'ACTIVE').length,
-      teachersCount: db.teachers.length,
-      examsCount: db.exams.length,
+      activeStudents: visibleActiveStudentsCount,
+      teachersCount: visibleTeachers.length,
+      examsCount: visibleExams.length,
       campusesCount: 2,
     },
     security: {
@@ -451,6 +470,7 @@ app.get('/api/v1/bootstrap', (_req, res) => {
       usingEnvPasscode: hasEnvAdminPasscode,
     },
     authPolicy: getPolicy(db),
+    levelVisibility: levelVis,
     socialChannels: (db.socialChannels || []).filter((c) => c.active),
     socialPosts: (db.socialPosts || []).filter((p) => p.visible),
     editorialArticles: (db.editorialArticles || []).filter((a) => a.status === 'PUBLISHED'),
@@ -1217,10 +1237,13 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
     attendance,
     tuition,
     expenses: isAdminUser ? db.expenses : [],
-    exams: db.exams,
+    exams: isStaff
+      ? db.exams
+      : db.exams.filter((ex) => isGradePublished(ex.grade, db.levelVisibility)),
     tickets,
     notifications,
     authPolicy: getPolicy(db),
+    levelVisibility: sanitizeLevelVisibility(db.levelVisibility),
     auditLogs: isAdminUser ? (db.auditLogs || []) : [],
     socialChannels: db.socialChannels || [],
     socialPosts: isManagerUser ? (db.socialPosts || []) : (db.socialPosts || []).filter((p) => p.visible),
@@ -1299,7 +1322,13 @@ app.post('/api/v1/enrollments', (req, res) => {
     res.status(400).json({ error: 'Hiện chưa có khóa học nào được cấu hình để đăng ký.' });
     return;
   }
-  const numericGrade = Math.min(12, Math.max(3, Number(grade) || 6));
+  const numericGrade = Math.min(12, Math.max(1, Number(grade) || 6));
+  if (!isGradePublished(numericGrade, db.levelVisibility)) {
+    res.status(400).json({
+      error: `Khối lớp ${numericGrade} hiện đang tạm đóng tuyển sinh công khai. Vui lòng liên hệ Zalo Cô Tâm (0947 376 444) để được hỗ trợ.`,
+    });
+    return;
+  }
   const subjectsArray: string[] =
     Array.isArray(selectedSubjects) && selectedSubjects.length > 0
       ? selectedSubjects.map((s) => String(s || '').trim().slice(0, 60)).filter(Boolean).slice(0, 15)
@@ -1468,7 +1497,7 @@ app.post('/api/v1/students', requireAuth(['MANAGER', 'TEACHER']), (req, res) => 
     return;
   }
   const db = loadDb();
-  const grade = Math.min(12, Math.max(3, Number(b.grade) || 7));
+  const grade = Math.min(12, Math.max(1, Number(b.grade) || 7));
   const centerClass = String(b.centerClass || `Lớp ${grade}A1`);
   const requestedCode = typeof b.code === 'string' ? b.code.trim().toUpperCase() : '';
   const existingCodes = db.students.map((s) => s.code);
@@ -1585,7 +1614,7 @@ app.post('/api/v1/students/import', requireAuth(['MANAGER', 'TEACHER']), (req, r
     if (!fullName) continue;
     const centerClass = String(row.centerClass || 'Lớp 7A1').trim();
     const gradeMatch = centerClass.match(/\d+/);
-    const grade = gradeMatch ? Math.min(12, Math.max(3, Number(gradeMatch[0]))) : 7;
+    const grade = gradeMatch ? Math.min(12, Math.max(1, Number(gradeMatch[0]))) : 7;
     const rawPhone = String(row.parentPhone || '0918000000').trim();
     const st: Student = {
       id: `st-imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -3590,6 +3619,44 @@ app.patch('/api/v1/system/auth-policy', requireAuth(['SUPER_ADMIN']), (req: Auth
   });
 });
 
+app.get('/api/v1/system/level-visibility', requireAuth(['MANAGER']), (_req, res) => {
+  const db = loadDb();
+  res.json({
+    levelVisibility: sanitizeLevelVisibility(db.levelVisibility),
+    stateVersion: db.stateVersion || 1,
+  });
+});
+
+app.patch('/api/v1/system/level-visibility', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const prev = sanitizeLevelVisibility(db.levelVisibility);
+  const body = (req.body || {}) as Record<string, unknown>;
+  const next = sanitizeLevelVisibility(
+    {
+      ...body,
+      updatedAt: new Date().toISOString(),
+      updatedBy: req.user!.email,
+    },
+    prev,
+  );
+  db.levelVisibility = next;
+  appendAuditLog(db, {
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'LEVEL_VISIBILITY_UPDATE',
+    targetLabel: 'Hiển thị Cấp học & Khối lớp (Công khai / Tạm ẩn)',
+    detail: formatLevelVisibilitySummary(next),
+    status: 'UPDATED',
+  });
+  const expectedVer = Number(req.header('x-expected-version'));
+  saveDb(db, Number.isInteger(expectedVer) && expectedVer >= 1 ? expectedVer : undefined);
+  res.json({
+    levelVisibility: next,
+    summary: formatLevelVisibilitySummary(next),
+    stateVersion: db.stateVersion || 1,
+  });
+});
+
 // ============================================================
 // QUICK CLASS JUMP ("VÀO LỚP NHANH") — 3s LOOKUP & CHECK-IN
 // ============================================================
@@ -4187,7 +4254,8 @@ app.post('/api/v1/ai/consult', async (req, res) => {
       return;
     }
     const db = loadDb();
-    const contextSummary = `Hiện có ${db.students.length} học sinh đang theo học, ${db.teachers.length} giáo viên bộ môn, ${db.timetable.length} ca học/tuần (Sáng/Chiều/Tối), ${db.exams.length} bộ đề trắc nghiệm chuẩn quốc gia.`;
+    const levelSummary = formatLevelVisibilitySummary(db.levelVisibility);
+    const contextSummary = `Trạng thái hiển thị các cấp học hiện tại: ${levelSummary}. Hiện có ${db.students.length} học sinh đang theo học, ${db.teachers.length} giáo viên bộ môn, ${db.timetable.length} ca học/tuần (Sáng/Chiều/Tối), ${db.exams.length} bộ đề trắc nghiệm chuẩn quốc gia.`;
     const answer = await askNhanTriAdvisor(question, contextSummary, language);
     res.json({ answer });
   } catch (err: unknown) {
