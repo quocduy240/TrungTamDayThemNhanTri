@@ -666,18 +666,18 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   );
 
   return (
-    <div className="min-h-screen bg-white text-slate-900">
+    <div className="min-h-screen bg-white text-slate-900 pb-20 md:pb-0">
       {/* Dynamic Promotional TOP_BAR Banner (managed in Backend Banner Studio) */}
       <FrontendBannerSlot banners={promoBanners} placement="TOP_BAR" mode={frontendMode} />
       {/* Optional Slim Top Announcement Bar (1-Click Editable) */}
       {siteConfig.showAnnouncement && siteConfig.announcementBanner && (
         <div className="bg-blue-950 text-blue-50 border-b border-blue-900">
-          <div className="max-w-7xl mx-auto px-6 py-2 flex items-center justify-between gap-4 text-xs">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 sm:py-2 flex items-center justify-between gap-3 text-[11px] sm:text-xs">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="font-mono-num text-[11px] font-semibold text-blue-300 shrink-0">
+              <span className="font-mono-num text-[11px] font-semibold text-blue-300 shrink-0 hidden xs:inline">
                 {siteConfig.domain}
               </span>
-              <span aria-hidden="true" className="text-blue-700">·</span>
+              <span aria-hidden="true" className="text-blue-700 hidden xs:inline">·</span>
               <InlineEditable
                 value={siteConfig.announcementBanner}
                 editMode={isEditingActive}
@@ -701,16 +701,16 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
 
       {/* Strict 3-Zone Top Bar with Ultra-Slim 3-Mode Frontend Dropdown */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
           {/* Zone 1: Brand Mark */}
-          <div className="flex items-center gap-2.5 shrink-0 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 min-w-0">
             <BrandLogo size="sm" />
-            <div className="leading-tight">
+            <div className="leading-tight min-w-0">
               <InlineEditable
                 value={siteConfig.shortName}
                 editMode={isEditingActive}
                 onSave={(val) => onQuickSaveConfig({ shortName: val })}
-                className="text-sm sm:text-base font-extrabold tracking-tight text-blue-950 block"
+                className="text-sm sm:text-base font-extrabold tracking-tight text-blue-950 block truncate"
               />
               <span className="text-[11px] text-slate-500 hidden sm:block font-mono-num">
                 {siteConfig.domain}
@@ -724,22 +724,22 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
               type="button"
               onClick={() => setDropdownOpen((o) => !o)}
               aria-expanded={dropdownOpen}
-              className="inline-flex items-center gap-2 h-9 px-3.5 text-xs sm:text-sm font-medium text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-200/90 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 sm:gap-2 min-h-[40px] px-2.5 sm:px-3.5 text-xs sm:text-sm font-medium text-slate-800 bg-slate-50 hover:bg-slate-100 border border-slate-200/90 rounded-lg transition-colors cursor-pointer whitespace-nowrap max-w-[165px] sm:max-w-none"
             >
-              <span className="text-blue-900">{activeModeMeta.icon}</span>
+              <span className="text-blue-900 shrink-0">{activeModeMeta.icon}</span>
               <span className="text-slate-400 hidden md:inline text-xs font-normal">Giao diện:</span>
-              <span className="font-semibold text-slate-950">
+              <span className="font-semibold text-slate-950 truncate">
                 {lang === 'vi' ? activeModeMeta.labelVi : activeModeMeta.labelEn}
               </span>
               <ChevronDown
-                className={`w-3.5 h-3.5 text-slate-500 transition-transform ${
+                className={`w-3.5 h-3.5 text-slate-500 shrink-0 transition-transform ${
                   dropdownOpen ? 'rotate-180' : ''
                 }`}
               />
             </button>
 
             {dropdownOpen && (
-              <div className="absolute left-1/2 -translate-x-1/2 mt-2 w-80 bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-50">
+              <div className="absolute right-0 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 mt-2 w-[min(20rem,calc(100vw-1.5rem))] bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-50">
                 <p className="px-2.5 py-1.5 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
                   Chọn chế độ hiển thị Frontend
                 </p>
@@ -753,7 +753,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                         onChangeFrontendMode(opt.id);
                         setDropdownOpen(false);
                       }}
-                      className={`w-full text-left px-3 py-2.5 rounded-lg transition-colors flex items-start gap-2.5 cursor-pointer ${
+                      className={`w-full min-h-[44px] text-left px-3 py-2.5 rounded-lg transition-colors flex items-start gap-2.5 cursor-pointer ${
                         isActive ? 'bg-blue-50/90 text-blue-950' : 'hover:bg-slate-50 text-slate-800'
                       }`}
                     >
@@ -783,12 +783,12 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
           </div>
 
           {/* Zone 3: ZPD Guide + Language + Gmail Sign-In / CMS Entry */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setShowZpdManual(true)}
               title="Mở Cẩm nang hướng dẫn theo đối tượng"
-              className="inline-flex items-center gap-1.5 h-9 px-2.5 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] sm:min-w-0 px-2 sm:px-2.5 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
               <BookOpen className="w-3.5 h-3.5 text-blue-900" />
               <span className="hidden md:inline">Cẩm nang</span>
@@ -797,7 +797,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             <button
               type="button"
               onClick={onToggleLang}
-              className="hidden sm:inline-flex items-center justify-center h-9 px-2.5 text-xs font-semibold text-slate-600 hover:text-slate-950 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+              className="hidden sm:inline-flex items-center justify-center min-h-[40px] px-2.5 text-xs font-semibold text-slate-600 hover:text-slate-950 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
             >
               {lang === 'vi' ? 'EN' : 'VI'}
             </button>
@@ -809,12 +809,12 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                   onClick={() =>
                     onOpenCms(currentUser.role === 'TEACHER' ? 'teacher-portal' : 'overview')
                   }
-                  className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs sm:text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-2.5 sm:px-3.5 text-xs sm:text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <LayoutDashboard className="w-3.5 h-3.5" />
-                  <span>
+                  <span className="hidden xs:inline">
                     {currentUser.role === 'TEACHER'
-                      ? 'Cổng Giáo viên'
+                      ? 'Cổng GV'
                       : isAdminOrSuper(currentUser.role)
                         ? 'Backend CMS'
                         : 'Cổng CMS'}
@@ -824,7 +824,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                   type="button"
                   onClick={() => onLogout()}
                   title="Đăng xuất"
-                  className="inline-flex items-center gap-1 h-9 px-2.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1 min-h-[40px] min-w-[40px] sm:min-w-0 px-2 sm:px-2.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Đăng xuất</span>
@@ -838,16 +838,19 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                   onClick={() => {
                     onSignInGmail('AUTO').catch(() => {});
                   }}
-                  className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs sm:text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-2.5 sm:px-3.5 text-xs sm:text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <LogIn className="w-3.5 h-3.5" />
-                  <span>{authBusy ? 'Đang kết nối...' : 'Đăng nhập Gmail'}</span>
+                  <span className="sm:hidden">{authBusy ? '...' : 'Đăng nhập'}</span>
+                  <span className="hidden sm:inline">
+                    {authBusy ? 'Đang kết nối...' : 'Đăng nhập Gmail'}
+                  </span>
                 </button>
                 {authPolicy.allowDemoPreview && (
                   <button
                     type="button"
                     onClick={onOpenRoleModal}
-                    className="hidden md:inline-flex items-center h-9 px-3 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                    className="hidden md:inline-flex items-center min-h-[40px] px-3 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                   >
                     Dùng thử vai trò
                   </button>
@@ -2012,7 +2015,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                           <h3 className="text-sm font-bold text-slate-950">
                             Gửi góp ý / Xin phép nghỉ / Đổi ca học
                           </h3>
-                          <div className="grid grid-cols-2 gap-2.5">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                             <input
                               required
                               type="text"
@@ -2021,7 +2024,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                                 setParentFeedbackForm({ ...parentFeedbackForm, authorName: e.target.value })
                               }
                               placeholder="Họ tên phụ huynh *"
-                              className="h-9 px-3 text-xs border border-slate-300 rounded-lg"
+                              className="h-10 sm:h-9 px-3 text-xs border border-slate-300 rounded-lg"
                             />
                             <input
                               type="tel"
@@ -2030,7 +2033,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                                 setParentFeedbackForm({ ...parentFeedbackForm, phone: e.target.value })
                               }
                               placeholder="SĐT Zalo"
-                              className="h-9 px-3 text-xs border border-slate-300 rounded-lg"
+                              className="h-10 sm:h-9 px-3 text-xs border border-slate-300 rounded-lg"
                             />
                           </div>
                           <input
@@ -2040,7 +2043,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                               setParentFeedbackForm({ ...parentFeedbackForm, subject: e.target.value })
                             }
                             placeholder="Tiêu đề (VD: Xin học bù tối thứ 4)"
-                            className="w-full h-9 px-3 text-xs border border-slate-300 rounded-lg"
+                            className="w-full h-10 sm:h-9 px-3 text-xs border border-slate-300 rounded-lg"
                           />
                           <textarea
                             required
@@ -2057,7 +2060,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                           )}
                           <button
                             type="submit"
-                            className="w-full py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer"
+                            className="w-full min-h-[42px] py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer"
                           >
                             Gửi tới Ban Học vụ
                           </button>
@@ -2069,7 +2072,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
               )}
             </div>
           </section>
-          <div className="max-w-7xl mx-auto px-6 py-8 space-y-10">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-10">
             <FrontendBannerSlot banners={promoBanners} placement="MID_PAGE" mode={frontendMode} />
             <FrontendEditorialFeed articles={editorialArticles} />
           </div>
@@ -2086,7 +2089,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             id="top"
             className="bg-gradient-to-b from-amber-50/40 via-slate-50 to-white border-b border-slate-200"
           >
-            <div className="max-w-7xl mx-auto px-6 py-12 lg:py-16">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 sm:py-12 lg:py-16">
               <div className="grid lg:grid-cols-12 gap-10 items-stretch">
                 <div className="lg:col-span-6 flex flex-col justify-between space-y-6">
                   <div className="space-y-4">
@@ -2992,6 +2995,69 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
 
       {/* Dynamic Promotional POPUP Banner (session-dismissible, managed in Backend Banner Studio) */}
       <FrontendBannerSlot banners={promoBanners} placement="POPUP" mode={frontendMode} />
+
+      {/* Smartphone Thumb-Zone Bottom Navigation Bar */}
+      <nav
+        aria-label="Chuyển nhanh cổng Frontend trên điện thoại"
+        className="md:hidden fixed inset-x-0 bottom-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 pb-safe shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
+      >
+        <div className="grid grid-cols-4 h-14">
+          {MODE_OPTIONS.map((opt) => {
+            const isActive = frontendMode === opt.id;
+            const shortLabel =
+              opt.id === 'NEW_CUSTOMER'
+                ? 'Khám phá'
+                : opt.id === 'PARENT'
+                  ? 'Phụ huynh'
+                  : 'Vào lớp';
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  onChangeFrontendMode(opt.id);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+                  isActive ? 'text-blue-900' : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <span className={`p-1 rounded-lg ${isActive ? 'bg-blue-50 text-blue-900' : ''}`}>
+                  {opt.icon}
+                </span>
+                <span className="truncate">{shortLabel}</span>
+              </button>
+            );
+          })}
+          {currentUser ? (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenCms(currentUser.role === 'TEACHER' ? 'teacher-portal' : 'overview')
+              }
+              className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-blue-900 cursor-pointer"
+            >
+              <span className="p-1 rounded-lg bg-blue-900 text-white">
+                <LayoutDashboard className="w-3.5 h-3.5" />
+              </span>
+              <span className="truncate">
+                {currentUser.role === 'TEACHER' ? 'Cổng GV' : 'CMS'}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowQuickLookup(true)}
+              className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-amber-800 cursor-pointer"
+            >
+              <span className="p-1 rounded-lg bg-amber-50 text-amber-700">
+                <DoorOpen className="w-3.5 h-3.5" />
+              </span>
+              <span className="truncate">Tra Mã HS</span>
+            </button>
+          )}
+        </div>
+      </nav>
     </div>
   );
 };

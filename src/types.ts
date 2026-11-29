@@ -791,4 +791,13 @@ export interface DatabaseState {
   authPolicy?: AuthPolicy;
   auditLogs?: AccessAuditLog[];
   adminPasscodeHash?: string;
+  stateVersion?: number;
+}
+
+export interface MediaUploadResult {
+  url: string;
+  key: string;
+  mimeType: string;
+  sizeBytes: number;
+  storage: 'R2' | 'LOCAL';
 }

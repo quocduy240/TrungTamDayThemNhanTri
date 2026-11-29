@@ -170,7 +170,12 @@ export const ParentTimetableView: React.FC<ParentTimetableViewProps> = ({
   emptyMessage = 'Chưa có lịch học được phân công cho hồ sơ này.',
   defaultView = 'MATRIX',
 }) => {
-  const [viewMode, setViewMode] = useState<'MATRIX' | 'LIST' | 'GDPT_SCORES'>(defaultView);
+  const [viewMode, setViewMode] = useState<'MATRIX' | 'LIST' | 'GDPT_SCORES'>(() => {
+    if (defaultView === 'MATRIX' && typeof window !== 'undefined' && window.innerWidth < 768) {
+      return 'LIST';
+    }
+    return defaultView;
+  });
   const [selectedSlot, setSelectedSlot] = useState<TimetableSlot | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
 
@@ -219,7 +224,7 @@ export const ParentTimetableView: React.FC<ParentTimetableViewProps> = ({
   );
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+    <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-5 space-y-4">
       {/* Header + 3-Mode Toggle + Branded Print */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-slate-100">
         <div className="min-w-0">
@@ -234,9 +239,9 @@ export const ParentTimetableView: React.FC<ParentTimetableViewProps> = ({
           {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
           <div
-            className="inline-flex bg-slate-100 p-1 rounded-lg border border-slate-200"
+            className="inline-flex bg-slate-100 p-1 rounded-lg border border-slate-200 max-w-full overflow-x-auto scroll-touch"
             role="tablist"
             aria-label="Chế độ xem thời khóa biểu và bảng điểm"
           >
@@ -245,7 +250,7 @@ export const ParentTimetableView: React.FC<ParentTimetableViewProps> = ({
               role="tab"
               aria-selected={viewMode === 'MATRIX'}
               onClick={() => setViewMode('MATRIX')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                 viewMode === 'MATRIX'
                   ? 'bg-blue-900 text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-950'
@@ -259,7 +264,7 @@ export const ParentTimetableView: React.FC<ParentTimetableViewProps> = ({
               role="tab"
               aria-selected={viewMode === 'LIST'}
               onClick={() => setViewMode('LIST')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                 viewMode === 'LIST'
                   ? 'bg-blue-900 text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-950'
@@ -273,14 +278,15 @@ export const ParentTimetableView: React.FC<ParentTimetableViewProps> = ({
               role="tab"
               aria-selected={viewMode === 'GDPT_SCORES'}
               onClick={() => setViewMode('GDPT_SCORES')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-bold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                 viewMode === 'GDPT_SCORES'
                   ? 'bg-emerald-700 text-white shadow-xs'
                   : 'text-emerald-900 hover:bg-emerald-50'
               }`}
             >
               <Award className="w-3.5 h-3.5" />
-              <span>Bảng điểm GDPT 2018 (Lớp 6–12)</span>
+              <span className="sm:hidden">Bảng điểm 6–12</span>
+              <span className="hidden sm:inline">Bảng điểm GDPT 2018 (Lớp 6–12)</span>
             </button>
           </div>
 
@@ -288,7 +294,7 @@ export const ParentTimetableView: React.FC<ParentTimetableViewProps> = ({
             type="button"
             onClick={() => setPrintOpen(true)}
             disabled={slots.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
           >
             <Printer className="w-3.5 h-3.5" />
             <span>In / Tải TKB có Logo</span>

@@ -15,6 +15,7 @@ import type { SiteConfig } from '../types';
 import {
   apiRequest,
   buildZaloReportText,
+  uploadMediaImage,
   type WorkspacePayload,
 } from '../lib/api';
 import { compressImageFile } from '../lib/imageOptimizer';
@@ -149,6 +150,17 @@ export const ScoresAiModule: React.FC<ScoresAiModuleProps> = ({
     setSavingAiScore(true);
     setAiError('');
     try {
+      let persistedImageUrl: string | undefined = previewImage.startsWith('/assets/')
+        ? previewImage
+        : undefined;
+      if (previewImage.startsWith('data:image/')) {
+        try {
+          const uploaded = await uploadMediaImage(previewImage);
+          persistedImageUrl = uploaded.url;
+        } catch {
+          // Non-blocking fallback if R2 binding isn't configured yet
+        }
+      }
       await apiRequest('/api/v1/scores', {
         method: 'POST',
         body: JSON.stringify({
@@ -161,7 +173,7 @@ export const ScoresAiModule: React.FC<ScoresAiModuleProps> = ({
           aiSummary: aiResult.summary,
           strengths: aiResult.strengths,
           improvements: aiResult.improvements,
-          imageUrl: previewImage.startsWith('/assets/') ? previewImage : undefined,
+          imageUrl: persistedImageUrl,
         }),
       });
       await onRefresh();
@@ -212,32 +224,34 @@ export const ScoresAiModule: React.FC<ScoresAiModuleProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 text-xs w-full md:w-auto">
           {canBulkImport && (
             <button
               type="button"
               onClick={() => setSmartImportOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3.5 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg whitespace-nowrap cursor-pointer w-full sm:w-auto"
             >
               <FileSpreadsheet className="w-4 h-4" />
               <span>Nhập điểm hàng loạt (Excel / Camera / PDF)</span>
             </button>
           )}
-          <span className="text-slate-600 font-medium">Học sinh:</span>
-          <select
-            value={selectedStudentId}
-            onChange={(e) => {
-              setSelectedStudentId(e.target.value);
-              setManualForm((prev) => ({ ...prev, studentId: e.target.value }));
-            }}
-            className="px-3 py-2 text-sm font-semibold border border-slate-300 rounded-lg bg-white text-slate-950"
-          >
-            {workspace.students.map((st) => (
-              <option key={st.id} value={st.id}>
-                {st.fullName} ({st.centerClass})
-              </option>
-            ))}
-          </select>
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <span className="text-slate-600 font-medium shrink-0">Học sinh:</span>
+            <select
+              value={selectedStudentId}
+              onChange={(e) => {
+                setSelectedStudentId(e.target.value);
+                setManualForm((prev) => ({ ...prev, studentId: e.target.value }));
+              }}
+              className="flex-1 sm:flex-none min-h-[42px] px-3 py-2 text-sm font-semibold border border-slate-300 rounded-lg bg-white text-slate-950 w-full sm:w-auto"
+            >
+              {workspace.students.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.fullName} ({st.centerClass})
+                </option>
+              ))}
+            </select>
+          </div>
           {selectedStudent && onOpenDrawer && canBulkImport && (
             <button
               type="button"

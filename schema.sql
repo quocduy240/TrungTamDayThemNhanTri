@@ -5,7 +5,8 @@
 
 CREATE TABLE IF NOT EXISTS nhantri_state (
   key TEXT PRIMARY KEY,
-  value TEXT NOT NULL
+  value TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS teachers (
@@ -115,6 +116,9 @@ CREATE TABLE IF NOT EXISTS score_entries (
     (score_value IS NULL AND pass_status IS NOT NULL)
   )
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_score_entries_cell
+  ON score_entries(student_subject_id, semester, score_type, tx_index);
 
 -- 8. Bảng tổng hợp điểm trung bình (Cache kết quả để xuất học bạ / báo cáo)
 CREATE TABLE IF NOT EXISTS subject_summaries (

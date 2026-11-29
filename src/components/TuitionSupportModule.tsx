@@ -675,8 +675,8 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
           memo: transferMemo,
         });
         return (
-          <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-            <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4">
+          <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-4">
+            <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
               <div className="flex items-start justify-between">
                 <div>
                   <p className="text-xs font-semibold text-blue-900">

@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   GraduationCap,
+  RefreshCw,
   Save,
   Search,
   UserCheck,
@@ -11,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ScoreRecord, Student } from '../types';
-import { apiRequest, type WorkspacePayload } from '../lib/api';
+import { apiRequest, isApiConflictError, type WorkspacePayload } from '../lib/api';
 import {
   buildBatchUpsertItemsForRow,
   buildEnrollmentConfigUpsertItem,
@@ -108,7 +109,7 @@ export const Gdpt2018BackendScorebookPanel: React.FC<Gdpt2018BackendScorebookPan
 
   const [bulkDrafts, setBulkDrafts] = useState<Record<string, GdptSemesterInputRow>>({});
   const [savingBulk, setSavingBulk] = useState(false);
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string; conflict?: boolean } | null>(null);
 
   useEffect(() => {
     if (!activeCurriculumItem) return;
@@ -157,15 +158,26 @@ export const Gdpt2018BackendScorebookPanel: React.FC<Gdpt2018BackendScorebookPan
     setSavingBulk(true);
     setNotice(null);
     try {
-      await apiRequest('/api/v1/scores/bulk-import', {
-        method: 'POST',
-        body: JSON.stringify({ rows: items }),
+      const headers: Record<string, string> = {};
+      if (typeof workspace.stateVersion === 'number' && workspace.stateVersion >= 1) {
+        headers['X-Expected-Version'] = String(workspace.stateVersion);
+      }
+      await apiRequest('/api/v1/gdpt/score-entries/batch', {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({
+          rows: items,
+          academicYear,
+          expectedVersion: workspace.stateVersion,
+        }),
       });
       await onRefresh();
       setNotice({ ok: true, text: successText });
     } catch (err: unknown) {
+      const conflict = isApiConflictError(err);
       setNotice({
         ok: false,
+        conflict,
         text: err instanceof Error ? err.message : 'Không thể lưu bảng điểm GDPT 2018.',
       });
     } finally {
@@ -399,19 +411,37 @@ export const Gdpt2018BackendScorebookPanel: React.FC<Gdpt2018BackendScorebookPan
 
       {notice && (
         <div
-          className={`p-3.5 rounded-xl border text-xs font-semibold flex items-center justify-between ${
+          className={`p-3.5 rounded-xl border text-xs font-semibold flex flex-wrap items-center justify-between gap-2 ${
             notice.ok
               ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
               : 'bg-red-50 border-red-200 text-red-900'
           }`}
         >
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>{notice.text}</span>
           </div>
-          <button type="button" onClick={() => setNotice(null)} className="cursor-pointer">
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {notice.conflict && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await onRefresh();
+                  setNotice({
+                    ok: true,
+                    text: 'Đã tải dữ liệu sổ điểm phiên bản mới nhất. Thầy cô có thể kiểm tra và lưu lại.',
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-900 text-white hover:bg-red-800 text-[11px] font-bold cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Tải dữ liệu mới nhất</span>
+              </button>
+            )}
+            <button type="button" onClick={() => setNotice(null)} className="cursor-pointer p-1">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -593,14 +623,219 @@ export const Gdpt2018BackendScorebookPanel: React.FC<Gdpt2018BackendScorebookPan
               Hiện chưa có học sinh nào thuộc <strong>Khối {selectedGrade}</strong> trong danh sách. Hãy chọn Khối lớp khác hoặc thêm học sinh ở tab Học sinh &amp; Điểm danh.
             </div>
           ) : (
-            <div className="overflow-x-auto border border-slate-200 rounded-xl">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
-                  <tr>
-                    <th className="py-2.5 px-3 font-bold">#</th>
-                    <th className="py-2.5 px-3 font-bold">Mã HS</th>
-                    <th className="py-2.5 px-3 font-bold min-w-[160px]">Họ và tên Học sinh</th>
-                    <th className="py-2.5 px-2 font-bold text-center">Lớp</th>
+            <>
+              {/* Smartphone Stacked Card Grading View (< 768px) */}
+              <div className="md:hidden space-y-3">
+                {studentsInBulkScope.map((st, rowIdx) => {
+                  const row = bulkDrafts[st.id];
+                  if (!row || !activeCurriculumItem) return null;
+                  const summary = calculateSemesterSummary(row);
+
+                  return (
+                    <div
+                      key={`mob-${st.id}`}
+                      className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-3 shadow-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-100">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-[11px] font-mono-num text-slate-500">
+                            <span>#{rowIdx + 1}</span>
+                            <span>·</span>
+                            <span className="font-semibold text-blue-900">{st.centerClass}</span>
+                            <span>·</span>
+                            <span className="truncate">{st.code}</span>
+                          </div>
+                          <p className="text-sm font-bold text-slate-950 mt-0.5 truncate">
+                            {st.fullName}
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="block text-[10px] font-semibold uppercase text-slate-500">
+                            ĐTB HK{semester}
+                          </span>
+                          {activeCurriculumItem.evaluationType === 'SCORE' ? (
+                            <span
+                              className={`font-mono-num text-base font-extrabold ${
+                                summary.avgScore === null
+                                  ? 'text-slate-400'
+                                  : summary.avgScore >= 8
+                                    ? 'text-emerald-700'
+                                    : summary.avgScore >= 5
+                                      ? 'text-blue-900'
+                                      : 'text-red-700'
+                              }`}
+                            >
+                              {summary.avgScore !== null ? summary.avgScore.toFixed(1) : '—'}
+                            </span>
+                          ) : (
+                            <span
+                              className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                summary.passStatus === 'DAT'
+                                  ? 'bg-emerald-100 text-emerald-900'
+                                  : summary.passStatus === 'CHUA_DAT'
+                                    ? 'bg-red-100 text-red-800'
+                                    : 'bg-slate-100 text-slate-500'
+                              }`}
+                            >
+                              {summary.passStatus === 'DAT'
+                                ? 'Đạt (Đ)'
+                                : summary.passStatus === 'CHUA_DAT'
+                                  ? 'Chưa đạt'
+                                  : '—'}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        {Array.from({ length: activeCurriculumItem.requiredTxCount }).map(
+                          (_, txIdx) => (
+                            <label key={txIdx} className="block">
+                              <span className="block text-[10px] font-bold text-blue-950 mb-1">
+                                ĐĐGtx {txIdx + 1} (HS1)
+                              </span>
+                              {activeCurriculumItem.evaluationType === 'SCORE' ? (
+                                <input
+                                  type="number"
+                                  inputMode="decimal"
+                                  step="0.1"
+                                  min={0}
+                                  max={10}
+                                  placeholder="—"
+                                  value={row.txScores[txIdx] ?? ''}
+                                  onChange={(e) =>
+                                    updateBulkScoreCell(st.id, 'TX', e.target.value, txIdx)
+                                  }
+                                  className="w-full min-h-[42px] px-2.5 text-center font-mono-num font-bold text-sm text-slate-950 border border-slate-300 rounded-lg focus:border-blue-900 focus:outline-none"
+                                />
+                              ) : (
+                                <select
+                                  value={row.txPass[txIdx] ?? ''}
+                                  onChange={(e) =>
+                                    updateBulkScoreCell(st.id, 'TX', e.target.value, txIdx)
+                                  }
+                                  className="w-full min-h-[42px] px-2 text-xs font-bold border border-slate-300 rounded-lg bg-white"
+                                >
+                                  <option value="">--</option>
+                                  <option value="DAT">Đạt (Đ)</option>
+                                  <option value="CHUA_DAT">Chưa đạt</option>
+                                </select>
+                              )}
+                            </label>
+                          ),
+                        )}
+
+                        {selectedGrade >= 10 && row.hasStudyTopic && (
+                          <label className="block">
+                            <span className="block text-[10px] font-bold text-amber-900 mb-1">
+                              Chuyên đề (HS1)
+                            </span>
+                            {activeCurriculumItem.evaluationType === 'SCORE' ? (
+                              <input
+                                type="number"
+                                inputMode="decimal"
+                                step="0.1"
+                                min={0}
+                                max={10}
+                                placeholder="CĐ"
+                                value={row.chuyenDeScore ?? ''}
+                                onChange={(e) => updateBulkScoreCell(st.id, 'CD', e.target.value)}
+                                className="w-full min-h-[42px] px-2.5 text-center font-mono-num font-bold text-sm text-amber-950 border border-amber-300 rounded-lg bg-amber-50/40"
+                              />
+                            ) : (
+                              <select
+                                value={row.chuyenDePass ?? ''}
+                                onChange={(e) => updateBulkScoreCell(st.id, 'CD', e.target.value)}
+                                className="w-full min-h-[42px] px-2 text-xs font-bold border border-amber-300 rounded-lg bg-white"
+                              >
+                                <option value="">--</option>
+                                <option value="DAT">Đạt (Đ)</option>
+                                <option value="CHUA_DAT">Chưa đạt</option>
+                              </select>
+                            )}
+                          </label>
+                        )}
+
+                        <label className="block">
+                          <span className="block text-[10px] font-bold text-indigo-900 mb-1">
+                            Giữa kì (HS2)
+                          </span>
+                          {activeCurriculumItem.evaluationType === 'SCORE' ? (
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              step="0.1"
+                              min={0}
+                              max={10}
+                              placeholder="GK"
+                              value={row.gkScore ?? ''}
+                              onChange={(e) => updateBulkScoreCell(st.id, 'GK', e.target.value)}
+                              className="w-full min-h-[42px] px-2.5 text-center font-mono-num font-bold text-sm text-indigo-950 border border-indigo-300 rounded-lg bg-indigo-50/30"
+                            />
+                          ) : (
+                            <select
+                              value={row.gkPass ?? ''}
+                              onChange={(e) => updateBulkScoreCell(st.id, 'GK', e.target.value)}
+                              className="w-full min-h-[42px] px-2 text-xs font-bold border border-indigo-300 rounded-lg bg-white"
+                            >
+                              <option value="">--</option>
+                              <option value="DAT">Đạt (Đ)</option>
+                              <option value="CHUA_DAT">Chưa đạt</option>
+                            </select>
+                          )}
+                        </label>
+
+                        <label className="block">
+                          <span className="block text-[10px] font-bold text-emerald-900 mb-1">
+                            Cuối kì (HS3)
+                          </span>
+                          {activeCurriculumItem.evaluationType === 'SCORE' ? (
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              step="0.1"
+                              min={0}
+                              max={10}
+                              placeholder="CK"
+                              value={row.ckScore ?? ''}
+                              onChange={(e) => updateBulkScoreCell(st.id, 'CK', e.target.value)}
+                              className="w-full min-h-[42px] px-2.5 text-center font-mono-num font-bold text-sm text-emerald-950 border border-emerald-300 rounded-lg bg-emerald-50/30"
+                            />
+                          ) : (
+                            <select
+                              value={row.ckPass ?? ''}
+                              onChange={(e) => updateBulkScoreCell(st.id, 'CK', e.target.value)}
+                              className="w-full min-h-[42px] px-2 text-xs font-bold border border-emerald-300 rounded-lg bg-white"
+                            >
+                              <option value="">--</option>
+                              <option value="DAT">Đạt (Đ)</option>
+                              <option value="CHUA_DAT">Chưa đạt</option>
+                            </select>
+                          )}
+                        </label>
+                      </div>
+
+                      <input
+                        type="text"
+                        placeholder="Nhận xét năng lực, phẩm chất..."
+                        value={row.teacherComment}
+                        onChange={(e) => updateBulkScoreCell(st.id, 'COMMENT', e.target.value)}
+                        className="w-full min-h-[40px] px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Tablet & Desktop High-Density Spreadsheet Table (>= 768px) */}
+              <div className="hidden md:block overflow-x-auto scroll-touch border border-slate-200 rounded-xl">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                    <tr>
+                      <th className="py-2.5 px-3 font-bold">#</th>
+                      <th className="py-2.5 px-3 font-bold">Mã HS</th>
+                      <th className="py-2.5 px-3 font-bold min-w-[160px]">Họ và tên Học sinh</th>
+                      <th className="py-2.5 px-2 font-bold text-center">Lớp</th>
                     {Array.from({ length: activeCurriculumItem?.requiredTxCount || 3 }).map(
                       (_, idx) => (
                         <th
@@ -818,6 +1053,7 @@ export const Gdpt2018BackendScorebookPanel: React.FC<Gdpt2018BackendScorebookPan
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </div>
       )}
@@ -1616,15 +1852,18 @@ export const Gdpt2018FrontendTranscriptLookup: React.FC<{
           </p>
         </div>
 
-        <form onSubmit={handlePublicSearch} className="flex flex-wrap items-center gap-2">
-          <div className="relative">
+        <form
+          onSubmit={handlePublicSearch}
+          className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto"
+        >
+          <div className="relative flex-1 sm:flex-none">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Mã học sinh (VD: NT26-7A1-001)"
-              className="pl-9 pr-3 py-2 text-xs font-semibold border border-slate-300 rounded-xl w-56 text-slate-950 focus:border-blue-900 focus:outline-none"
+              className="pl-9 pr-3 min-h-[42px] py-2 text-xs font-semibold border border-slate-300 rounded-xl w-full sm:w-56 text-slate-950 focus:border-blue-900 focus:outline-none"
             />
           </div>
           {!hasAuthenticatedScores && (
@@ -1634,13 +1873,13 @@ export const Gdpt2018FrontendTranscriptLookup: React.FC<{
               value={verifySecret}
               onChange={(e) => setVerifySecret(e.target.value)}
               placeholder="4 số cuối SĐT PH / PIN"
-              className="px-3 py-2 text-xs font-semibold border border-slate-300 rounded-xl w-44 text-slate-950 focus:border-blue-900 focus:outline-none"
+              className="px-3 min-h-[42px] py-2 text-xs font-semibold border border-slate-300 rounded-xl w-full sm:w-44 text-slate-950 focus:border-blue-900 focus:outline-none"
             />
           )}
           <button
             type="submit"
             disabled={searching}
-            className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-900 text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            className="min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold bg-blue-900 text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >
             {searching ? 'Đang tìm...' : 'Tra cứu Điểm'}
           </button>

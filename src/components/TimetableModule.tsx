@@ -3165,8 +3165,8 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
       {/* MODAL 2: 2-WAY SWAP CONFIRMATION MODAL                                */}
       {/* ===================================================================== */}
       {swapConfirm && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-5">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-5">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-xs font-semibold text-amber-800 flex items-center gap-1.5">
@@ -3250,8 +3250,8 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
       {/* MODAL 3: SUBSTITUTE TEACHER PICKER (2-GROUP + AVAILABILITY AWARE)     */}
       {/* ===================================================================== */}
       {subModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-5">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-5">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-xs font-semibold text-red-700">Bố trí Giáo viên dạy thay (Lọc đủ 5 lớp)</p>

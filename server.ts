@@ -4,7 +4,15 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
-import { loadDb, saveDb, CLOUDFLARE_D1_SCHEMA_SQL } from './server/db.ts';
+import {
+  loadDb,
+  saveDb,
+  CLOUDFLARE_D1_SCHEMA_SQL,
+  StateConflictError,
+  saveLocalMediaImage,
+  readLocalMediaImage,
+} from './server/db.ts';
+import { queryGdptGradebook } from './src/lib/gdptD1Repository.ts';
 import { FANPAGE_POSTS_FEED, OFFICIAL_FANPAGE_URL, REAL_CENTER_GALLERY } from './server/seedData.ts';
 import {
   DEMO_ACCOUNTS,
@@ -1189,6 +1197,7 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
     printTemplates: isStaff ? ensureSystemPrintTemplates(db.printTemplates) : [],
     timetableUpdatedAt: db.timetableUpdatedAt || new Date().toISOString(),
     timetableVersion: db.timetableVersion || 1,
+    stateVersion: db.stateVersion || 1,
     timetableChanges: isManagerUser
       ? (db.timetableChanges || []).slice(0, 60)
       : isTeacherUser && user.linkedTeacherId
@@ -4122,6 +4131,33 @@ app.post('/api/v1/students/bulk-import', requireAuth(['MANAGER']), (req: AuthedR
   res.json(result);
 });
 
+function parseExpectedVersion(req: express.Request): number | undefined {
+  const raw = req.header('x-expected-version') ?? req.body?.expectedVersion;
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : undefined;
+}
+
+function saveDbWithConflictHandling(
+  res: express.Response,
+  db: DatabaseState,
+  req: express.Request,
+): number | null {
+  try {
+    return saveDb(db, parseExpectedVersion(req));
+  } catch (err) {
+    if (err instanceof StateConflictError) {
+      res.status(409).json({
+        error: err.message,
+        conflict: true,
+        currentVersion: err.currentVersion,
+      });
+      return null;
+    }
+    throw err;
+  }
+}
+
 app.post('/api/v1/scores/bulk-import', requireAuth(['MANAGER', 'TEACHER']), (req: AuthedRequest, res) => {
   const rows = Array.isArray(req.body?.rows) ? (req.body.rows as Record<string, unknown>[]) : [];
   if (rows.length === 0) {
@@ -4129,6 +4165,15 @@ app.post('/api/v1/scores/bulk-import', requireAuth(['MANAGER', 'TEACHER']), (req
     return;
   }
   const db = loadDb();
+  const expectedVersion = parseExpectedVersion(req);
+  if (expectedVersion && expectedVersion !== (db.stateVersion || 1)) {
+    res.status(409).json({
+      error: `Bảng điểm đã được cập nhật ở phiên bản v${db.stateVersion || 1}. Vui lòng tải dữ liệu mới nhất trước khi lưu.`,
+      conflict: true,
+      currentVersion: db.stateVersion || 1,
+    });
+    return;
+  }
   const result = bulkImportScores(db, rows, req.user!.role);
   appendAuditLog(db, {
     actorEmail: req.user!.email,
@@ -4137,8 +4182,101 @@ app.post('/api/v1/scores/bulk-import', requireAuth(['MANAGER', 'TEACHER']), (req
     targetLabel: `${result.added} cột điểm đã lưu`,
     detail: `Nhập điểm hàng loạt (Chưa khớp: ${result.unmatched}).`,
   });
-  saveDb(db);
-  res.json(result);
+  const nextVersion = saveDbWithConflictHandling(res, db, req);
+  if (nextVersion === null) return;
+  res.json({ ...result, stateVersion: nextVersion });
+});
+
+app.get('/api/v1/gdpt/gradebook', requireAuth(['MANAGER', 'TEACHER']), async (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const academicYear = typeof req.query.academicYear === 'string' ? req.query.academicYear : '2025-2026';
+  const grade = req.query.grade ? Number(req.query.grade) : undefined;
+  const subjectCode = typeof req.query.subjectCode === 'string' ? req.query.subjectCode : undefined;
+  const semester = Number(req.query.semester) === 2 ? 2 : 1;
+  const studentId = typeof req.query.studentId === 'string' ? req.query.studentId : undefined;
+  const payload = await queryGdptGradebook(db, {
+    academicYear,
+    grade: Number.isFinite(grade) ? grade : undefined,
+    subjectCode,
+    semester,
+    studentId,
+  });
+  res.json(payload);
+});
+
+app.put('/api/v1/gdpt/score-entries/batch', requireAuth(['MANAGER', 'TEACHER']), (req: AuthedRequest, res) => {
+  const rows = Array.isArray(req.body?.rows) ? (req.body.rows as Record<string, unknown>[]) : [];
+  if (rows.length === 0) {
+    res.status(400).json({ error: 'Chưa có dòng dữ liệu điểm GDPT 2018 nào để lưu.' });
+    return;
+  }
+  const db = loadDb();
+  const expectedVersion = parseExpectedVersion(req);
+  if (expectedVersion && expectedVersion !== (db.stateVersion || 1)) {
+    res.status(409).json({
+      error: `Sổ điểm GDPT 2018 đã được đồng nghiệp cập nhật (phiên bản v${db.stateVersion || 1}). Vui lòng tải dữ liệu mới nhất trước khi lưu.`,
+      conflict: true,
+      currentVersion: db.stateVersion || 1,
+    });
+    return;
+  }
+  const result = bulkImportScores(db, rows, req.user!.role);
+  appendAuditLog(db, {
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'GDPT_SCORE_BATCH_SAVE',
+    targetLabel: `${result.added} đầu điểm GDPT 2018`,
+    detail: `Lưu sổ điểm GDPT 2018 (Bỏ qua/chưa khớp: ${result.unmatched}).`,
+  });
+  const nextVersion = saveDbWithConflictHandling(res, db, req);
+  if (nextVersion === null) return;
+  res.json({
+    ...result,
+    stateVersion: nextVersion,
+    syncedToD1: false,
+    storageBackend: 'STATE_JSON',
+  });
+});
+
+app.post('/api/v1/media/upload', requireAuth(['MANAGER', 'TEACHER']), (req: AuthedRequest, res) => {
+  const clientIp = req.ip || 'local';
+  if (isRateLimited(clientIp, 'media-upload', 30, 5 * 60_000)) {
+    res.status(429).json({ error: 'Bạn tải ảnh quá nhanh. Vui lòng thử lại sau vài phút.' });
+    return;
+  }
+  const imageBase64 = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64 : '';
+  const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType : undefined;
+  if (!imageBase64) {
+    res.status(400).json({ error: 'Vui lòng đính kèm tệp ảnh hợp lệ (JPEG/PNG/WebP).' });
+    return;
+  }
+  try {
+    const uploaded = saveLocalMediaImage(imageBase64, mimeType);
+    const db = loadDb();
+    appendAuditLog(db, {
+      actorEmail: req.user!.email,
+      actorRole: req.user!.role,
+      action: 'MEDIA_UPLOADED',
+      targetLabel: uploaded.key,
+      detail: `Tải ảnh ${uploaded.mimeType} (${Math.round(uploaded.sizeBytes / 1024)} KB) lên kho lưu trữ ${uploaded.storage}.`,
+    });
+    saveDb(db);
+    res.status(201).json(uploaded);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Không thể lưu ảnh tải lên.' });
+  }
+});
+
+app.get('/api/v1/media/:year/:month/:file', (req, res) => {
+  const found = readLocalMediaImage(req.params.year, req.params.month, req.params.file);
+  if (!found) {
+    res.status(404).json({ error: 'Không tìm thấy tệp ảnh.' });
+    return;
+  }
+  res.setHeader('Content-Type', found.mimeType);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.send(found.buffer);
 });
 
 app.post('/api/v1/timetable/smart-sync', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
@@ -4153,6 +4291,15 @@ app.post('/api/v1/timetable/smart-sync', requireAuth(['MANAGER']), (req: AuthedR
     return;
   }
   const db = loadDb();
+  const expectedVersion = parseExpectedVersion(req);
+  if (expectedVersion && expectedVersion !== (db.stateVersion || 1)) {
+    res.status(409).json({
+      error: `Thời khóa biểu đã được đồng nghiệp cập nhật (phiên bản v${db.stateVersion || 1}). Vui lòng tải lại dữ liệu mới nhất.`,
+      conflict: true,
+      currentVersion: db.stateVersion || 1,
+    });
+    return;
+  }
   const result = smartSyncTimetable(db, rows, mode);
   if (result.added > 0 || result.updated > 0) {
     const allTeacherIds = Array.from(new Set(db.timetable.map((sl) => sl.teacherId).filter(Boolean)));
@@ -4170,8 +4317,9 @@ app.post('/api/v1/timetable/smart-sync', requireAuth(['MANAGER']), (req: AuthedR
     targetLabel: `Chế độ ${mode}: +${result.added} / cập nhật ${result.updated}`,
     detail: `Đồng bộ TKB đa chiều (Bỏ qua: ${result.skipped}, Cảnh báo: ${result.warnings.length}).`,
   });
-  saveDb(db);
-  res.json(result);
+  const nextVersion = saveDbWithConflictHandling(res, db, req);
+  if (nextVersion === null) return;
+  res.json({ ...result, stateVersion: nextVersion });
 });
 
 app.post('/api/v1/students/:id/regenerate-qr', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {

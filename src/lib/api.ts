@@ -13,6 +13,7 @@ import type {
   FamilyProfile,
   FanpagePost,
   FeedbackTicket,
+  MediaUploadResult,
   NationalExam,
   NotificationSystemConfig,
   PrintTemplate,
@@ -52,6 +53,39 @@ export class SessionExpiredError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'SessionExpiredError';
+  }
+}
+
+export class ApiConflictError extends Error {
+  status = 409;
+  conflict = true;
+  currentVersion?: number;
+  constructor(message: string, currentVersion?: number) {
+    super(message);
+    this.name = 'ApiConflictError';
+    this.currentVersion = currentVersion;
+  }
+}
+
+export function isApiConflictError(err: unknown): err is ApiConflictError {
+  if (!err) return false;
+  if (err instanceof ApiConflictError) return true;
+  return (
+    typeof err === 'object' &&
+    (('status' in err && (err as { status?: number }).status === 409) ||
+      ('conflict' in err && Boolean((err as { conflict?: boolean }).conflict)))
+  );
+}
+
+let latestStateVersion: number | null = null;
+
+export function getLatestStateVersion(): number | null {
+  return latestStateVersion;
+}
+
+export function setLatestStateVersion(version?: number | null): void {
+  if (typeof version === 'number' && Number.isFinite(version) && version >= 1) {
+    latestStateVersion = version;
   }
 }
 
@@ -144,13 +178,21 @@ export async function apiRequest<T>(
 
   if (!res.ok) {
     let errorMsg = `Lỗi máy chủ (${res.status})`;
+    let currentVersion: number | undefined;
     if (contentType.includes('application/json')) {
       try {
         const errData = await res.json();
         errorMsg = errData.error || errorMsg;
+        if (typeof errData.currentVersion === 'number') {
+          currentVersion = errData.currentVersion;
+        }
       } catch {
         // ignore JSON parse errors
       }
+    }
+
+    if (res.status === 409) {
+      throw new ApiConflictError(errorMsg, currentVersion);
     }
 
     if (res.status === 401 && !path.startsWith('/api/v1/auth/')) {
@@ -171,9 +213,28 @@ export async function apiRequest<T>(
   }
 
   if (contentType.includes('application/json')) {
-    return (await res.json()) as T;
+    const parsed = (await res.json()) as T;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      'stateVersion' in parsed &&
+      typeof (parsed as { stateVersion?: unknown }).stateVersion === 'number'
+    ) {
+      setLatestStateVersion((parsed as { stateVersion: number }).stateVersion);
+    }
+    return parsed;
   }
   return (await res.text()) as unknown as T;
+}
+
+export async function uploadMediaImage(
+  imageBase64: string,
+  mimeType?: string,
+): Promise<MediaUploadResult> {
+  return apiRequest<MediaUploadResult>('/api/v1/media/upload', {
+    method: 'POST',
+    body: JSON.stringify({ imageBase64, mimeType }),
+  });
 }
 
 export interface BootstrapPayload {
@@ -258,6 +319,7 @@ export interface WorkspacePayload {
   timetableChanges?: TimetableChangeEvent[];
   authPolicy?: AuthPolicy;
   auditLogs?: AccessAuditLog[];
+  stateVersion?: number;
 }
 
 export function formatVnd(amount: number): string {

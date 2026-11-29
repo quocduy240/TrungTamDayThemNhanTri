@@ -1,6 +1,7 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import type { DatabaseState } from '../src/types.ts';
+import type { DatabaseState, MediaUploadResult } from '../src/types.ts';
 import {
   ALL_SHIFT_KEYS,
   resolveCampusFromRoom,
@@ -18,6 +19,29 @@ import { INITIAL_DB } from './seedData.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'nhantri-db.json');
+const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
+
+export const MAX_MEDIA_UPLOAD_BYTES = 5 * 1024 * 1024;
+const ALLOWED_MEDIA_EXT: Record<string, { ext: 'jpg' | 'png' | 'webp'; mime: string }> = {
+  'image/jpeg': { ext: 'jpg', mime: 'image/jpeg' },
+  'image/jpg': { ext: 'jpg', mime: 'image/jpeg' },
+  'image/png': { ext: 'png', mime: 'image/png' },
+  'image/webp': { ext: 'webp', mime: 'image/webp' },
+};
+
+export class StateConflictError extends Error {
+  statusCode = 409;
+  currentVersion: number;
+
+  constructor(currentVersion: number, message?: string) {
+    super(
+      message ||
+        `Dữ liệu hệ thống đã được cập nhật ở phiên bản v${currentVersion}. Vui lòng tải lại dữ liệu mới nhất trước khi lưu để tránh ghi đè.`,
+    );
+    this.name = 'StateConflictError';
+    this.currentVersion = currentVersion;
+  }
+}
 
 let memoryDb: DatabaseState | null = null;
 
@@ -61,6 +85,9 @@ function normalizeDbState(parsed: DatabaseState): DatabaseState {
   }
   if (typeof parsed.timetableVersion !== 'number' || !Number.isFinite(parsed.timetableVersion)) {
     parsed.timetableVersion = 1;
+  }
+  if (typeof parsed.stateVersion !== 'number' || !Number.isFinite(parsed.stateVersion) || parsed.stateVersion < 1) {
+    parsed.stateVersion = 1;
   }
   if (!Array.isArray(parsed.timetableChanges)) {
     parsed.timetableChanges = [];
@@ -149,12 +176,121 @@ export function loadDb(): DatabaseState {
   return memoryDb;
 }
 
-export function saveDb(state: DatabaseState): void {
+export function saveDb(state: DatabaseState, expectedVersion?: number): number {
+  const currentVersion =
+    typeof memoryDb?.stateVersion === 'number' && memoryDb.stateVersion >= 1
+      ? memoryDb.stateVersion
+      : typeof state.stateVersion === 'number' && state.stateVersion >= 1
+        ? state.stateVersion
+        : 1;
+
+  if (typeof expectedVersion === 'number' && Number.isFinite(expectedVersion) && expectedVersion > 0) {
+    if (expectedVersion !== currentVersion) {
+      throw new StateConflictError(currentVersion);
+    }
+  }
+
+  state.stateVersion = currentVersion + 1;
   memoryDb = state;
   ensureDataDir();
   const tmpFile = `${DB_FILE}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(state, null, 2), 'utf8');
   fs.renameSync(tmpFile, DB_FILE);
+  return state.stateVersion;
+}
+
+function detectImageMagicMime(buf: Buffer): 'image/jpeg' | 'image/png' | 'image/webp' | null {
+  if (buf.length < 12) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  if (
+    buf[0] === 0x52 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x46 &&
+    buf[8] === 0x57 &&
+    buf[9] === 0x45 &&
+    buf[10] === 0x42 &&
+    buf[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+export function saveLocalMediaImage(dataUrlOrBase64: string, declaredMime?: string): MediaUploadResult {
+  const raw = String(dataUrlOrBase64 || '').trim();
+  if (!raw) {
+    throw new Error('Không có dữ liệu ảnh hợp lệ để tải lên.');
+  }
+
+  let mimeHint = String(declaredMime || '').trim().toLowerCase();
+  let base64Payload = raw;
+  const dataUrlMatch = raw.match(/^data:([a-zA-Z0-9/+.-]+);base64,([A-Za-z0-9+/=\s]+)$/);
+  if (dataUrlMatch) {
+    mimeHint = dataUrlMatch[1].toLowerCase();
+    base64Payload = dataUrlMatch[2].replace(/\s+/g, '');
+  }
+
+  const allowedMeta = ALLOWED_MEDIA_EXT[mimeHint];
+  if (!allowedMeta) {
+    throw new Error('Chỉ hỗ trợ định dạng ảnh JPEG, PNG hoặc WebP.');
+  }
+
+  const buf = Buffer.from(base64Payload, 'base64');
+  if (buf.length === 0) {
+    throw new Error('Dữ liệu ảnh trống hoặc mã hóa base64 không hợp lệ.');
+  }
+  if (buf.length > MAX_MEDIA_UPLOAD_BYTES) {
+    throw new Error('Ảnh vượt quá giới hạn 5 MB. Vui lòng nén nhỏ ảnh trước khi tải lên.');
+  }
+
+  const detectedMime = detectImageMagicMime(buf);
+  if (!detectedMime || !ALLOWED_MEDIA_EXT[detectedMime]) {
+    throw new Error('Nội dung tệp không phải ảnh JPEG/PNG/WebP hợp lệ.');
+  }
+
+  const finalMeta = ALLOWED_MEDIA_EXT[detectedMime];
+  const now = new Date();
+  const year = String(now.getUTCFullYear());
+  const month = String(now.getUTCMonth() + 1).padStart(2, '0');
+  const fileId = crypto.randomUUID().replace(/-/g, '');
+  const fileName = `${fileId}.${finalMeta.ext}`;
+
+  const targetDir = path.resolve(UPLOADS_DIR, year, month);
+  const targetFile = path.resolve(targetDir, fileName);
+  if (!targetFile.startsWith(UPLOADS_DIR + path.sep)) {
+    throw new Error('Đường dẫn lưu trữ không hợp lệ.');
+  }
+
+  fs.mkdirSync(targetDir, { recursive: true });
+  fs.writeFileSync(targetFile, buf);
+
+  return {
+    url: `/api/v1/media/${year}/${month}/${fileName}`,
+    key: `uploads/${year}/${month}/${fileName}`,
+    mimeType: finalMeta.mime,
+    sizeBytes: buf.length,
+    storage: 'LOCAL',
+  };
+}
+
+export function readLocalMediaImage(
+  year: string,
+  month: string,
+  fileName: string,
+): { buffer: Buffer; mimeType: string } | null {
+  if (!/^\d{4}$/.test(year) || !/^\d{2}$/.test(month)) return null;
+  if (!/^[a-zA-Z0-9_-]{8,64}\.(?:jpg|png|webp)$/.test(fileName)) return null;
+
+  const targetFile = path.resolve(UPLOADS_DIR, year, month, fileName);
+  if (!targetFile.startsWith(UPLOADS_DIR + path.sep)) return null;
+  if (!fs.existsSync(targetFile)) return null;
+
+  const buffer = fs.readFileSync(targetFile);
+  const ext = fileName.split('.').pop()?.toLowerCase();
+  const mimeType = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+  return { buffer, mimeType };
 }
 
 export { CLOUDFLARE_D1_SCHEMA_SQL } from './schemaSql.ts';

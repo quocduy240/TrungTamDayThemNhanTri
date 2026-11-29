@@ -132,17 +132,39 @@ import type {
   UserNotificationPreference,
   UserRole,
 } from '../src/types.ts';
+import {
+  queryGdptGradebook,
+  syncGdptBatchToD1,
+} from '../src/lib/gdptD1Repository.ts';
+import type { GdptBatchUpsertItem } from '../src/lib/gdpt2018ScoreEngine.ts';
 
 // Minimal Cloudflare Runtime binding interfaces (no extra @cloudflare/workers-types install needed)
 interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
-  first<T = Record<string, unknown>>(): Promise<T | null>;
-  run(): Promise<unknown>;
+  first<T = Record<string, unknown>>(colName?: string): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<{ results?: T[] }>;
+  run(): Promise<{ success?: boolean; meta?: { changes?: number } }>;
 }
 
 interface D1Database {
   prepare(query: string): D1PreparedStatement;
   exec(query: string): Promise<unknown>;
+  batch<T = unknown>(statements: D1PreparedStatement[]): Promise<T[]>;
+}
+
+interface R2ObjectBody {
+  body: ReadableStream | null;
+  httpMetadata?: { contentType?: string };
+  size?: number;
+}
+
+interface R2Bucket {
+  get(key: string): Promise<R2ObjectBody | null>;
+  put(
+    key: string,
+    value: ArrayBuffer | Uint8Array | string | ReadableStream,
+    options?: { httpMetadata?: { contentType?: string; cacheControl?: string } },
+  ): Promise<unknown>;
 }
 
 interface KVNamespace {
@@ -158,10 +180,84 @@ export interface WorkerEnv {
   ASSETS?: AssetsFetcher;
   DB?: D1Database;
   NHANTRI_KV?: KVNamespace;
+  MEDIA_BUCKET?: R2Bucket;
   GEMINI_API_KEY?: string;
   SESSION_SECRET?: string;
   ADMIN_PASSCODE?: string;
   ALLOW_DEMO_LOGIN?: string;
+}
+
+class WorkerStateConflictError extends Error {
+  currentVersion: number;
+  constructor(currentVersion: number, message?: string) {
+    super(
+      message ||
+        `Dữ liệu hệ thống đã được cập nhật ở phiên bản v${currentVersion}. Vui lòng tải lại dữ liệu mới nhất trước khi lưu để tránh ghi đè.`,
+    );
+    this.name = 'WorkerStateConflictError';
+    this.currentVersion = currentVersion;
+  }
+}
+
+const WORKER_MAX_MEDIA_BYTES = 5 * 1024 * 1024;
+const WORKER_ALLOWED_MEDIA: Record<string, { ext: 'jpg' | 'png' | 'webp'; mime: string }> = {
+  'image/jpeg': { ext: 'jpg', mime: 'image/jpeg' },
+  'image/jpg': { ext: 'jpg', mime: 'image/jpeg' },
+  'image/png': { ext: 'png', mime: 'image/png' },
+  'image/webp': { ext: 'webp', mime: 'image/webp' },
+};
+
+function detectWorkerImageMagicMime(bytes: Uint8Array): 'image/jpeg' | 'image/png' | 'image/webp' | null {
+  if (bytes.length < 12) return null;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+function decodeBase64ToBytes(rawInput: string, declaredMime?: string): {
+  bytes: Uint8Array;
+  mimeType: string;
+  ext: 'jpg' | 'png' | 'webp';
+} {
+  const raw = String(rawInput || '').trim();
+  if (!raw) throw new Error('Không có dữ liệu ảnh hợp lệ để tải lên.');
+  let mimeHint = String(declaredMime || '').trim().toLowerCase();
+  let b64 = raw;
+  const match = raw.match(/^data:([a-zA-Z0-9/+.-]+);base64,([A-Za-z0-9+/=\s]+)$/);
+  if (match) {
+    mimeHint = match[1].toLowerCase();
+    b64 = match[2].replace(/\s+/g, '');
+  }
+  if (!WORKER_ALLOWED_MEDIA[mimeHint]) {
+    throw new Error('Chỉ hỗ trợ định dạng ảnh JPEG, PNG hoặc WebP.');
+  }
+  const binary = atob(b64);
+  if (binary.length === 0) throw new Error('Dữ liệu ảnh trống hoặc không hợp lệ.');
+  if (binary.length > WORKER_MAX_MEDIA_BYTES) {
+    throw new Error('Ảnh vượt quá giới hạn 5 MB. Vui lòng nén nhỏ ảnh trước khi tải lên.');
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const detected = detectWorkerImageMagicMime(bytes);
+  if (!detected || !WORKER_ALLOWED_MEDIA[detected]) {
+    throw new Error('Nội dung tệp không phải ảnh JPEG/PNG/WebP hợp lệ.');
+  }
+  const meta = WORKER_ALLOWED_MEDIA[detected];
+  return { bytes, mimeType: meta.mime, ext: meta.ext };
 }
 
 const SUPER_ADMIN_EMAIL = 'duyweb5@gmail.com';
@@ -509,17 +605,30 @@ async function loadState(env: WorkerEnv): Promise<DatabaseState> {
     try {
       if (!d1Initialized) {
         await env.DB.exec(
-          'CREATE TABLE IF NOT EXISTS nhantri_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
+          'CREATE TABLE IF NOT EXISTS nhantri_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1)',
         );
+        try {
+          await env.DB.exec('ALTER TABLE nhantri_state ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
+        } catch {
+          // Column already exists
+        }
         d1Initialized = true;
       }
-      const row = await env.DB.prepare('SELECT value FROM nhantri_state WHERE key = ?')
+      const row = await env.DB.prepare('SELECT value, version FROM nhantri_state WHERE key = ?')
         .bind('main')
-        .first<{ value: string }>();
+        .first<{ value: string; version?: number }>();
       if (row?.value) {
-        return normalizeWorkerState(JSON.parse(row.value) as DatabaseState);
+        const parsed = normalizeWorkerState(JSON.parse(row.value) as DatabaseState);
+        parsed.stateVersion =
+          typeof row.version === 'number' && row.version >= 1
+            ? row.version
+            : typeof parsed.stateVersion === 'number' && parsed.stateVersion >= 1
+              ? parsed.stateVersion
+              : 1;
+        return parsed;
       }
-      const fresh = structuredClone(INITIAL_DB);
+      const fresh = normalizeWorkerState(structuredClone(INITIAL_DB));
+      fresh.stateVersion = 1;
       await saveState(env, fresh);
       return fresh;
     } catch {
@@ -530,8 +639,13 @@ async function loadState(env: WorkerEnv): Promise<DatabaseState> {
   if (env.NHANTRI_KV) {
     try {
       const raw = await env.NHANTRI_KV.get('nhantri:state');
-      if (raw) return normalizeWorkerState(JSON.parse(raw) as DatabaseState);
-      const fresh = structuredClone(INITIAL_DB);
+      if (raw) {
+        const parsed = normalizeWorkerState(JSON.parse(raw) as DatabaseState);
+        if (typeof parsed.stateVersion !== 'number' || parsed.stateVersion < 1) parsed.stateVersion = 1;
+        return parsed;
+      }
+      const fresh = normalizeWorkerState(structuredClone(INITIAL_DB));
+      fresh.stateVersion = 1;
       await saveState(env, fresh);
       return fresh;
     } catch {
@@ -541,22 +655,54 @@ async function loadState(env: WorkerEnv): Promise<DatabaseState> {
 
   if (!isolateMemoryDb) {
     isolateMemoryDb = normalizeWorkerState(structuredClone(INITIAL_DB));
+    isolateMemoryDb.stateVersion = 1;
   }
   return isolateMemoryDb;
 }
 
-async function saveState(env: WorkerEnv, state: DatabaseState): Promise<void> {
+async function saveState(
+  env: WorkerEnv,
+  state: DatabaseState,
+  expectedVersion?: number,
+): Promise<number> {
+  const currentVersion =
+    typeof state.stateVersion === 'number' && state.stateVersion >= 1 ? state.stateVersion : 1;
+
+  if (typeof expectedVersion === 'number' && Number.isFinite(expectedVersion) && expectedVersion > 0) {
+    if (expectedVersion !== currentVersion) {
+      throw new WorkerStateConflictError(currentVersion);
+    }
+  }
+
+  const nextVersion = currentVersion + 1;
+  state.stateVersion = nextVersion;
   isolateMemoryDb = state;
   const serialized = JSON.stringify(state);
+
   if (env.DB) {
-    try {
-      await env.DB.prepare(
-        'INSERT INTO nhantri_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    if (typeof expectedVersion === 'number' && Number.isFinite(expectedVersion) && expectedVersion > 0) {
+      const upd = await env.DB.prepare(
+        'UPDATE nhantri_state SET value = ?, version = ? WHERE key = ? AND version = ?',
       )
-        .bind('main', serialized)
+        .bind(serialized, nextVersion, 'main', expectedVersion)
         .run();
-    } catch {
-      // ignore transient D1 write failure
+      if (upd?.meta && upd.meta.changes === 0) {
+        const latest = await env.DB.prepare('SELECT version FROM nhantri_state WHERE key = ?')
+          .bind('main')
+          .first<{ version?: number }>();
+        state.stateVersion = latest?.version || currentVersion;
+        throw new WorkerStateConflictError(latest?.version || currentVersion);
+      }
+    } else {
+      try {
+        await env.DB.prepare(
+          'INSERT INTO nhantri_state (key, value, version) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, version = excluded.version',
+        )
+          .bind('main', serialized, nextVersion)
+          .run();
+      } catch {
+        // ignore transient D1 write failure
+      }
     }
   }
   if (env.NHANTRI_KV) {
@@ -566,6 +712,7 @@ async function saveState(env: WorkerEnv, state: DatabaseState): Promise<void> {
       // ignore transient KV write failure
     }
   }
+  return nextVersion;
 }
 
 // ============================================================
@@ -1558,6 +1705,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       printTemplates: isStaff ? ensureSystemPrintTemplates(db.printTemplates) : [],
       timetableUpdatedAt: db.timetableUpdatedAt || new Date().toISOString(),
       timetableVersion: db.timetableVersion || 1,
+      stateVersion: db.stateVersion || 1,
       timetableChanges: isManagerUser
         ? (db.timetableChanges || []).slice(0, 60)
         : isTeacherUser && user!.linkedTeacherId
@@ -4109,13 +4257,24 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     return json(result);
   }
 
+  const readExpectedVersion = (bodyObj?: { expectedVersion?: unknown }): number | undefined => {
+    const raw = request.headers.get('x-expected-version') ?? bodyObj?.expectedVersion;
+    if (raw === undefined || raw === null || raw === '') return undefined;
+    const n = Number(raw);
+    return Number.isInteger(n) && n > 0 ? n : undefined;
+  };
+
   if (method === 'POST' && pathname === '/api/v1/scores/bulk-import') {
     const denied = requireRole(['MANAGER', 'TEACHER']);
     if (denied) return denied;
-    const b = await readJson<{ rows?: Record<string, unknown>[] }>();
+    const b = await readJson<{ rows?: Record<string, unknown>[]; expectedVersion?: number; academicYear?: string }>();
     const rows = Array.isArray(b.rows) ? b.rows : [];
     if (rows.length === 0) return json({ error: 'Chưa có dòng dữ liệu điểm số nào để nhập.' }, 400);
     const db = await loadState(env);
+    const expectedVersion = readExpectedVersion(b);
+    if (expectedVersion && expectedVersion !== (db.stateVersion || 1)) {
+      throw new WorkerStateConflictError(db.stateVersion || 1);
+    }
     const result = bulkImportScores(db, rows, user!.role);
     appendAuditLog(db, {
       actorEmail: user!.email,
@@ -4124,14 +4283,163 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       targetLabel: `${result.added} cột điểm đã lưu`,
       detail: `Nhập điểm hàng loạt (Chưa khớp: ${result.unmatched}).`,
     });
-    await saveState(env, db);
-    return json(result);
+    const nextVersion = await saveState(env, db, expectedVersion);
+    let d1Sync = { syncedToD1: false, upsertedEntries: 0, deletedEntries: 0, updatedSummaries: 0 };
+    if (env.DB) {
+      try {
+        d1Sync = await syncGdptBatchToD1(
+          env.DB,
+          db.students,
+          rows as unknown as GdptBatchUpsertItem[],
+          db.scores,
+          b.academicYear || '2025-2026',
+        );
+      } catch {
+        // Keep primary JSON state write intact if D1 relational sync hits transient error
+      }
+    }
+    return json({ ...result, stateVersion: nextVersion, ...d1Sync });
+  }
+
+  if (method === 'GET' && pathname === '/api/v1/gdpt/gradebook') {
+    const denied = requireRole(['MANAGER', 'TEACHER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const gradeParam = url.searchParams.get('grade');
+    const gradeNum = gradeParam ? Number(gradeParam) : undefined;
+    const payload = await queryGdptGradebook(
+      db,
+      {
+        academicYear: url.searchParams.get('academicYear') || '2025-2026',
+        grade: gradeNum && Number.isFinite(gradeNum) ? gradeNum : undefined,
+        subjectCode: url.searchParams.get('subjectCode') || undefined,
+        semester: Number(url.searchParams.get('semester')) === 2 ? 2 : 1,
+        studentId: url.searchParams.get('studentId') || undefined,
+      },
+      env.DB,
+    );
+    return json(payload);
+  }
+
+  if (method === 'PUT' && pathname === '/api/v1/gdpt/score-entries/batch') {
+    const denied = requireRole(['MANAGER', 'TEACHER']);
+    if (denied) return denied;
+    const b = await readJson<{ rows?: Record<string, unknown>[]; expectedVersion?: number; academicYear?: string }>();
+    const rows = Array.isArray(b.rows) ? b.rows : [];
+    if (rows.length === 0) return json({ error: 'Chưa có dòng dữ liệu điểm GDPT 2018 nào để lưu.' }, 400);
+    const db = await loadState(env);
+    const expectedVersion = readExpectedVersion(b);
+    if (expectedVersion && expectedVersion !== (db.stateVersion || 1)) {
+      throw new WorkerStateConflictError(db.stateVersion || 1);
+    }
+    const result = bulkImportScores(db, rows, user!.role);
+    appendAuditLog(db, {
+      actorEmail: user!.email,
+      actorRole: user!.role,
+      action: 'GDPT_SCORE_BATCH_SAVE',
+      targetLabel: `${result.added} đầu điểm GDPT 2018`,
+      detail: `Lưu sổ điểm GDPT 2018 (Bỏ qua/chưa khớp: ${result.unmatched}).`,
+    });
+    const nextVersion = await saveState(env, db, expectedVersion);
+    let d1Sync = { syncedToD1: false, upsertedEntries: 0, deletedEntries: 0, updatedSummaries: 0 };
+    if (env.DB) {
+      try {
+        d1Sync = await syncGdptBatchToD1(
+          env.DB,
+          db.students,
+          rows as unknown as GdptBatchUpsertItem[],
+          db.scores,
+          b.academicYear || '2025-2026',
+        );
+      } catch {
+        // Keep primary JSON state write intact if D1 relational sync hits transient error
+      }
+    }
+    return json({
+      ...result,
+      stateVersion: nextVersion,
+      ...d1Sync,
+      storageBackend: d1Sync.syncedToD1 ? 'D1_RELATIONAL' : 'STATE_JSON',
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/media/upload') {
+    const denied = requireRole(['MANAGER', 'TEACHER']);
+    if (denied) return denied;
+    if (isWorkerRateLimited(request, 'media-upload', 30, 5 * 60_000)) {
+      return json({ error: 'Bạn tải ảnh quá nhanh. Vui lòng thử lại sau vài phút.' }, 429);
+    }
+    if (!env.MEDIA_BUCKET) {
+      return json({ error: 'Kho lưu trữ ảnh Cloudflare R2 (MEDIA_BUCKET) chưa được cấu hình.' }, 503);
+    }
+    const b = await readJson<{ imageBase64?: string; mimeType?: string }>();
+    try {
+      const decoded = decodeBase64ToBytes(b.imageBase64 || '', b.mimeType);
+      const now = new Date();
+      const year = String(now.getUTCFullYear());
+      const month = String(now.getUTCMonth() + 1).padStart(2, '0');
+      const fileId = crypto.randomUUID().replace(/-/g, '');
+      const fileName = `${fileId}.${decoded.ext}`;
+      const key = `uploads/${year}/${month}/${fileName}`;
+      await env.MEDIA_BUCKET.put(key, decoded.bytes, {
+        httpMetadata: {
+          contentType: decoded.mimeType,
+          cacheControl: 'public, max-age=31536000, immutable',
+        },
+      });
+      const db = await loadState(env);
+      appendAuditLog(db, {
+        actorEmail: user!.email,
+        actorRole: user!.role,
+        action: 'MEDIA_UPLOADED',
+        targetLabel: key,
+        detail: `Tải ảnh ${decoded.mimeType} (${Math.round(decoded.bytes.length / 1024)} KB) lên Cloudflare R2.`,
+      });
+      await saveState(env, db);
+      return json(
+        {
+          url: `/api/v1/media/${year}/${month}/${fileName}`,
+          key,
+          mimeType: decoded.mimeType,
+          sizeBytes: decoded.bytes.length,
+          storage: 'R2',
+        },
+        201,
+      );
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Không thể lưu ảnh tải lên.' }, 400);
+    }
+  }
+
+  const mediaGetMatch = pathname.match(/^\/api\/v1\/media\/(\d{4})\/(\d{2})\/([a-zA-Z0-9_-]{8,64}\.(?:jpg|png|webp))$/);
+  if (method === 'GET' && mediaGetMatch) {
+    if (!env.MEDIA_BUCKET) {
+      return json({ error: 'Không tìm thấy tệp ảnh.' }, 404);
+    }
+    const key = `uploads/${mediaGetMatch[1]}/${mediaGetMatch[2]}/${mediaGetMatch[3]}`;
+    const obj = await env.MEDIA_BUCKET.get(key);
+    if (!obj || !obj.body) {
+      return json({ error: 'Không tìm thấy tệp ảnh.' }, 404);
+    }
+    const ext = mediaGetMatch[3].split('.').pop()?.toLowerCase();
+    const contentType =
+      obj.httpMetadata?.contentType ||
+      (ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg');
+    return new Response(obj.body, {
+      status: 200,
+      headers: {
+        ...SECURITY_HEADERS,
+        'Content-Type': contentType,
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'public, max-age=31536000, immutable',
+      },
+    });
   }
 
   if (method === 'POST' && pathname === '/api/v1/timetable/smart-sync') {
     const denied = requireRole(['MANAGER']);
     if (denied) return denied;
-    const b = await readJson<{ rows?: Record<string, unknown>[]; mode?: string }>();
+    const b = await readJson<{ rows?: Record<string, unknown>[]; mode?: string; expectedVersion?: number }>();
     const rows = Array.isArray(b.rows) ? b.rows : [];
     const rawMode = String(b.mode || 'UPSERT').toUpperCase();
     const mode = (['UPSERT', 'APPEND', 'REPLACE_ALL'].includes(rawMode) ? rawMode : 'UPSERT') as
@@ -4140,6 +4448,10 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       | 'REPLACE_ALL';
     if (rows.length === 0) return json({ error: 'Chưa có ca học nào để đồng bộ Thời khóa biểu.' }, 400);
     const db = await loadState(env);
+    const expectedVersion = readExpectedVersion(b);
+    if (expectedVersion && expectedVersion !== (db.stateVersion || 1)) {
+      throw new WorkerStateConflictError(db.stateVersion || 1);
+    }
     const result = smartSyncTimetable(db, rows, mode);
     if (result.added > 0 || result.updated > 0) {
       const allTeacherIds = Array.from(new Set(db.timetable.map((sl) => sl.teacherId).filter(Boolean)));
@@ -4157,8 +4469,8 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       targetLabel: `Chế độ ${mode}: +${result.added} / cập nhật ${result.updated}`,
       detail: `Đồng bộ TKB đa chiều (Bỏ qua: ${result.skipped}, Cảnh báo: ${result.warnings.length}).`,
     });
-    await saveState(env, db);
-    return json(result);
+    const nextVersion = await saveState(env, db, expectedVersion);
+    return json({ ...result, stateVersion: nextVersion });
   }
 
   const regenQrMatch = pathname.match(/^\/api\/v1\/students\/([^/]+)\/regenerate-qr$/);
@@ -5058,7 +5370,21 @@ export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) {
-      return handleApiRequest(request, env);
+      try {
+        return await handleApiRequest(request, env);
+      } catch (err) {
+        if (err instanceof WorkerStateConflictError) {
+          return json(
+            {
+              error: err.message,
+              conflict: true,
+              currentVersion: err.currentVersion,
+            },
+            409,
+          );
+        }
+        throw err;
+      }
     }
     if (env.ASSETS) {
       const assetRes = await env.ASSETS.fetch(request);
