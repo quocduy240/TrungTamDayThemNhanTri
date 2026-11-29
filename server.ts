@@ -119,6 +119,17 @@ import {
   ensureSystemPrintTemplates,
   repairDatabaseHealth,
 } from './src/lib/workspaceIntegrity.ts';
+import {
+  buildDatabaseSnapshotPackage,
+  calculateTeacherPayrollSummary,
+  convertTicketToStudentAndTuition,
+  generateMonthlyTuitionBatch,
+  postPayrollToExpenses,
+  restoreArchivedStudent,
+  restoreArchivedTeacher,
+  validateSnapshotPackage,
+  type ConvertTicketInput,
+} from './src/lib/operationsEngine.ts';
 import type {
   AccessAuditLog,
   AttendanceRecord,
@@ -157,11 +168,23 @@ const PORT = 3000;
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use((_req, res, next) => {
+app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
   res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  if (req.path.startsWith('/api/')) {
+    const origJson = res.json.bind(res);
+    res.json = ((body: unknown) => {
+      try {
+        const ver = loadDb().stateVersion || 1;
+        if (!res.headersSent) res.setHeader('X-State-Version', String(ver));
+      } catch {
+        // ignore header failure
+      }
+      return origJson(body);
+    }) as typeof res.json;
+  }
   next();
 });
 app.use(express.json({ limit: '12mb' }));
@@ -3083,8 +3106,72 @@ app.patch('/api/v1/tuition/:id/pay', requireAuth(['ADMIN']), (req, res) => {
     targetRole: 'ALL',
     read: false,
   });
-  saveDb(db);
-  res.json({ tuition: rec });
+  const nextVersion = saveDbWithConflictHandling(res, db, req);
+  if (nextVersion === null) return;
+  res.json({ tuition: rec, stateVersion: nextVersion });
+});
+
+app.post('/api/v1/tuition/generate-monthly', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const b = req.body || {};
+  const result = generateMonthlyTuitionBatch(
+    db,
+    {
+      monthLabel: String(b.monthLabel || ''),
+      dueDate: typeof b.dueDate === 'string' ? b.dueDate : undefined,
+      annualDiscountPercent:
+        b.annualDiscountPercent !== undefined ? Number(b.annualDiscountPercent) : undefined,
+      classFilter: typeof b.classFilter === 'string' ? b.classFilter : undefined,
+    },
+    { email: req.user!.email, role: req.user!.role },
+  );
+  if (result.createdCount > 0) {
+    const nextVersion = saveDbWithConflictHandling(res, db, req);
+    if (nextVersion === null) return;
+    res.status(201).json({ ...result, stateVersion: nextVersion });
+    return;
+  }
+  res.json({ ...result, stateVersion: db.stateVersion || 1 });
+});
+
+app.post('/api/v1/payroll/calculate', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const b = req.body || {};
+  const summary = calculateTeacherPayrollSummary(db, {
+    monthLabel: typeof b.monthLabel === 'string' ? b.monthLabel : undefined,
+    weeksInMonth: b.weeksInMonth !== undefined ? Number(b.weeksInMonth) : undefined,
+    defaultSubjectRate:
+      b.defaultSubjectRate !== undefined ? Number(b.defaultSubjectRate) : undefined,
+    defaultTutorRate: b.defaultTutorRate !== undefined ? Number(b.defaultTutorRate) : undefined,
+    customRates:
+      b.customRates && typeof b.customRates === 'object'
+        ? (b.customRates as Record<string, number>)
+        : undefined,
+  });
+  res.json({ summary });
+});
+
+app.post('/api/v1/payroll/post-expense', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const b = req.body || {};
+  const summary = calculateTeacherPayrollSummary(db, {
+    monthLabel: typeof b.monthLabel === 'string' ? b.monthLabel : undefined,
+    weeksInMonth: b.weeksInMonth !== undefined ? Number(b.weeksInMonth) : undefined,
+    defaultSubjectRate:
+      b.defaultSubjectRate !== undefined ? Number(b.defaultSubjectRate) : undefined,
+    defaultTutorRate: b.defaultTutorRate !== undefined ? Number(b.defaultTutorRate) : undefined,
+    customRates:
+      b.customRates && typeof b.customRates === 'object'
+        ? (b.customRates as Record<string, number>)
+        : undefined,
+  });
+  const posted = postPayrollToExpenses(db, summary, {
+    email: req.user!.email,
+    role: req.user!.role,
+  });
+  const nextVersion = saveDbWithConflictHandling(res, db, req);
+  if (nextVersion === null) return;
+  res.status(201).json({ ...posted, summary, stateVersion: nextVersion });
 });
 
 app.post('/api/v1/tuition/:id/confirm-transfer', requireAuth(), (req: AuthedRequest, res) => {
@@ -3388,6 +3475,25 @@ app.post('/api/v1/tickets', (req: AuthedRequest, res) => {
   });
   saveDb(db);
   res.status(201).json({ ticket });
+});
+
+app.post('/api/v1/tickets/:id/convert-to-student', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  try {
+    const result = convertTicketToStudentAndTuition(
+      db,
+      String(req.params.id),
+      (req.body || {}) as ConvertTicketInput,
+      { email: req.user!.email, role: req.user!.role },
+    );
+    const nextVersion = saveDbWithConflictHandling(res, db, req);
+    if (nextVersion === null) return;
+    res.status(201).json({ ...result, stateVersion: nextVersion });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Không thể chuyển đổi hồ sơ ghi danh.',
+    });
+  }
 });
 
 app.patch('/api/v1/tickets/:id/reply', requireAuth(['MANAGER', 'TEACHER']), (req, res) => {
@@ -4858,6 +4964,81 @@ app.get('/api/v1/system/diagnostics', requireAuth(['ADMIN']), (_req, res) => {
     },
     timestamp: new Date().toISOString(),
   });
+});
+
+app.get('/api/v1/system/backup', requireAuth(['ADMIN']), async (_req, res) => {
+  const db = loadDb();
+  const snapshot = await buildDatabaseSnapshotPackage(db);
+  res.json(snapshot);
+});
+
+app.post('/api/v1/system/restore', requireAuth(['SUPER_ADMIN']), async (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const b = req.body || {};
+  try {
+    const { preview, parsedData } = await validateSnapshotPackage(db, b.snapshot);
+    if (b.dryRun !== false) {
+      res.json({ dryRun: true, preview });
+      return;
+    }
+    const phrase = String(b.confirmPhrase || '').trim().toUpperCase();
+    if (phrase !== 'KHOI PHUC NHAN TRI') {
+      res.status(400).json({
+        error: 'Vui lòng nhập chính xác cụm xác nhận "KHOI PHUC NHAN TRI" để khôi phục toàn bộ CSDL.',
+      });
+      return;
+    }
+    if (!Array.isArray(parsedData.auditLogs)) parsedData.auditLogs = [];
+    parsedData.auditLogs.unshift({
+      id: `aud-${Date.now()}`,
+      createdAt: new Date().toISOString(),
+      actorEmail: req.user!.email,
+      actorRole: req.user!.role,
+      action: 'DATABASE_SNAPSHOT_RESTORED',
+      targetLabel: `v${preview.incomingStateVersion} (${preview.exportedAt.slice(0, 16)})`,
+      detail: `Khôi phục toàn bộ CSDL từ bản sao lưu SHA-256 (${preview.checksumSha256.slice(0, 12)}...).`,
+    });
+    const nextVersion = saveDb(parsedData);
+    res.json({ restored: true, preview, stateVersion: nextVersion });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Tệp sao lưu không hợp lệ.',
+    });
+  }
+});
+
+app.post('/api/v1/archives/students/:archiveId/restore', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  try {
+    const result = restoreArchivedStudent(db, String(req.params.archiveId), {
+      email: req.user!.email,
+      role: req.user!.role,
+    });
+    const nextVersion = saveDbWithConflictHandling(res, db, req);
+    if (nextVersion === null) return;
+    res.json({ ...result, stateVersion: nextVersion });
+  } catch (err) {
+    res.status(404).json({
+      error: err instanceof Error ? err.message : 'Không thể khôi phục hồ sơ học sinh.',
+    });
+  }
+});
+
+app.post('/api/v1/archives/teachers/:archiveId/restore', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  try {
+    const result = restoreArchivedTeacher(db, String(req.params.archiveId), {
+      email: req.user!.email,
+      role: req.user!.role,
+    });
+    const nextVersion = saveDbWithConflictHandling(res, db, req);
+    if (nextVersion === null) return;
+    res.json({ ...result, stateVersion: nextVersion });
+  } catch (err) {
+    res.status(404).json({
+      error: err instanceof Error ? err.message : 'Không thể khôi phục hồ sơ giáo viên.',
+    });
+  }
 });
 
 app.post('/api/v1/system/data-health/repair', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {

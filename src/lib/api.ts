@@ -149,10 +149,21 @@ export async function apiRequest<T>(
   options: RequestInit = {},
   _retried = false,
 ): Promise<T> {
+  const method = String(options.method || 'GET').toUpperCase();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string> | undefined),
   };
+  if (
+    latestStateVersion &&
+    (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
+    !path.startsWith('/api/v1/auth/') &&
+    !path.startsWith('/api/v1/public/') &&
+    !headers['X-Expected-Version'] &&
+    !headers['x-expected-version']
+  ) {
+    headers['X-Expected-Version'] = String(latestStateVersion);
+  }
   if (memoryAuthToken) {
     headers.Authorization = `Bearer ${memoryAuthToken}`;
   }
@@ -210,6 +221,11 @@ export async function apiRequest<T>(
     }
 
     throw new Error(errorMsg);
+  }
+
+  const headerStateVersion = Number(res.headers.get('x-state-version'));
+  if (Number.isInteger(headerStateVersion) && headerStateVersion >= 1) {
+    setLatestStateVersion(headerStateVersion);
   }
 
   if (contentType.includes('application/json')) {

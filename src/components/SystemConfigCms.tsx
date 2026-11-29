@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
+  ArchiveRestore,
   Check,
   Database,
+  Download,
   Globe,
   HardDrive,
   History,
@@ -13,12 +15,15 @@ import {
   ShieldCheck,
   Sliders,
   Trash2,
+  Upload,
   UserPlus,
   Users,
   Wrench,
 } from 'lucide-react';
 import type {
   AccessAuditLog,
+  ArchivedStudentRecord,
+  ArchivedTeacherRecord,
   AuthPolicy,
   AuthUser,
   CoursePackage,
@@ -29,6 +34,7 @@ import type {
   UserProfileDoc,
   UserRole,
 } from '../types';
+import type { SnapshotDiffPreview } from '../lib/operationsEngine';
 import { ADMIN_EMAIL, ADMIN_EMAIL_SECONDARY, SUPER_ADMIN_EMAIL } from '../lib/firebase';
 import {
   deleteRoleInvite,
@@ -48,6 +54,8 @@ interface SystemConfigCmsProps {
   siteConfig: SiteConfig;
   authPolicy: AuthPolicy;
   auditLogs: AccessAuditLog[];
+  archivedStudents?: ArchivedStudentRecord[];
+  archivedTeachers?: ArchivedTeacherRecord[];
   courses: CoursePackage[];
   bootstrap: BootstrapPayload;
   onConfigSaved: (next: SiteConfig) => void;
@@ -61,6 +69,8 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
   siteConfig,
   authPolicy,
   auditLogs,
+  archivedStudents = [],
+  archivedTeachers = [],
   courses,
   bootstrap,
   onConfigSaved,
@@ -110,6 +120,14 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
   } | null>(null);
   const [diagLoading, setDiagLoading] = useState(false);
 
+  // Phase 4: Snapshot Backup/Restore & Archive Restore state
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [pendingSnapshot, setPendingSnapshot] = useState<unknown>(null);
+  const [snapshotPreview, setSnapshotPreview] = useState<SnapshotDiffPreview | null>(null);
+  const [restoreConfirmPhrase, setRestoreConfirmPhrase] = useState('');
+  const [restoreBusy, setRestoreBusy] = useState(false);
+  const [restoringArchiveId, setRestoringArchiveId] = useState<string | null>(null);
+
   // Editable courses state
   const [courseDrafts, setCourseDrafts] = useState<CoursePackage[]>(courses);
   const [savingCourseId, setSavingCourseId] = useState<string | null>(null);
@@ -148,6 +166,103 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
       setErrorMsg(err instanceof Error ? err.message : 'Không thể tải thông số hạ tầng lưu trữ.');
     } finally {
       setDiagLoading(false);
+    }
+  }
+
+  async function handleDownloadBackup() {
+    setBackupBusy(true);
+    setErrorMsg('');
+    try {
+      const pkg = await apiRequest<{
+        schemaVersion: string;
+        exportedAt: string;
+        stateVersion: number;
+        checksumSha256: string;
+        data: unknown;
+      }>('/api/v1/system/backup');
+      const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `NhanTri_Backup_v${pkg.stateVersion}_${pkg.exportedAt.slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setStatusMsg(
+        `Đã tải bản sao lưu toàn CSDL (phiên bản v${pkg.stateVersion} · SHA-256 ${pkg.checksumSha256.slice(0, 12)}...).`,
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể xuất bản sao lưu CSDL.');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleSelectSnapshotFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setErrorMsg('');
+    setSnapshotPreview(null);
+    setPendingSnapshot(null);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const res = await apiRequest<{ dryRun: boolean; preview: SnapshotDiffPreview }>(
+        '/api/v1/system/restore',
+        {
+          method: 'POST',
+          body: JSON.stringify({ snapshot: parsed, dryRun: true }),
+        },
+      );
+      setPendingSnapshot(parsed);
+      setSnapshotPreview(res.preview);
+      setRestoreConfirmPhrase('');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Tệp sao lưu JSON không hợp lệ.');
+    }
+  }
+
+  async function handleConfirmRestoreSnapshot() {
+    if (!pendingSnapshot) return;
+    setRestoreBusy(true);
+    setErrorMsg('');
+    try {
+      const res = await apiRequest<{ restored: boolean; stateVersion: number }>(
+        '/api/v1/system/restore',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            snapshot: pendingSnapshot,
+            dryRun: false,
+            confirmPhrase: restoreConfirmPhrase,
+          }),
+        },
+      );
+      setPendingSnapshot(null);
+      setSnapshotPreview(null);
+      setRestoreConfirmPhrase('');
+      setStatusMsg(`Đã khôi phục thành công toàn bộ CSDL (phiên bản mới v${res.stateVersion}).`);
+      await onRefreshWorkspace?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể khôi phục CSDL từ bản sao lưu.');
+    } finally {
+      setRestoreBusy(false);
+    }
+  }
+
+  async function handleRestoreArchive(kind: 'students' | 'teachers', archiveId: string, label: string) {
+    setRestoringArchiveId(archiveId);
+    setErrorMsg('');
+    try {
+      await apiRequest(`/api/v1/archives/${kind}/${archiveId}/restore`, { method: 'POST' });
+      setStatusMsg(`Đã khôi phục hồ sơ "${label}" trở lại danh sách hoạt động.`);
+      await onRefreshWorkspace?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể khôi phục hồ sơ lưu trữ.');
+    } finally {
+      setRestoringArchiveId(null);
     }
   }
 
@@ -1301,6 +1416,169 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* SECTION 2.7: SNAPSHOT BACKUP/RESTORE (SHA-256) & ARCHIVE TRASH RESTORE */}
+          {canManageOperationalRbac && (
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-950 flex items-center gap-2">
+                    <ArchiveRestore className="w-4 h-4 text-blue-900" />
+                    <span>Sao lưu Snapshot (SHA-256) &amp; Khôi phục Hồ sơ Lưu trữ</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Xuất bản sao lưu toàn CSDL có mã kiểm tra toàn vẹn SHA-256 (tự ẩn mật khẩu quản trị) và khôi phục nhanh học sinh / giáo viên đã xóa tạm.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={backupBusy}
+                    onClick={() => void handleDownloadBackup()}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer disabled:opacity-60"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{backupBusy ? 'Đang xuất...' : 'Tải bản Sao lưu JSON'}</span>
+                  </button>
+                  {isSuperAdmin && (
+                    <label className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-semibold text-amber-950 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Nạp tệp Khôi phục (.json)</span>
+                      <input
+                        type="file"
+                        accept=".json,application/json"
+                        onChange={handleSelectSnapshotFile}
+                        className="hidden"
+                      />
+                    </label>
+                  )}
+                </div>
+              </div>
+
+              {snapshotPreview && isSuperAdmin && (
+                <div className="p-4 bg-amber-50/70 border border-amber-300 rounded-xl space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-bold text-amber-950">
+                      Xem trước đối chiếu trước khi khôi phục (Dry-Run) · v{snapshotPreview.incomingStateVersion}
+                    </p>
+                    <span className="font-mono-num font-bold text-emerald-800">
+                      {snapshotPreview.checksumValid ? 'SHA-256 Hợp lệ' : 'Bản không có SHA-256'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono-num">
+                    {Object.keys(snapshotPreview.incomingCounts).map((k) => (
+                      <div key={k} className="bg-white border border-amber-200 rounded-lg p-2">
+                        <span className="text-[10px] uppercase text-slate-500 block">{k}</span>
+                        <span className="text-slate-600">{snapshotPreview.currentCounts[k] ?? 0}</span>
+                        <span className="mx-1 text-slate-400">→</span>
+                        <strong className="text-blue-950">{snapshotPreview.incomingCounts[k] ?? 0}</strong>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={restoreConfirmPhrase}
+                      onChange={(e) => setRestoreConfirmPhrase(e.target.value)}
+                      placeholder='Nhập chính xác: KHOI PHUC NHAN TRI'
+                      className="flex-1 min-w-[220px] h-9 px-3 bg-white border border-amber-300 rounded-lg font-mono-num text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={restoreBusy || restoreConfirmPhrase.trim().toUpperCase() !== 'KHOI PHUC NHAN TRI'}
+                      onClick={() => void handleConfirmRestoreSnapshot()}
+                      className="h-9 px-4 rounded-lg bg-red-700 hover:bg-red-800 text-white font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {restoreBusy ? 'Đang khôi phục...' : 'Xác nhận Khôi phục CSDL'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSnapshotPreview(null);
+                        setPendingSnapshot(null);
+                      }}
+                      className="h-9 px-3 rounded-lg bg-white border border-slate-300 text-slate-700 font-semibold cursor-pointer"
+                    >
+                      Hủy
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Archive Trash: Students & Teachers */}
+              <div className="grid md:grid-cols-2 gap-4 text-xs">
+                <div className="border border-slate-200 rounded-lg p-3.5 space-y-2.5">
+                  <p className="font-bold text-slate-900">
+                    Kho lưu trữ Học sinh đã xóa ({archivedStudents.length})
+                  </p>
+                  {archivedStudents.length === 0 ? (
+                    <p className="text-slate-400">Chưa có hồ sơ học sinh nào trong kho lưu trữ.</p>
+                  ) : (
+                    <div className="space-y-2 max-h-48 overflow-y-auto">
+                      {archivedStudents.map((st) => (
+                        <div
+                          key={st.id}
+                          className="flex items-center justify-between gap-2 p-2 bg-slate-50 rounded-lg"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-900 truncate">
+                              {st.fullName} <span className="font-mono-num font-normal text-slate-500">({st.code})</span>
+                            </p>
+                            <p className="text-[11px] text-slate-500 truncate">
+                              {st.centerClass} · Bảo lưu {st.preservedScoresCount} điểm, {st.preservedTuitionCount} HP
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={restoringArchiveId === st.id}
+                            onClick={() => void handleRestoreArchive('students', st.id, st.fullName)}
+                            className="shrink-0 px-2.5 py-1.5 rounded-md bg-emerald-700 hover:bg-emerald-600 text-white font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            {restoringArchiveId === st.id ? '...' : 'Khôi phục'}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="border border-slate-200 rounded-lg p-3.5 space-y-2.5">
+                  <p className="font-bold text-slate-900">
+                    Kho lưu trữ Giáo viên đã xóa ({archivedTeachers.length})
+                  </p>
+                  {archivedTeachers.length === 0 ? (
+                    <p className="text-slate-400">Chưa có hồ sơ giáo viên nào trong kho lưu trữ.</p>
+                  ) : (
+                    <div className="space-y-2 max-h-48 overflow-y-auto">
+                      {archivedTeachers.map((tc) => (
+                        <div
+                          key={tc.id}
+                          className="flex items-center justify-between gap-2 p-2 bg-slate-50 rounded-lg"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-900 truncate">
+                              {tc.name} <span className="text-slate-500 font-normal">({tc.shortName})</span>
+                            </p>
+                            <p className="text-[11px] text-slate-500 truncate">
+                              {(tc.subjects || []).join(', ')}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={restoringArchiveId === tc.id}
+                            onClick={() => void handleRestoreArchive('teachers', tc.id, tc.name)}
+                            className="shrink-0 px-2.5 py-1.5 rounded-md bg-emerald-700 hover:bg-emerald-600 text-white font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            {restoringArchiveId === tc.id ? '...' : 'Khôi phục'}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           )}
 

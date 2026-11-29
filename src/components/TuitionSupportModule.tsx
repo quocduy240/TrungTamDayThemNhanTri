@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   BellRing,
+  Calculator,
+  CalendarPlus,
   Check,
   Cloud,
   Copy,
   CreditCard,
   Database,
+  FileSpreadsheet,
   MessageSquare,
   Pencil,
   Percent,
@@ -16,12 +19,15 @@ import {
   Send,
   Shield,
   Sparkles,
+  UserPlus,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
-import type { BillingCycle, FamilyProfile, SiteConfig, TuitionRecord } from '../types';
+import type { BillingCycle, FamilyProfile, FeedbackTicket, SiteConfig, Student, TuitionRecord } from '../types';
 import { apiRequest, formatVnd, type WorkspacePayload } from '../lib/api';
 import { DEFAULT_SITE_CONFIG } from '../lib/firestoreStore';
+import type { MonthlyBillingResult, TeacherPayrollSummary } from '../lib/operationsEngine';
 import { getStudentsInFamily } from '../lib/tuitionCalculator';
 import { buildTuitionTransferMemo, buildVietQrUrl } from '../lib/vietqr';
 import { buildTuitionReceiptDocumentHtml } from '../lib/brandedDocumentExporter';
@@ -52,6 +58,37 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<string>('');
   const [notice, setNotice] = useState('');
+
+  // Phase 4: Monthly Tuition Batch Generator
+  const defaultMonthLabel = useMemo(() => {
+    const now = new Date();
+    return `Tháng ${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+  }, []);
+  const defaultDueDate = useMemo(() => {
+    const now = new Date();
+    return `10/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+  }, []);
+  const [showBillingModal, setShowBillingModal] = useState(false);
+  const [billingMonth, setBillingMonth] = useState(defaultMonthLabel);
+  const [billingDueDate, setBillingDueDate] = useState(defaultDueDate);
+  const [billingClassFilter, setBillingClassFilter] = useState('ALL');
+  const [generatingBilling, setGeneratingBilling] = useState(false);
+
+  // Phase 4: Teacher Payroll & P&L Engine
+  const [showPayrollPanel, setShowPayrollPanel] = useState(false);
+  const [payrollMonth, setPayrollMonth] = useState(defaultMonthLabel);
+  const [payrollWeeks, setPayrollWeeks] = useState(4);
+  const [subjectRate, setSubjectRate] = useState(180000);
+  const [tutorRate, setTutorRate] = useState(130000);
+  const [customTeacherRates, setCustomTeacherRates] = useState<Record<string, number>>({});
+  const [payrollSummary, setPayrollSummary] = useState<TeacherPayrollSummary | null>(null);
+  const [payrollLoading, setPayrollLoading] = useState(false);
+  const [postingExpense, setPostingExpense] = useState(false);
+
+  const distinctClasses = useMemo(
+    () => Array.from(new Set(workspace.students.map((s) => s.centerClass))).sort(),
+    [workspace.students],
+  );
 
   useEffect(() => {
     if (initialStudentId !== undefined) {
@@ -220,15 +257,143 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
     }
   }
 
+  async function handleGenerateMonthlyBilling(e: React.FormEvent) {
+    e.preventDefault();
+    setGeneratingBilling(true);
+    try {
+      const res = await apiRequest<MonthlyBillingResult>('/api/v1/tuition/generate-monthly', {
+        method: 'POST',
+        body: JSON.stringify({
+          monthLabel: billingMonth,
+          dueDate: billingDueDate,
+          annualDiscountPercent: siteConfig.annualDiscountPercent ?? 10,
+          classFilter: billingClassFilter === 'ALL' ? undefined : billingClassFilter,
+        }),
+      });
+      await onRefresh();
+      setShowBillingModal(false);
+      setNotice(
+        res.createdCount > 0
+          ? `Đã sinh hàng loạt ${res.createdCount} phiếu học phí kỳ ${res.monthLabel} (tổng dự thu ${formatVnd(res.totalBilledAmount)}; bỏ qua ${res.skippedCount} HS đã có phiếu).`
+          : `Tất cả học sinh trong phạm vi đã có phiếu học phí kỳ ${res.monthLabel} (bỏ qua ${res.skippedCount} hồ sơ, không tạo trùng).`,
+      );
+    } catch (err: unknown) {
+      setNotice(err instanceof Error ? err.message : 'Không thể sinh bảng học phí hàng tháng.');
+    } finally {
+      setGeneratingBilling(false);
+    }
+  }
+
+  async function handleCalculatePayroll(overrideRates?: Record<string, number>) {
+    setPayrollLoading(true);
+    try {
+      const res = await apiRequest<{ summary: TeacherPayrollSummary }>('/api/v1/payroll/calculate', {
+        method: 'POST',
+        body: JSON.stringify({
+          monthLabel: payrollMonth,
+          weeksInMonth: payrollWeeks,
+          defaultSubjectRate: subjectRate,
+          defaultTutorRate: tutorRate,
+          customRates: overrideRates ?? customTeacherRates,
+        }),
+      });
+      setPayrollSummary(res.summary);
+    } catch (err: unknown) {
+      setNotice(err instanceof Error ? err.message : 'Không thể tổng hợp bảng thù lao giáo viên.');
+    } finally {
+      setPayrollLoading(false);
+    }
+  }
+
+  async function handlePostPayrollToExpenses() {
+    setPostingExpense(true);
+    try {
+      const res = await apiRequest<{ replacedExisting: boolean; summary: TeacherPayrollSummary }>(
+        '/api/v1/payroll/post-expense',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            monthLabel: payrollMonth,
+            weeksInMonth: payrollWeeks,
+            defaultSubjectRate: subjectRate,
+            defaultTutorRate: tutorRate,
+            customRates: customTeacherRates,
+          }),
+        },
+      );
+      setPayrollSummary(res.summary);
+      await onRefresh();
+      setNotice(
+        `${res.replacedExisting ? 'Đã cập nhật' : 'Đã chốt và đẩy'} bảng thù lao ${res.summary.monthLabel} (${formatVnd(res.summary.totalPayrollVnd)}) vào Sổ Chi vận hành.`,
+      );
+    } catch (err: unknown) {
+      setNotice(err instanceof Error ? err.message : 'Không thể đẩy bảng lương vào Sổ Chi.');
+    } finally {
+      setPostingExpense(false);
+    }
+  }
+
+  async function handleExportPayrollExcel() {
+    if (!payrollSummary || payrollSummary.rows.length === 0) return;
+    const XLSX = await import('xlsx');
+    const sheetRows = payrollSummary.rows.map((r, idx) => ({
+      STT: idx + 1,
+      'Họ tên Giáo viên': r.teacherName,
+      'Tên TKB': r.shortName,
+      'Phân nhóm': r.teacherGroup === 'TUTOR_REVIEW' ? 'GV Trả bài' : 'GV Bộ môn',
+      'Ca chính/tuần': r.mainSlotsPerWeek,
+      'Ca trả bài/tuần': r.tutorSlotsPerWeek,
+      'Ca bù tối/tuần': r.makeupSlotsPerWeek,
+      'Ca dạy thay': r.substitutedSlots,
+      [`Tổng ca (${payrollSummary.weeksInMonth} tuần)`]: r.estimatedMonthlySlots,
+      'Đơn giá/ca (VNĐ)': r.unitRateVnd,
+      'Tổng thù lao (VNĐ)': r.grossPayVnd,
+    }));
+    const ws = XLSX.utils.json_to_sheet(sheetRows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'ThuLaoGV');
+    XLSX.writeFile(wb, `BangThuLaoGV_${payrollSummary.monthLabel.replace(/[^\w\d]+/g, '_')}.xlsx`);
+  }
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-950">
-          Quản lý Học phí, Công nợ &amp; Đối soát Thu Chi
-        </h1>
-        <p className="text-sm text-slate-600 mt-1">
-          Theo dõi đóng học phí, ưu đãi nhiều con &amp; đóng nguyên năm 12 tháng (-{siteConfig.annualDiscountPercent ?? 10}% cộng dồn trên học phí chính), thanh toán VietQR và nhắc nợ tự động.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-950">
+            Quản lý Học phí, Công nợ &amp; Đối soát Thu Chi
+          </h1>
+          <p className="text-sm text-slate-600 mt-1">
+            Theo dõi đóng học phí, ưu đãi nhiều con &amp; đóng nguyên năm 12 tháng (-{siteConfig.annualDiscountPercent ?? 10}% cộng dồn trên học phí chính), thanh toán VietQR và đối soát thù lao giáo viên.
+          </p>
+        </div>
+        {isAdmin && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowBillingModal(true)}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer shadow-xs"
+            >
+              <CalendarPlus className="w-4 h-4" />
+              <span>Chốt Học phí Tháng</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !showPayrollPanel;
+                setShowPayrollPanel(next);
+                if (next && !payrollSummary) void handleCalculatePayroll();
+              }}
+              className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border cursor-pointer ${
+                showPayrollPanel
+                  ? 'bg-amber-900 text-white border-amber-900'
+                  : 'bg-amber-50 text-amber-950 border-amber-200 hover:bg-amber-100'
+              }`}
+            >
+              <Calculator className="w-4 h-4" />
+              <span>Chấm công &amp; Thù lao GV</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {filteredStudentObj && (
@@ -289,13 +454,190 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
         </div>
         {isAdmin && (
           <div className="bg-white border border-slate-200 rounded-xl p-5">
-            <p className="text-xs text-slate-500">Chi vận hành tháng 11</p>
+            <p className="text-xs text-slate-500">Chi vận hành &amp; Lãi ròng (P&amp;L)</p>
             <p className="font-mono-num text-xl font-bold text-slate-900 mt-1">
               {formatVnd(summary.totalExpense)}
+            </p>
+            <p
+              className={`font-mono-num text-xs font-bold mt-1 ${
+                summary.netBalance >= 0 ? 'text-emerald-700' : 'text-red-700'
+              }`}
+            >
+              Lãi/Lỗ: {summary.netBalance >= 0 ? '+' : ''}
+              {formatVnd(summary.netBalance)}
             </p>
           </div>
         )}
       </div>
+
+      {/* Phase 4: Teacher Payroll & Teaching Workload Panel (Admin) */}
+      {isAdmin && showPayrollPanel && (
+        <div className="bg-white border-2 border-amber-900/15 rounded-xl p-5 space-y-4 shadow-xs">
+          <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-200">
+            <div>
+              <h2 className="text-sm font-bold text-slate-950 flex items-center gap-2">
+                <Wallet className="w-4 h-4 text-amber-700" />
+                <span>Bảng Chấm công Ca dạy &amp; Tính Thù lao Giáo viên (Tự động từ TKB)</span>
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Tự tổng hợp số ca GV Bộ môn, GV Trả bài nhóm nhỏ, ca dạy thay &amp; ca bù tối → xuất Excel kế toán hoặc đẩy thẳng sang Sổ Chi.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={payrollLoading}
+                onClick={() => void handleCalculatePayroll()}
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 text-xs font-bold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+              >
+                <Calculator className="w-3.5 h-3.5" />
+                <span>{payrollLoading ? 'Đang tính...' : 'Tính lại thù lao'}</span>
+              </button>
+              {payrollSummary && payrollSummary.rows.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportPayrollExcel()}
+                    className="min-h-[36px] inline-flex items-center gap-1.5 px-3 text-xs font-bold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>Xuất Excel</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={postingExpense}
+                    onClick={() => void handlePostPayrollToExpenses()}
+                    className="min-h-[36px] inline-flex items-center gap-1.5 px-3 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-600 rounded-lg cursor-pointer disabled:opacity-60"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{postingExpense ? 'Đang ghi sổ...' : 'Đẩy vào Sổ Chi (P&L)'}</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">Kỳ lương</label>
+              <input
+                type="text"
+                value={payrollMonth}
+                onChange={(e) => setPayrollMonth(e.target.value)}
+                className="w-full h-9 px-3 border border-slate-300 rounded-lg font-medium"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">Số tuần tính trong tháng</label>
+              <input
+                type="number"
+                min={1}
+                max={6}
+                value={payrollWeeks}
+                onChange={(e) => setPayrollWeeks(Number(e.target.value) || 4)}
+                className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono-num"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">Đơn giá GV Bộ môn (đ/ca)</label>
+              <input
+                type="number"
+                step={10000}
+                min={0}
+                value={subjectRate}
+                onChange={(e) => setSubjectRate(Number(e.target.value) || 0)}
+                className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono-num"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">Đơn giá GV Trả bài (đ/ca)</label>
+              <input
+                type="number"
+                step={10000}
+                min={0}
+                value={tutorRate}
+                onChange={(e) => setTutorRate(Number(e.target.value) || 0)}
+                className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono-num"
+              />
+            </div>
+          </div>
+
+          {payrollSummary && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-amber-50/70 border border-amber-200 rounded-lg text-xs">
+                <span className="font-semibold text-amber-950">
+                  Tổng hợp {payrollSummary.totalTeachers} giáo viên ·{' '}
+                  <strong className="font-mono-num">{payrollSummary.totalMonthlySlots}</strong> ca/tháng ({payrollSummary.weeksInMonth} tuần)
+                </span>
+                <span className="font-mono-num text-sm font-extrabold text-blue-950">
+                  Tổng quỹ thù lao: {formatVnd(payrollSummary.totalPayrollVnd)}
+                </span>
+              </div>
+
+              {payrollSummary.rows.length === 0 ? (
+                <p className="text-xs text-slate-500 text-center py-4">
+                  Chưa có giáo viên hoặc ca dạy trong TKB để tính thù lao.
+                </p>
+              ) : (
+                <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                  <table className="w-full min-w-[680px] text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                      <tr>
+                        <th className="py-2.5 px-3 font-semibold">Giáo viên</th>
+                        <th className="py-2.5 px-3 font-semibold text-center">Bộ môn / Trả bài / Bù</th>
+                        <th className="py-2.5 px-3 font-semibold text-center">Tổng ca/tháng</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Đơn giá/ca</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Thành tiền</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {payrollSummary.rows.map((row) => (
+                        <tr key={row.teacherId} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-3">
+                            <p className="font-bold text-slate-900">{row.teacherName}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {row.teacherGroup === 'TUTOR_REVIEW' ? 'GV Trả bài' : 'GV Bộ môn'} · Đã check-in: {row.checkedInCount}
+                            </p>
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-mono-num text-slate-700">
+                            {row.mainSlotsPerWeek} / {row.tutorSlotsPerWeek} / {row.makeupSlotsPerWeek}
+                            {row.substitutedSlots > 0 && (
+                              <span className="text-amber-700 ml-1">(+{row.substitutedSlots} thay)</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-mono-num font-bold text-blue-950">
+                            {row.estimatedMonthlySlots} ca
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            <input
+                              type="number"
+                              step={10000}
+                              min={0}
+                              value={customTeacherRates[row.teacherId] ?? row.unitRateVnd}
+                              onChange={(e) => {
+                                const val = Number(e.target.value) || 0;
+                                const nextRates = { ...customTeacherRates, [row.teacherId]: val };
+                                setCustomTeacherRates(nextRates);
+                              }}
+                              className="w-28 h-8 px-2 text-right font-mono-num border border-slate-300 rounded-md"
+                            />
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono-num font-bold text-emerald-800">
+                            {formatVnd(
+                              row.estimatedMonthlySlots *
+                                (customTeacherRates[row.teacherId] ?? row.unitRateVnd),
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Family Multi-Child & 12-Month Discount Management (Admin / SuperAdmin only) */}
       {isAdmin && (
@@ -766,6 +1108,92 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
         </div>
       )}
 
+      {/* Phase 4: Monthly Tuition Batch Billing Modal */}
+      {showBillingModal && isAdmin && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-4">
+          <form
+            onSubmit={handleGenerateMonthlyBilling}
+            className="bg-white border border-slate-200 rounded-xl max-w-md w-full max-h-[92dvh] overflow-y-auto p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
+              <div>
+                <h3 className="text-base font-bold text-slate-950 flex items-center gap-2">
+                  <CalendarPlus className="w-4 h-4 text-blue-900" />
+                  <span>Chốt &amp; Sinh Học phí Hàng tháng</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Tự tính gói học + bán trú + đưa rước, tự trừ ưu đãi nhiều con &amp; đóng 12 tháng, chống tạo trùng kỳ.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBillingModal(false)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Kỳ học phí *</label>
+                <input
+                  required
+                  type="text"
+                  value={billingMonth}
+                  onChange={(e) => setBillingMonth(e.target.value)}
+                  placeholder="VD: Tháng 12/2026"
+                  className="w-full h-10 px-3 border border-slate-300 rounded-lg font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Hạn đóng học phí *</label>
+                <input
+                  required
+                  type="text"
+                  value={billingDueDate}
+                  onChange={(e) => setBillingDueDate(e.target.value)}
+                  placeholder="VD: 10/12/2026"
+                  className="w-full h-10 px-3 border border-slate-300 rounded-lg font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Phạm vi lớp áp dụng</label>
+                <select
+                  value={billingClassFilter}
+                  onChange={(e) => setBillingClassFilter(e.target.value)}
+                  className="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="ALL">Toàn trung tâm ({workspace.students.length} học sinh)</option>
+                  {distinctClasses.map((cls) => (
+                    <option key={cls} value={cls}>
+                      Chỉ lớp {cls}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowBillingModal(false)}
+                className="min-h-[40px] px-4 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={generatingBilling || workspace.students.length === 0}
+                className="min-h-[40px] px-4 text-xs font-bold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer disabled:opacity-60"
+              >
+                {generatingBilling ? 'Đang chốt sổ...' : 'Sinh phiếu hàng loạt'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Online Payment Modal (Dynamic NAPAS VietQR / MoMo / ZaloPay) */}
       {payModal && (() => {
         const dueAmount = Math.max(0, payModal.totalAmount - payModal.paidAmount);
@@ -989,6 +1417,68 @@ export const SupportSystemModule: React.FC<SupportSystemModuleProps> = ({
     await onRefresh();
   }
 
+  const [convertingTicket, setConvertingTicket] = useState<FeedbackTicket | null>(null);
+  const [convertBusy, setConvertBusy] = useState(false);
+  const [convertNotice, setConvertNotice] = useState('');
+  const [convertForm, setConvertForm] = useState({
+    fullName: '',
+    grade: 6,
+    centerClass: 'Lớp 6A1',
+    school: 'THCS Long Xuyên',
+    schoolClass: '6A',
+    parentName: '',
+    parentPhone: '',
+    packageType: 'ALL_IN_ONE' as Student['packageType'],
+    hasBoarding: false,
+    hasShuttle: false,
+    annualPrepaid: false,
+    createFirstTuition: true,
+  });
+
+  function openConvertModal(tk: FeedbackTicket) {
+    setConvertingTicket(tk);
+    setConvertForm({
+      fullName: tk.authorName || '',
+      grade: 6,
+      centerClass: 'Lớp 6A1',
+      school: 'THCS/THPT Long Xuyên',
+      schoolClass: '6A',
+      parentName: tk.authorName || '',
+      parentPhone: tk.phone || '',
+      packageType: 'ALL_IN_ONE',
+      hasBoarding: false,
+      hasShuttle: false,
+      annualPrepaid: false,
+      createFirstTuition: true,
+    });
+  }
+
+  async function handleConfirmConvertLead(e: React.FormEvent) {
+    e.preventDefault();
+    if (!convertingTicket) return;
+    setConvertBusy(true);
+    try {
+      const res = await apiRequest<{ student: Student; tuitionRecord?: TuitionRecord }>(
+        `/api/v1/tickets/${convertingTicket.id}/convert-to-student`,
+        {
+          method: 'POST',
+          body: JSON.stringify(convertForm),
+        },
+      );
+      setConvertingTicket(null);
+      await onRefresh();
+      setConvertNotice(
+        `Đã duyệt nhập học 1 chạm thành công: ${res.student.fullName} (Mã ${res.student.code} · ${res.student.centerClass})${
+          res.tuitionRecord ? ` và tạo sẵn phiếu học phí ${res.tuitionRecord.monthLabel}.` : '.'
+        }`,
+      );
+    } catch (err: unknown) {
+      setConvertNotice(err instanceof Error ? err.message : 'Không thể chuyển đổi hồ sơ ghi danh.');
+    } finally {
+      setConvertBusy(false);
+    }
+  }
+
   async function handleLoadCloudflareSql() {
     const res = await apiRequest<{ sql: string; workerNotes: string }>(
       '/api/v1/system/cloudflare-schema',
@@ -1091,55 +1581,255 @@ export const SupportSystemModule: React.FC<SupportSystemModuleProps> = ({
 
       {/* Tickets List */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200">
+        <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold text-slate-950">Hộp thư Phản hồi &amp; Tư vấn ({workspace.tickets.length})</h2>
+          {convertNotice && (
+            <span className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-lg">
+              {convertNotice}
+            </span>
+          )}
         </div>
         <div className="divide-y divide-slate-100">
-          {workspace.tickets.map((tk) => (
-            <div key={tk.id} className="p-5 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <p className="font-bold text-slate-950">
-                  {tk.subject} <span className="font-normal text-slate-500">· {tk.authorName}</span>
-                </p>
-                <span className="font-mono-num text-slate-500">
-                  {tk.createdAt} ·{' '}
-                  <strong className={tk.status === 'RESOLVED' ? 'text-emerald-700' : 'text-amber-700'}>
-                    {tk.status === 'RESOLVED' ? 'Đã xử lý' : 'Đang chờ'}
-                  </strong>
-                </span>
-              </div>
-              <p className="text-sm text-slate-700">{tk.message}</p>
-              {tk.reply && (
-                <p className="text-xs bg-slate-50 border border-slate-200 rounded-lg p-3 text-slate-800">
-                  <strong>Phản hồi Nhân Trí:</strong> {tk.reply}
-                </p>
-              )}
-              {(workspace.user.role === 'SUPER_ADMIN' ||
+          {workspace.tickets.map((tk) => {
+            const canConvertLead =
+              (workspace.user.role === 'SUPER_ADMIN' ||
                 workspace.user.role === 'ADMIN' ||
-                workspace.user.role === 'MANAGER' ||
-                workspace.user.role === 'TEACHER') &&
-                !tk.reply && (
-                <div className="flex gap-2 pt-1">
-                  <input
-                    type="text"
-                    placeholder="Nhập câu trả lời tới phụ huynh/học sinh..."
-                    value={replyDrafts[tk.id] || ''}
-                    onChange={(e) => setReplyDrafts({ ...replyDrafts, [tk.id]: e.target.value })}
-                    className="flex-1 px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleReplyTicket(tk.id)}
-                    className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-900 rounded-lg cursor-pointer"
-                  >
-                    Phản hồi
-                  </button>
+                workspace.user.role === 'MANAGER') &&
+              tk.status !== 'RESOLVED';
+            return (
+              <div key={tk.id} className="p-5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <p className="font-bold text-slate-950">
+                    {tk.subject} <span className="font-normal text-slate-500">· {tk.authorName}</span>
+                    {tk.phone && (
+                      <span className="font-mono-num text-slate-500 ml-1.5">({tk.phone})</span>
+                    )}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    {canConvertLead && (
+                      <button
+                        type="button"
+                        onClick={() => openConvertModal(tk)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-emerald-950 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg cursor-pointer"
+                      >
+                        <UserPlus className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>Duyệt nhập học 1 chạm</span>
+                      </button>
+                    )}
+                    <span className="font-mono-num text-slate-500">
+                      {tk.createdAt} ·{' '}
+                      <strong className={tk.status === 'RESOLVED' ? 'text-emerald-700' : 'text-amber-700'}>
+                        {tk.status === 'RESOLVED' ? 'Đã xử lý' : 'Đang chờ'}
+                      </strong>
+                    </span>
+                  </div>
                 </div>
-              )}
-            </div>
-          ))}
+                <p className="text-sm text-slate-700">{tk.message}</p>
+                {tk.reply && (
+                  <p className="text-xs bg-slate-50 border border-slate-200 rounded-lg p-3 text-slate-800">
+                    <strong>Phản hồi Nhân Trí:</strong> {tk.reply}
+                  </p>
+                )}
+                {(workspace.user.role === 'SUPER_ADMIN' ||
+                  workspace.user.role === 'ADMIN' ||
+                  workspace.user.role === 'MANAGER' ||
+                  workspace.user.role === 'TEACHER') &&
+                  !tk.reply && (
+                  <div className="flex gap-2 pt-1">
+                    <input
+                      type="text"
+                      placeholder="Nhập câu trả lời tới phụ huynh/học sinh..."
+                      value={replyDrafts[tk.id] || ''}
+                      onChange={(e) => setReplyDrafts({ ...replyDrafts, [tk.id]: e.target.value })}
+                      className="flex-1 px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleReplyTicket(tk.id)}
+                      className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-900 rounded-lg cursor-pointer"
+                    >
+                      Phản hồi
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
+
+      {/* Phase 4: 1-Click Lead-to-Student Conversion Modal */}
+      {convertingTicket && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-4">
+          <form
+            onSubmit={handleConfirmConvertLead}
+            className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[92dvh] overflow-y-auto p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
+              <div>
+                <h3 className="text-base font-bold text-slate-950 flex items-center gap-2">
+                  <UserPlus className="w-4 h-4 text-emerald-700" />
+                  <span>Duyệt Nhập học 1 Chạm (Lead → Học sinh)</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Tự sinh mã HS chuẩn NT26, mã QR động, PIN gia đình và tạo sẵn phiếu học phí kỳ đầu.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConvertingTicket(null)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3 text-xs">
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-slate-700 mb-1">Họ và tên Học sinh *</label>
+                <input
+                  required
+                  type="text"
+                  value={convertForm.fullName}
+                  onChange={(e) => setConvertForm({ ...convertForm, fullName: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Khối lớp (3–12)</label>
+                <select
+                  value={convertForm.grade}
+                  onChange={(e) => {
+                    const g = Number(e.target.value) || 6;
+                    setConvertForm({
+                      ...convertForm,
+                      grade: g,
+                      centerClass: `Lớp ${g}A1`,
+                      schoolClass: `${g}A`,
+                    });
+                  }}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg bg-white"
+                >
+                  {[3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((g) => (
+                    <option key={g} value={g}>
+                      Khối {g}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Lớp tại Trung tâm *</label>
+                <input
+                  required
+                  type="text"
+                  value={convertForm.centerClass}
+                  onChange={(e) => setConvertForm({ ...convertForm, centerClass: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Tên Phụ huynh</label>
+                <input
+                  type="text"
+                  value={convertForm.parentName}
+                  onChange={(e) => setConvertForm({ ...convertForm, parentName: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">SĐT Zalo Phụ huynh *</label>
+                <input
+                  required
+                  type="text"
+                  value={convertForm.parentPhone}
+                  onChange={(e) => setConvertForm({ ...convertForm, parentPhone: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Trường chính khóa</label>
+                <input
+                  type="text"
+                  value={convertForm.school}
+                  onChange={(e) => setConvertForm({ ...convertForm, school: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Gói học đăng ký</label>
+                <select
+                  value={convertForm.packageType}
+                  onChange={(e) =>
+                    setConvertForm({
+                      ...convertForm,
+                      packageType: e.target.value as Student['packageType'],
+                    })
+                  }
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="ALL_IN_ONE">Trọn gói (Cấp 1–2)</option>
+                  <option value="PER_SUBJECT">Theo môn (Cấp 3)</option>
+                  <option value="TUTORING">Dạy kèm 1-1 / Nhóm nhỏ</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <label className="flex items-center gap-2 p-2.5 border border-slate-200 rounded-lg cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={convertForm.hasBoarding}
+                  onChange={(e) => setConvertForm({ ...convertForm, hasBoarding: e.target.checked })}
+                />
+                <span>Đăng ký Bán trú</span>
+              </label>
+              <label className="flex items-center gap-2 p-2.5 border border-slate-200 rounded-lg cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={convertForm.hasShuttle}
+                  onChange={(e) => setConvertForm({ ...convertForm, hasShuttle: e.target.checked })}
+                />
+                <span>Đăng ký Đưa rước</span>
+              </label>
+              <label className="flex items-center gap-2 p-2.5 border border-slate-200 rounded-lg cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={convertForm.annualPrepaid}
+                  onChange={(e) => setConvertForm({ ...convertForm, annualPrepaid: e.target.checked })}
+                />
+                <span>Đóng trọn năm 12T (-10%)</span>
+              </label>
+              <label className="flex items-center gap-2 p-2.5 border border-emerald-200 bg-emerald-50/60 rounded-lg cursor-pointer font-semibold text-emerald-950">
+                <input
+                  type="checkbox"
+                  checked={convertForm.createFirstTuition}
+                  onChange={(e) =>
+                    setConvertForm({ ...convertForm, createFirstTuition: e.target.checked })
+                  }
+                />
+                <span>Tạo phiếu học phí tháng đầu</span>
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setConvertingTicket(null)}
+                className="min-h-[40px] px-4 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={convertBusy}
+                className="min-h-[40px] px-4 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-600 rounded-lg cursor-pointer disabled:opacity-60"
+              >
+                {convertBusy ? 'Đang tạo hồ sơ...' : 'Xác nhận Nhập học'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* RBAC Matrix & Cloudflare Workers D1 Blueprint */}
       <div className="grid lg:grid-cols-12 gap-6">

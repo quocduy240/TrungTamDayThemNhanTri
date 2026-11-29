@@ -1455,6 +1455,8 @@ export default function App() {
                     siteConfig={siteConfig}
                     authPolicy={activeAuthPolicy}
                     auditLogs={workspace.auditLogs || []}
+                    archivedStudents={workspace.archivedStudents || []}
+                    archivedTeachers={workspace.archivedTeachers || []}
                     courses={liveCourses.length > 0 ? liveCourses : bootstrap.courses}
                     bootstrap={mergedBootstrap || bootstrap}
                     onConfigSaved={(next) => {

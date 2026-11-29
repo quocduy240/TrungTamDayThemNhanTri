@@ -137,6 +137,17 @@ import {
   syncGdptBatchToD1,
 } from '../src/lib/gdptD1Repository.ts';
 import type { GdptBatchUpsertItem } from '../src/lib/gdpt2018ScoreEngine.ts';
+import {
+  buildDatabaseSnapshotPackage,
+  calculateTeacherPayrollSummary,
+  convertTicketToStudentAndTuition,
+  generateMonthlyTuitionBatch,
+  postPayrollToExpenses,
+  restoreArchivedStudent,
+  restoreArchivedTeacher,
+  validateSnapshotPackage,
+  type ConvertTicketInput,
+} from '../src/lib/operationsEngine.ts';
 
 // Minimal Cloudflare Runtime binding interfaces (no extra @cloudflare/workers-types install needed)
 interface D1PreparedStatement {
@@ -431,13 +442,17 @@ function computeDynamicBillingPeriod(): { monthText: string; dueDate: string } {
 }
 
 function json(data: unknown, status = 200): Response {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...SECURITY_HEADERS,
+  };
+  if (isolateMemoryDb && typeof isolateMemoryDb.stateVersion === 'number') {
+    headers['X-State-Version'] = String(isolateMemoryDb.stateVersion);
+  }
   return new Response(JSON.stringify(data), {
     status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-      ...SECURITY_HEADERS,
-    },
+    headers,
   });
 }
 
@@ -3325,8 +3340,114 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     rec.status = 'PAID';
     rec.paymentMethod = b.paymentMethod || 'VIETQR';
     rec.paidAt = todayIso();
-    await saveState(env, db);
-    return json({ tuition: rec });
+    const rawPayVer = request.headers.get('x-expected-version');
+    const expectedPayVersion =
+      rawPayVer && Number.isInteger(Number(rawPayVer)) && Number(rawPayVer) > 0
+        ? Number(rawPayVer)
+        : undefined;
+    const nextVersion = await saveState(env, db, expectedPayVersion);
+    return json({ tuition: rec, stateVersion: nextVersion });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/tuition/generate-monthly') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const rawVer = request.headers.get('x-expected-version') ?? b.expectedVersion;
+    const expectedVer =
+      rawVer !== undefined && rawVer !== null && rawVer !== '' && Number.isInteger(Number(rawVer)) && Number(rawVer) > 0
+        ? Number(rawVer)
+        : undefined;
+    const result = generateMonthlyTuitionBatch(
+      db,
+      {
+        monthLabel: String(b.monthLabel || ''),
+        dueDate: typeof b.dueDate === 'string' ? b.dueDate : undefined,
+        annualDiscountPercent:
+          b.annualDiscountPercent !== undefined ? Number(b.annualDiscountPercent) : undefined,
+        classFilter: typeof b.classFilter === 'string' ? b.classFilter : undefined,
+      },
+      { email: user!.email, role: user!.role },
+    );
+    if (result.createdCount > 0) {
+      const nextVersion = await saveState(env, db, expectedVer);
+      return json({ ...result, stateVersion: nextVersion }, 201);
+    }
+    return json({ ...result, stateVersion: db.stateVersion || 1 });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/payroll/calculate') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const summary = calculateTeacherPayrollSummary(db, {
+      monthLabel: typeof b.monthLabel === 'string' ? b.monthLabel : undefined,
+      weeksInMonth: b.weeksInMonth !== undefined ? Number(b.weeksInMonth) : undefined,
+      defaultSubjectRate:
+        b.defaultSubjectRate !== undefined ? Number(b.defaultSubjectRate) : undefined,
+      defaultTutorRate: b.defaultTutorRate !== undefined ? Number(b.defaultTutorRate) : undefined,
+      customRates:
+        b.customRates && typeof b.customRates === 'object'
+          ? (b.customRates as Record<string, number>)
+          : undefined,
+    });
+    return json({ summary });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/payroll/post-expense') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const rawVer = request.headers.get('x-expected-version') ?? b.expectedVersion;
+    const expectedVer =
+      rawVer !== undefined && rawVer !== null && rawVer !== '' && Number.isInteger(Number(rawVer)) && Number(rawVer) > 0
+        ? Number(rawVer)
+        : undefined;
+    const summary = calculateTeacherPayrollSummary(db, {
+      monthLabel: typeof b.monthLabel === 'string' ? b.monthLabel : undefined,
+      weeksInMonth: b.weeksInMonth !== undefined ? Number(b.weeksInMonth) : undefined,
+      defaultSubjectRate:
+        b.defaultSubjectRate !== undefined ? Number(b.defaultSubjectRate) : undefined,
+      defaultTutorRate: b.defaultTutorRate !== undefined ? Number(b.defaultTutorRate) : undefined,
+      customRates:
+        b.customRates && typeof b.customRates === 'object'
+          ? (b.customRates as Record<string, number>)
+          : undefined,
+    });
+    const posted = postPayrollToExpenses(db, summary, { email: user!.email, role: user!.role });
+    const nextVersion = await saveState(env, db, expectedVer);
+    return json({ ...posted, summary, stateVersion: nextVersion }, 201);
+  }
+
+  const convertTicketMatch = pathname.match(/^\/api\/v1\/tickets\/([^/]+)\/convert-to-student$/);
+  if (method === 'POST' && convertTicketMatch) {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<ConvertTicketInput & { expectedVersion?: number }>();
+    const rawVer = request.headers.get('x-expected-version') ?? b.expectedVersion;
+    const expectedVer =
+      rawVer !== undefined && rawVer !== null && rawVer !== '' && Number.isInteger(Number(rawVer)) && Number(rawVer) > 0
+        ? Number(rawVer)
+        : undefined;
+    try {
+      const result = convertTicketToStudentAndTuition(
+        db,
+        convertTicketMatch[1],
+        b,
+        { email: user!.email, role: user!.role },
+      );
+      const nextVersion = await saveState(env, db, expectedVer);
+      return json({ ...result, stateVersion: nextVersion }, 201);
+    } catch (err) {
+      return json(
+        { error: err instanceof Error ? err.message : 'Không thể chuyển đổi hồ sơ ghi danh.' },
+        400,
+      );
+    }
   }
 
   const transferConfirmMatch = pathname.match(/^\/api\/v1\/tuition\/([^/]+)\/confirm-transfer$/);
@@ -4981,6 +5102,94 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       },
       timestamp: new Date().toISOString(),
     });
+  }
+
+  if (method === 'GET' && pathname === '/api/v1/system/backup') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const snapshot = await buildDatabaseSnapshotPackage(db);
+    return json(snapshot);
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/system/restore') {
+    const denied = requireRole(['SUPER_ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<{ snapshot?: unknown; dryRun?: boolean; confirmPhrase?: string }>();
+    try {
+      const { preview, parsedData } = await validateSnapshotPackage(db, b.snapshot);
+      if (b.dryRun !== false) {
+        return json({ dryRun: true, preview });
+      }
+      const phrase = String(b.confirmPhrase || '').trim().toUpperCase();
+      if (phrase !== 'KHOI PHUC NHAN TRI') {
+        return json(
+          { error: 'Vui lòng nhập chính xác cụm xác nhận "KHOI PHUC NHAN TRI" để khôi phục toàn bộ CSDL.' },
+          400,
+        );
+      }
+      if (!Array.isArray(parsedData.auditLogs)) parsedData.auditLogs = [];
+      parsedData.auditLogs.unshift({
+        id: `aud-${Date.now()}`,
+        createdAt: new Date().toISOString(),
+        actorEmail: user!.email,
+        actorRole: user!.role,
+        action: 'DATABASE_SNAPSHOT_RESTORED',
+        targetLabel: `v${preview.incomingStateVersion} (${preview.exportedAt.slice(0, 16)})`,
+        detail: `Khôi phục toàn bộ CSDL từ bản sao lưu SHA-256 (${preview.checksumSha256.slice(0, 12)}...).`,
+      });
+      const nextVersion = await saveState(env, parsedData);
+      return json({ restored: true, preview, stateVersion: nextVersion });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Tệp sao lưu không hợp lệ.' }, 400);
+    }
+  }
+
+  const restoreArchStudentMatch = pathname.match(/^\/api\/v1\/archives\/students\/([^/]+)\/restore$/);
+  if (method === 'POST' && restoreArchStudentMatch) {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const rawVer = request.headers.get('x-expected-version');
+    const expectedVer =
+      rawVer && Number.isInteger(Number(rawVer)) && Number(rawVer) > 0 ? Number(rawVer) : undefined;
+    try {
+      const result = restoreArchivedStudent(db, restoreArchStudentMatch[1], {
+        email: user!.email,
+        role: user!.role,
+      });
+      const nextVersion = await saveState(env, db, expectedVer);
+      return json({ ...result, stateVersion: nextVersion });
+    } catch (err) {
+      return json(
+        { error: err instanceof Error ? err.message : 'Không thể khôi phục hồ sơ học sinh.' },
+        404,
+      );
+    }
+  }
+
+  const restoreArchTeacherMatch = pathname.match(/^\/api\/v1\/archives\/teachers\/([^/]+)\/restore$/);
+  if (method === 'POST' && restoreArchTeacherMatch) {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const rawVer = request.headers.get('x-expected-version');
+    const expectedVer =
+      rawVer && Number.isInteger(Number(rawVer)) && Number(rawVer) > 0 ? Number(rawVer) : undefined;
+    try {
+      const result = restoreArchivedTeacher(db, restoreArchTeacherMatch[1], {
+        email: user!.email,
+        role: user!.role,
+      });
+      const nextVersion = await saveState(env, db, expectedVer);
+      return json({ ...result, stateVersion: nextVersion });
+    } catch (err) {
+      return json(
+        { error: err instanceof Error ? err.message : 'Không thể khôi phục hồ sơ giáo viên.' },
+        404,
+      );
+    }
   }
 
   if (method === 'POST' && pathname === '/api/v1/system/data-health/repair') {
