@@ -152,19 +152,3 @@ export function parseScannedQrPayload(rawText: string): {
   return { kind: 'UNKNOWN', value: trimmed };
 }
 
-/**
- * Renders a crisp high-contrast PNG Data URL for offline / print / card embedding.
- */
-export async function renderQrDataUrl(text: string, width = 280): Promise<string> {
-  const mod = await import('qrcode');
-  const QRCode = mod.default || mod;
-  return QRCode.toDataURL(text, {
-    width,
-    margin: 1,
-    errorCorrectionLevel: 'M',
-    color: {
-      dark: '#0f172a',
-      light: '#ffffff',
-    },
-  });
-}

@@ -34,8 +34,8 @@ import {
   buildDeterministicQrToken,
   buildStudentQrUrl,
   generateSmartStudentCode,
-  renderQrDataUrl,
 } from '../lib/smartCodeAndQr';
+import { renderQrDataUrl } from '../lib/qrRenderer';
 import { buildStudentQrCardsHtml } from '../lib/brandedDocumentExporter';
 import { ensureSystemPrintTemplates, type WorkspaceIndexes } from '../lib/workspaceIntegrity';
 import { BrandedPrintModal } from './BrandedPrintModal';

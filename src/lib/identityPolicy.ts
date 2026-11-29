@@ -5,7 +5,7 @@ export const DEFAULT_AUTH_POLICY: AuthPolicy = {
   requireParentPinOrCode: true,
   allowParentGmailLogin: true,
   allowStudentCodeLogin: true,
-  requirePhoneLast4ForStudentCode: false,
+  requirePhoneLast4ForStudentCode: true,
   allowStudentParentPhoneLogin: true,
   allowStudentParentGmailLogin: true,
   allowStudentPersonalGmail: true,

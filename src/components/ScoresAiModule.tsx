@@ -22,6 +22,7 @@ import { buildReportCardDocumentHtml } from '../lib/brandedDocumentExporter';
 import { SUBJECTS_23 } from '../lib/gdpt2018ScoreEngine';
 import { BrandedPrintModal } from './BrandedPrintModal';
 import { Gdpt2018BackendScorebookPanel } from './Gdpt2018ScorebookPanel';
+import { isGdptConfigRecord } from '../lib/gdpt2018ScoreEngine';
 import { UniversalSmartImportModal } from './UniversalSmartImportModal';
 import type { QuickDrawerTarget } from './EntityQuickDrawer';
 
@@ -97,17 +98,16 @@ export const ScoresAiModule: React.FC<ScoresAiModuleProps> = ({
   );
 
   const studentScores = useMemo(() => {
-    if (!selectedStudent) return workspace.scores;
-    return workspace.scores.filter(
-      (s) => s.studentId === selectedStudent.id && !s.id.startsWith('gdpt-cfg::'),
-    );
+    const cleanScores = workspace.scores.filter((s) => !isGdptConfigRecord(s));
+    if (!selectedStudent) return cleanScores;
+    return cleanScores.filter((s) => s.studentId === selectedStudent.id);
   }, [workspace.scores, selectedStudent]);
 
   const zaloReport = useMemo(() => {
     if (!selectedStudent) return '';
     return buildZaloReportText(
       selectedStudent,
-      workspace.scores,
+      workspace.scores.filter((s) => !isGdptConfigRecord(s)),
       workspace.timetable,
       workspace.attendance,
     );

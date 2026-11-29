@@ -10,6 +10,7 @@ import {
 } from 'recharts';
 import { ArrowRight, Calendar, FileCheck2, GraduationCap, Wallet } from 'lucide-react';
 import { formatVnd, type WorkspacePayload } from '../lib/api';
+import { isNumericAcademicScore } from '../lib/gdpt2018ScoreEngine';
 import { QuickClassBanner } from './QuickClassHub';
 
 interface CmsOverviewProps {
@@ -27,22 +28,27 @@ export const CmsOverview: React.FC<CmsOverviewProps> = ({
   onOpenNotificationPrefs,
   onRefresh,
 }) => {
+  const numericScores = useMemo(
+    () => workspace.scores.filter((sc) => isNumericAcademicScore(sc)),
+    [workspace.scores],
+  );
+
   const stats = useMemo(() => {
     const activeStudents = workspace.students.filter((s) => s.status === 'ACTIVE').length;
     const avgScore =
-      workspace.scores.length > 0
-        ? workspace.scores.reduce((a, b) => a + b.score, 0) / workspace.scores.length
+      numericScores.length > 0
+        ? numericScores.reduce((a, b) => a + b.score, 0) / numericScores.length
         : 0;
     const totalCollected = workspace.tuition.reduce((a, b) => a + b.paidAmount, 0);
     const totalDebt = workspace.tuition.reduce((a, b) => a + Math.max(0, b.totalAmount - b.paidAmount), 0);
     const overdueCount = workspace.tuition.filter((t) => t.status === 'OVERDUE').length;
     const peMakeupCount = workspace.students.filter((s) => Boolean(s.peConflictDay)).length;
     return { activeStudents, avgScore, totalCollected, totalDebt, overdueCount, peMakeupCount };
-  }, [workspace]);
+  }, [workspace, numericScores]);
 
   const subjectChartData = useMemo(() => {
     const map = new Map<string, { sum: number; count: number }>();
-    for (const sc of workspace.scores) {
+    for (const sc of numericScores) {
       const key = sc.subject.split(' ')[0];
       const cur = map.get(key) || { sum: 0, count: 0 };
       cur.sum += sc.score;
@@ -54,7 +60,7 @@ export const CmsOverview: React.FC<CmsOverviewProps> = ({
       avg: Number((val.sum / val.count).toFixed(2)),
       count: val.count,
     }));
-  }, [workspace.scores]);
+  }, [numericScores]);
 
   const financeChartData = useMemo(() => {
     const paid = workspace.tuition.reduce((a, b) => a + b.paidAmount, 0) / 1_000_000;
@@ -141,7 +147,7 @@ export const CmsOverview: React.FC<CmsOverviewProps> = ({
             {stats.avgScore.toFixed(2)} / 10
           </p>
           <p className="text-xs text-slate-600 mt-1">
-            Từ {workspace.scores.length} cột điểm đã đồng bộ
+            Từ {numericScores.length} cột điểm đã đồng bộ
           </p>
         </div>
 

@@ -1835,6 +1835,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                               []
                             }
                             student={focusedStudent}
+                            scores={focusedScores}
                             title={`Thời khóa biểu của ${focusedStudent.fullName}`}
                             subtitle={`${focusedStudent.centerClass} · ${focusedTimetable.length} buổi/tuần · Mặc định bảng đồ họa theo môn học`}
                             siteConfig={siteConfig}

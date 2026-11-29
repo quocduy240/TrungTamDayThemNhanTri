@@ -22,6 +22,7 @@ import {
   getEnrolledCurriculumForStudent,
   getGradeCurriculum,
   getStudentEnrollmentConfig,
+  isGdptEligibleStudent,
   normalizeGdptGradeLevel,
   SUBJECTS_23,
   validateThptElectiveSelection,
@@ -51,9 +52,17 @@ export const Gdpt2018BackendScorebookPanel: React.FC<Gdpt2018BackendScorebookPan
   const [semester, setSemester] = useState<1 | 2>(1);
 
   const allGrades: GdptGradeLevel[] = [6, 7, 8, 9, 10, 11, 12];
+  const gdptEligibleStudents = useMemo(
+    () => workspace.students.filter((st) => isGdptEligibleStudent(st)),
+    [workspace.students],
+  );
+
   const selectedStudent = useMemo(
-    () => workspace.students.find((s) => s.id === selectedStudentId) || workspace.students[0] || null,
-    [workspace.students, selectedStudentId],
+    () =>
+      gdptEligibleStudents.find((s) => s.id === selectedStudentId) ||
+      gdptEligibleStudents[0] ||
+      null,
+    [gdptEligibleStudents, selectedStudentId],
   );
 
   const [selectedGrade, setSelectedGrade] = useState<GdptGradeLevel>(() =>
@@ -79,23 +88,23 @@ export const Gdpt2018BackendScorebookPanel: React.FC<Gdpt2018BackendScorebookPan
 
   const classOptionsForGrade = useMemo(() => {
     const classes = new Set<string>();
-    for (const st of workspace.students) {
+    for (const st of gdptEligibleStudents) {
       const g = normalizeGdptGradeLevel(st.grade, st.centerClass);
       if (g === selectedGrade && st.centerClass) {
         classes.add(st.centerClass);
       }
     }
     return Array.from(classes).sort();
-  }, [workspace.students, selectedGrade]);
+  }, [gdptEligibleStudents, selectedGrade]);
 
   const studentsInBulkScope = useMemo(() => {
-    return workspace.students.filter((st) => {
+    return gdptEligibleStudents.filter((st) => {
       const g = normalizeGdptGradeLevel(st.grade, st.centerClass);
       if (g !== selectedGrade) return false;
       if (selectedClassFilter !== 'ALL' && st.centerClass !== selectedClassFilter) return false;
       return true;
     });
-  }, [workspace.students, selectedGrade, selectedClassFilter]);
+  }, [gdptEligibleStudents, selectedGrade, selectedClassFilter]);
 
   const [bulkDrafts, setBulkDrafts] = useState<Record<string, GdptSemesterInputRow>>({});
   const [savingBulk, setSavingBulk] = useState(false);
@@ -826,7 +835,7 @@ export const Gdpt2018BackendScorebookPanel: React.FC<Gdpt2018BackendScorebookPan
                   onChange={(e) => onSelectStudentId(e.target.value)}
                   className="px-3 py-2 text-xs font-bold border border-slate-300 rounded-lg bg-white text-slate-950"
                 >
-                  {workspace.students.map((st) => (
+                  {gdptEligibleStudents.map((st) => (
                     <option key={st.id} value={st.id}>
                       {st.fullName} ({st.code} · Lớp {st.centerClass} · Khối{' '}
                       {normalizeGdptGradeLevel(st.grade, st.centerClass)})
@@ -1245,7 +1254,7 @@ export const Gdpt2018BackendScorebookPanel: React.FC<Gdpt2018BackendScorebookPan
           {selectedStudent && selectedStudentTranscript && (
             <GdptStudentTranscriptCard
               transcript={selectedStudentTranscript}
-              students={workspace.students}
+              students={gdptEligibleStudents}
               onSelectStudentId={onSelectStudentId}
             />
           )}
@@ -1497,21 +1506,23 @@ export const GdptStudentTranscriptCard: React.FC<{
 export const Gdpt2018FrontendTranscriptLookup: React.FC<{
   workspaceStudents?: Student[];
   workspaceScores?: ScoreRecord[];
-}> = ({ workspaceStudents = [], workspaceScores = [] }) => {
+}> = ({ workspaceStudents = [], workspaceScores }) => {
   const [query, setQuery] = useState('');
+  const [verifySecret, setVerifySecret] = useState('');
   const [searching, setSearching] = useState(false);
   const [lookupError, setLookupError] = useState('');
   const [fetchedStudents, setFetchedStudents] = useState<Student[]>([]);
   const [fetchedScores, setFetchedScores] = useState<ScoreRecord[]>([]);
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
 
+  const hasAuthenticatedScores = Array.isArray(workspaceScores);
   const availableStudents =
     fetchedStudents.length > 0 ? fetchedStudents : workspaceStudents;
   const availableScores =
-    fetchedStudents.length > 0 ? fetchedScores : workspaceScores;
+    fetchedStudents.length > 0 ? fetchedScores : workspaceScores || [];
 
   useEffect(() => {
-    if (availableStudents.length > 0 && !selectedStudentId) {
+    if (availableStudents.length > 0 && !availableStudents.some((s) => s.id === selectedStudentId)) {
       setSelectedStudentId(availableStudents[0].id);
     }
   }, [availableStudents, selectedStudentId]);
@@ -1524,76 +1535,62 @@ export const Gdpt2018FrontendTranscriptLookup: React.FC<{
     [availableStudents, selectedStudentId],
   );
 
+  const isEligibleForGdpt = useMemo(
+    () => Boolean(activeStudent && isGdptEligibleStudent(activeStudent)),
+    [activeStudent],
+  );
+
   const transcript = useMemo(() => {
-    if (!activeStudent) return null;
+    if (!activeStudent || !isEligibleForGdpt) return null;
     return buildStudentFullTranscript(activeStudent, availableScores, CURRENT_ACADEMIC_YEAR);
-  }, [activeStudent, availableScores]);
+  }, [activeStudent, availableScores, isEligibleForGdpt]);
 
   async function handlePublicSearch(e: React.FormEvent) {
     e.preventDefault();
     const q = query.trim();
+    const secret = verifySecret.trim();
     if (!q) return;
     setSearching(true);
     setLookupError('');
     try {
-      // 1. Check in already-loaded workspaceStudents first
+      // 1. Check in already-authenticated workspaceStudents ONLY when workspaceScores was provided
       const qLower = q.toLowerCase();
       const localMatches = workspaceStudents.filter(
         (s) =>
           s.code.toLowerCase().includes(qLower) ||
           s.fullName.toLowerCase().includes(qLower) ||
-          s.parentPhone.includes(q),
+          (s.parentPhone && s.parentPhone.includes(q)),
       );
-      if (localMatches.length > 0 && workspaceScores.length >= 0) {
+      if (localMatches.length > 0 && hasAuthenticatedScores) {
         setFetchedStudents(localMatches);
-        setFetchedScores(workspaceScores);
+        setFetchedScores(workspaceScores || []);
         setSelectedStudentId(localMatches[0].id);
         return;
       }
 
-      // 2. Lookup via /api/v1/qr/:token (supports code, phone, fullName via findStudentByQrTokenOrCode)
-      const qrRes = await apiRequest<{
-        publicPreview?: { code: string };
-        staffBundle?: { student: Student; scores: ScoreRecord[] };
-      }>(`/api/v1/qr/${encodeURIComponent(q)}`);
-
-      if (qrRes.staffBundle?.student) {
-        setFetchedStudents([qrRes.staffBundle.student]);
-        setFetchedScores(qrRes.staffBundle.scores || []);
-        setSelectedStudentId(qrRes.staffBundle.student.id);
-        return;
-      }
-
-      const resolvedCode = qrRes.publicPreview?.code || q.toUpperCase();
-      const loginRes = await fetch('/api/v1/auth/student-login', {
+      // 2. Secure 2FA public transcript lookup (requires exact Student Code + 4 last phone digits or family PIN)
+      const data = await apiRequest<{
+        student?: Student;
+        scores?: ScoreRecord[];
+      }>('/api/v1/public/transcript-lookup', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ method: 'STUDENT_CODE', studentCode: resolvedCode }),
+        body: JSON.stringify({
+          studentCode: q,
+          verifySecret: secret,
+        }),
       });
-      if (!loginRes.ok) {
-        throw new Error('Không tìm thấy học sinh khớp với Mã HS / Họ tên / SĐT Phụ huynh đã nhập.');
+
+      if (!data.student) {
+        throw new Error('Không tìm thấy hồ sơ học sinh khớp với Mã số học sinh đã nhập.');
       }
-      const loginData = (await loginRes.json()) as { token?: string; student?: Student };
-      if (!loginData.token) {
-        throw new Error('Hồ sơ học sinh yêu cầu xác thực 4 số cuối SĐT Phụ huynh ở cổng Vào lớp.');
-      }
-      const wsRes = await fetch('/api/v1/workspace', {
-        headers: { Authorization: `Bearer ${loginData.token}` },
-      });
-      if (!wsRes.ok) {
-        throw new Error('Không thể tải bảng điểm học bạ.');
-      }
-      const wsData = (await wsRes.json()) as WorkspacePayload;
-      setFetchedStudents(wsData.students || (loginData.student ? [loginData.student] : []));
-      setFetchedScores(wsData.scores || []);
-      if (wsData.students?.length > 0) {
-        setSelectedStudentId(wsData.students[0].id);
-      }
+      setFetchedStudents([data.student]);
+      setFetchedScores(data.scores || []);
+      setSelectedStudentId(data.student.id);
     } catch (err: unknown) {
       setLookupError(
         err instanceof Error
           ? err.message
-          : 'Không tìm thấy hồ sơ học sinh khớp với Mã HS / Họ tên / SĐT Phụ huynh đã nhập.',
+          : 'Không tìm thấy hồ sơ học sinh hoặc mã xác thực (4 số cuối SĐT Phụ huynh / Mã PIN) chưa đúng.',
       );
     } finally {
       setSearching(false);
@@ -1605,7 +1602,7 @@ export const Gdpt2018FrontendTranscriptLookup: React.FC<{
       id="gdpt2018-transcript-lookup"
       className="bg-white border-2 border-blue-900/15 rounded-2xl p-5 sm:p-6 shadow-xs space-y-5"
     >
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 border border-blue-200 text-[11px] font-bold text-blue-950 mb-1.5">
             <GraduationCap className="w-3.5 h-3.5 text-blue-900" />
@@ -1615,21 +1612,31 @@ export const Gdpt2018FrontendTranscriptLookup: React.FC<{
             Cổng Tra cứu Điểm số Học sinh &amp; Phụ huynh (Thông tư 22/2021/TT-BGDĐT)
           </h2>
           <p className="text-xs text-slate-600 mt-0.5">
-            Nhập Mã học sinh (VD: NT26-...), Họ tên học sinh hoặc Số điện thoại Zalo Phụ huynh để xem chi tiết điểm ĐĐGtx, Chuyên đề, Giữa kì, Cuối kì và ĐTB môn HK1, HK2, Cả năm.
+            Nhập <strong>Mã học sinh</strong> (VD: NT26-7A1-001) kèm <strong>4 số cuối SĐT Phụ huynh hoặc Mã PIN</strong> để bảo vệ quyền riêng tư khi xem điểm ĐĐGtx, Chuyên đề, Giữa kì, Cuối kì và ĐTB môn HK1, HK2, Cả năm.
           </p>
         </div>
 
-        <form onSubmit={handlePublicSearch} className="flex items-center gap-2">
+        <form onSubmit={handlePublicSearch} className="flex flex-wrap items-center gap-2">
           <div className="relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Nhập Mã HS, Họ tên hoặc SĐT PH..."
-              className="pl-9 pr-3 py-2 text-xs font-semibold border border-slate-300 rounded-xl w-64 sm:w-72 text-slate-950 focus:border-blue-900 focus:outline-none"
+              placeholder="Mã học sinh (VD: NT26-7A1-001)"
+              className="pl-9 pr-3 py-2 text-xs font-semibold border border-slate-300 rounded-xl w-56 text-slate-950 focus:border-blue-900 focus:outline-none"
             />
           </div>
+          {!hasAuthenticatedScores && (
+            <input
+              type="password"
+              inputMode="numeric"
+              value={verifySecret}
+              onChange={(e) => setVerifySecret(e.target.value)}
+              placeholder="4 số cuối SĐT PH / PIN"
+              className="px-3 py-2 text-xs font-semibold border border-slate-300 rounded-xl w-44 text-slate-950 focus:border-blue-900 focus:outline-none"
+            />
+          )}
           <button
             type="submit"
             disabled={searching}
@@ -1646,7 +1653,16 @@ export const Gdpt2018FrontendTranscriptLookup: React.FC<{
         </div>
       )}
 
-      {transcript ? (
+      {activeStudent && !isEligibleForGdpt ? (
+        <div className="p-5 rounded-xl bg-blue-50/70 border border-blue-200 text-xs text-blue-950 space-y-1">
+          <p className="font-bold">
+            Học sinh {activeStudent.fullName} ({activeStudent.centerClass} · Khối {activeStudent.grade}) thuộc bậc Tiểu học (Cấp 1).
+          </p>
+          <p className="text-slate-700">
+            Bảng điểm chi tiết theo Thông tư 22/2021/TT-BGDĐT áp dụng cho bậc THCS &amp; THPT (Khối 6 – 12). Phụ huynh bậc Tiểu học vui lòng theo dõi nhận xét và điểm kiểm tra tại mục Học bạ Cấp 1 trong Cổng Phụ huynh.
+          </p>
+        </div>
+      ) : transcript ? (
         <GdptStudentTranscriptCard
           transcript={transcript}
           students={availableStudents}
@@ -1654,7 +1670,7 @@ export const Gdpt2018FrontendTranscriptLookup: React.FC<{
         />
       ) : (
         <div className="p-6 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center text-xs text-slate-600">
-          Nhập <strong>Mã học sinh (NT26-...)</strong>, <strong>Họ và tên</strong> hoặc <strong>Số điện thoại Phụ huynh</strong> vào ô tìm kiếm phía trên để xem Bảng điểm Học bạ chuẩn GDPT 2018 (Khối 6–12).
+          Nhập <strong>Mã học sinh (NT26-...)</strong> cùng <strong>4 số cuối SĐT Phụ huynh hoặc Mã PIN</strong> vào khung phía trên để xem Bảng điểm Học bạ chuẩn GDPT 2018 (Khối 6–12).
         </div>
       )}
     </section>

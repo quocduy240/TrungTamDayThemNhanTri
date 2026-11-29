@@ -17,8 +17,8 @@ import { studentBelongsToClass } from '../lib/timetableEngine';
 import {
   buildDeterministicQrToken,
   buildStudentQrUrl,
-  renderQrDataUrl,
 } from '../lib/smartCodeAndQr';
+import { renderQrDataUrl } from '../lib/qrRenderer';
 import {
   buildBatchTimetablePdfHtml,
   type FamilyPdfGroup,

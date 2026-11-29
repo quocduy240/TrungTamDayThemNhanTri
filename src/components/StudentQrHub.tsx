@@ -39,8 +39,8 @@ import {
   buildDeterministicQrToken,
   buildStudentQrUrl,
   parseScannedQrPayload,
-  renderQrDataUrl,
 } from '../lib/smartCodeAndQr';
+import { renderQrDataUrl } from '../lib/qrRenderer';
 
 // ============================================================
 // 1. STUDENT QR ID CARD MODAL (INDIVIDUAL & CLASS SHEET PRINT)

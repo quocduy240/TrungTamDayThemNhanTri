@@ -1051,7 +1051,8 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       });
       await saveState(env, db);
       const token = await signToken(studentUser, env);
-      return json({ token, user: studentUser, student });
+      const { accessPin: _omitPin, ...safeStudent } = student;
+      return json({ token, user: studentUser, student: safeStudent });
     }
 
     if (loginMethod === 'PARENT_PHONE') {
@@ -1110,7 +1111,8 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       });
       await saveState(env, db);
       const token = await signToken(studentUser, env);
-      return json({ token, user: studentUser, student: chosen });
+      const { accessPin: _omitPin, ...safeStudent } = chosen;
+      return json({ token, user: studentUser, student: safeStudent });
     }
 
     return json({ error: 'Phương thức vào lớp không hợp lệ.' }, 400);
@@ -4196,6 +4198,97 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       return json({ error: 'Mã PIN xác thực chưa chính xác. Vui lòng kiểm tra trên thẻ hoặc nhắn Zalo Cô Tâm (0947 376 444).' }, 401);
     }
     return json({ unlocked: true, bundle: buildUnlockedQrStudentData(db, student) });
+  }
+
+  // Secure 2FA Public GDPT 2018 Transcript Lookup (requires exact studentCode + parent phone last 4 digits or PIN)
+  if (method === 'POST' && pathname === '/api/v1/public/transcript-lookup') {
+    if (isWorkerRateLimited(request, 'public-transcript', 12, 5 * 60_000)) {
+      return json({ error: 'Bạn tra cứu bảng điểm quá nhiều lần. Vui lòng thử lại sau 5 phút.' }, 429);
+    }
+    const b = await readJson<{
+      studentCode?: string;
+      query?: string;
+      verifySecret?: string;
+      phoneLast4?: string;
+      pin?: string;
+    }>();
+    const query = String(b.studentCode || b.query || '').trim();
+    const verifySecret = String(b.verifySecret || b.phoneLast4 || b.pin || '').trim();
+    if (query.length < 3) {
+      return json({ error: 'Vui lòng nhập Mã số học sinh hợp lệ (VD: NT26-6A1-001).' }, 400);
+    }
+    const db = await loadState(env);
+    const isStaff = Boolean(
+      user && ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user.role),
+    );
+
+    let student = findStudentByQrTokenOrCode(db, query);
+    if (!student && isStaff) {
+      const qLower = query.toLowerCase();
+      const normPhone = normalizePhoneVN(query);
+      student = db.students.find(
+        (s) =>
+          s.fullName.toLowerCase().includes(qLower) ||
+          (normPhone.length >= 8 && studentMatchesPhone(s, normPhone)),
+      );
+    }
+    if (!student || student.accessStatus === 'LOCKED') {
+      return json(
+        { error: 'Không tìm thấy hồ sơ học sinh khớp với Mã HS đã nhập hoặc hồ sơ đang tạm khóa.' },
+        404,
+      );
+    }
+
+    if (!isStaff) {
+      const cleanDigits = verifySecret.replace(/\D/g, '');
+      const p1 = normalizePhoneVN(student.parentPhone);
+      const p2 = normalizePhoneVN(student.parentSecondaryPhone);
+      const p3 = normalizePhoneVN(student.parentZalo);
+      const pinMatch =
+        typeof student.accessPin === 'string' &&
+        student.accessPin.trim().length >= 4 &&
+        verifySecret.length >= 4 &&
+        (await timingSafeStringEqual(student.accessPin.trim().toUpperCase(), verifySecret.toUpperCase()));
+      const phoneLast4Match =
+        cleanDigits.length === 4 &&
+        ((p1.length >= 4 && p1.endsWith(cleanDigits)) ||
+          (p2.length >= 4 && p2.endsWith(cleanDigits)) ||
+          (p3.length >= 4 && p3.endsWith(cleanDigits)));
+
+      if (!pinMatch && !phoneLast4Match) {
+        return json(
+          {
+            error: 'Để bảo vệ thông tin học sinh, vui lòng nhập đúng 4 số cuối SĐT Phụ huynh hoặc Mã PIN gia đình.',
+            requiresVerification: true,
+          },
+          401,
+        );
+      }
+    }
+
+    const safeStudent: Student = {
+      id: student.id,
+      code: student.code,
+      fullName: student.fullName,
+      grade: student.grade,
+      level: student.level,
+      centerClass: student.centerClass,
+      schoolClass: student.schoolClass || '',
+      school: student.school,
+      homeroomTeacher: student.homeroomTeacher,
+      room: student.room,
+      parentName: '',
+      parentPhone: '',
+      parentZalo: '',
+      packageType: student.packageType,
+      hasBoarding: false,
+      hasShuttle: false,
+      annualPrepaid: false,
+      enrolledSubjects: student.enrolledSubjects,
+      status: student.status,
+    };
+    const scores = db.scores.filter((sc) => sc.studentId === student!.id);
+    return json({ student: safeStudent, scores });
   }
 
   const qrAttMatch = pathname.match(/^\/api\/v1\/qr\/([^/]+)\/attendance$/);

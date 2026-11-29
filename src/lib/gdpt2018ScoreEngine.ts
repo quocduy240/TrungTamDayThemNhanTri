@@ -362,6 +362,21 @@ export const GRADE_CURRICULUM_ALL: GdptGradeCurriculumItem[] = (
   });
 });
 
+/**
+ * Checks whether a student belongs to THCS/THPT (Grades 6–12) under GDPT 2018.
+ * Returns false for Primary students (CAP_1 / Grades 1–5) so they are never coerced into Grade 6.
+ */
+export function isGdptEligibleStudent(
+  student: Pick<Student, 'grade' | 'level' | 'centerClass'>,
+): boolean {
+  if (typeof student.grade === 'number' && Number.isFinite(student.grade)) {
+    return student.grade >= 6 && student.grade <= 12;
+  }
+  if (student.level === 'CAP_1') return false;
+  const match = String(student.centerClass || '').match(/\b(10|11|12|[6-9])\b/);
+  return Boolean(match);
+}
+
 export function normalizeGdptGradeLevel(rawGrade?: number, centerClass?: string): GdptGradeLevel {
   if (rawGrade && rawGrade >= 6 && rawGrade <= 12) {
     return Math.round(rawGrade) as GdptGradeLevel;
@@ -460,17 +475,51 @@ function parseEmbeddedMeta(record: ScoreRecord): EmbeddedGdptMeta | null {
   }
 }
 
+function sanitizeIdPart(val: string): string {
+  return String(val || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '-');
+}
+
+export function isGdptConfigRecord(record: ScoreRecord): boolean {
+  if (record.id.startsWith('gdpt-cfg_') || record.id.startsWith('gdpt-cfg::')) return true;
+  return parseEmbeddedMeta(record)?.kind === 'ENROLLMENT_CONFIG';
+}
+
+export function isGdptPassFailRecord(record: ScoreRecord): boolean {
+  const meta = parseEmbeddedMeta(record);
+  return Boolean(meta && meta.kind === 'SCORE_ENTRY' && meta.evaluationType === 'PASS_FAIL');
+}
+
+/**
+ * Returns true only for genuine numeric academic score entries (excludes GDPT enrollment config
+ * records and PASS_FAIL qualitative subjects so dashboard averages & charts stay accurate).
+ */
+export function isNumericAcademicScore(record: ScoreRecord): boolean {
+  return !isGdptConfigRecord(record) && !isGdptPassFailRecord(record);
+}
+
+function extractTeacherCommentFromSummary(aiSummary?: string): string {
+  if (!aiSummary) return '';
+  const idx = aiSummary.indexOf(' — ');
+  return idx >= 0 ? aiSummary.slice(idx + 3).trim() : '';
+}
+
 export function getStudentEnrollmentConfig(
   student: Student,
   allScores: ScoreRecord[],
   academicYear = CURRENT_ACADEMIC_YEAR,
 ): GdptStudentEnrollmentConfig {
   const gradeLevel = normalizeGdptGradeLevel(student.grade, student.centerClass);
-  const configId = `gdpt-cfg::${academicYear}::${student.id}`;
+  const configId = `gdpt-cfg_${sanitizeIdPart(academicYear)}_${sanitizeIdPart(student.id)}`;
+  const legacyConfigId = `gdpt-cfg::${academicYear}::${student.id}`;
   const existingRecord = allScores.find(
     (s) =>
       s.id === configId ||
-      (s.studentId === student.id && parseEmbeddedMeta(s)?.kind === 'ENROLLMENT_CONFIG'),
+      s.id === legacyConfigId ||
+      (s.studentId === student.id &&
+        parseEmbeddedMeta(s)?.kind === 'ENROLLMENT_CONFIG' &&
+        parseEmbeddedMeta(s)?.academicYear === academicYear),
   );
   const meta = existingRecord ? parseEmbeddedMeta(existingRecord) : null;
 
@@ -744,7 +793,8 @@ export function extractStudentSubjectSemesterRow(
     const meta = parseEmbeddedMeta(rec);
     if (meta && meta.kind === 'SCORE_ENTRY') {
       if (meta.subjectCode !== subjectCode || meta.semester !== semester) continue;
-      if (meta.teacherComment && !teacherComment) teacherComment = meta.teacherComment;
+      const resolvedComment = meta.teacherComment || extractTeacherCommentFromSummary(rec.aiSummary);
+      if (resolvedComment && !teacherComment) teacherComment = resolvedComment;
       if (meta.scoreType === 'TX') {
         const idx = Math.min(4, Math.max(1, Number(meta.txIndex) || 1)) - 1;
         if (subj.evaluationType === 'SCORE' && typeof meta.scoreValue === 'number') {
@@ -905,34 +955,45 @@ export function buildStudentFullTranscript(
         ? roundHalfUp1(scoreVals.reduce((a, b) => a + b, 0) / scoreVals.length)
         : null;
 
-    if (passVals.some((p) => p === 'CHUA_DAT') || scoreVals.some((v) => v < 3.5)) {
+    const passFailNotMetCount = passVals.filter((p) => p === 'CHUA_DAT').length;
+
+    // Điều 9, Thông tư 22/2021/TT-BGDĐT:
+    // - Mức Tốt: tất cả môn ĐG bằng nhận xét đều Đạt; tất cả môn ĐG bằng điểm >= 6.5; ít nhất 6 môn >= 8.0
+    // - Mức Khá: tất cả môn ĐG bằng nhận xét đều Đạt; tất cả môn ĐG bằng điểm >= 5.0; ít nhất 6 môn >= 6.5
+    // - Mức Đạt: có tối đa 1 môn ĐG bằng nhận xét Chưa đạt; ít nhất 6 môn điểm >= 5.0 và không môn nào < 3.5
+    // - Mức Chưa đạt: các trường hợp còn lại
+    if (passFailNotMetCount > 1 || scoreVals.some((v) => v < 3.5)) {
       return { avgAll, rating: 'Chưa đạt' };
     }
+
     if (scoreVals.length >= 3) {
-      const allAbove65 = scoreVals.every((v) => v >= 6.5);
-      const countAbove80 = scoreVals.filter((v) => v >= 8.0).length;
-      if (allAbove65 && countAbove80 >= Math.min(6, scoreVals.length)) {
-        return { avgAll, rating: 'Tốt' };
-      }
-      const allAbove50 = scoreVals.every((v) => v >= 5.0);
-      const countAbove65 = scoreVals.filter((v) => v >= 6.5).length;
-      if (allAbove50 && countAbove65 >= Math.min(6, scoreVals.length)) {
-        return { avgAll, rating: 'Khá' };
+      const minRequiredSubjectCount = Math.min(6, scoreVals.length);
+      if (passFailNotMetCount === 0) {
+        const allAbove65 = scoreVals.every((v) => v >= 6.5);
+        const countAbove80 = scoreVals.filter((v) => v >= 8.0).length;
+        if (allAbove65 && countAbove80 >= minRequiredSubjectCount) {
+          return { avgAll, rating: 'Tốt' };
+        }
+        const allAbove50 = scoreVals.every((v) => v >= 5.0);
+        const countAbove65 = scoreVals.filter((v) => v >= 6.5).length;
+        if (allAbove50 && countAbove65 >= minRequiredSubjectCount) {
+          return { avgAll, rating: 'Khá' };
+        }
       }
       const countAbove50 = scoreVals.filter((v) => v >= 5.0).length;
-      if (countAbove50 >= Math.min(6, scoreVals.length)) {
+      if (countAbove50 >= minRequiredSubjectCount) {
         return { avgAll, rating: 'Đạt' };
       }
       return { avgAll, rating: 'Chưa đạt' };
     }
 
     if (avgAll !== null) {
-      if (avgAll >= 8.0) return { avgAll, rating: 'Tốt' };
-      if (avgAll >= 6.5) return { avgAll, rating: 'Khá' };
+      if (passFailNotMetCount === 0 && avgAll >= 8.0) return { avgAll, rating: 'Tốt' };
+      if (passFailNotMetCount === 0 && avgAll >= 6.5) return { avgAll, rating: 'Khá' };
       if (avgAll >= 5.0) return { avgAll, rating: 'Đạt' };
       return { avgAll, rating: 'Chưa đạt' };
     }
-    return { avgAll, rating: 'Đạt' };
+    return { avgAll, rating: passFailNotMetCount === 0 ? 'Đạt' : 'Chưa đạt' };
   }
 
   const pHk1 = classifyPeriod('hk1');
@@ -1004,7 +1065,8 @@ export function buildBatchUpsertItemsForRow(
     passStatus: GdptPassStatus | null,
     label: string,
   ) => {
-    const id = `gdpt::${academicYear}::${student.id}::${row.subjectCode}::HK${row.semester}::${scoreType}_${txIndex}`;
+    // Firestore-safe ID strictly matching ^[a-zA-Z0-9_-]+$
+    const id = `gdpt_${sanitizeIdPart(academicYear)}_${sanitizeIdPart(student.id)}_${sanitizeIdPart(row.subjectCode)}_HK${row.semester}_${scoreType}_${txIndex}`;
     const isEmpty =
       subj.evaluationType === 'SCORE'
         ? scoreValue === null || scoreValue === undefined || Number.isNaN(scoreValue)
@@ -1031,6 +1093,7 @@ export function buildBatchUpsertItemsForRow(
           ? 10
           : 0;
 
+    // Keep strengths[0] strictly under 200 chars (Firestore rule ceiling); full comment lives in aiSummary
     const meta: EmbeddedGdptMeta = {
       _gdpt2018: true,
       kind: 'SCORE_ENTRY',
@@ -1041,9 +1104,7 @@ export function buildBatchUpsertItemsForRow(
       txIndex,
       weight,
       evaluationType: subj.evaluationType,
-      scoreValue: subj.evaluationType === 'SCORE' ? cleanScore : null,
-      passStatus: subj.evaluationType === 'PASS_FAIL' ? passStatus : null,
-      teacherComment: row.teacherComment?.trim() || undefined,
+      ...(subj.evaluationType === 'SCORE' ? { scoreValue: cleanScore } : { passStatus }),
     };
 
     const summaryPrefix = `[HK${row.semester} · ${label} · HS${weight}]`;
@@ -1114,7 +1175,7 @@ export function buildEnrollmentConfigUpsertItem(
   student: Student,
   config: GdptStudentEnrollmentConfig,
 ): GdptBatchUpsertItem {
-  const id = `gdpt-cfg::${config.academicYear}::${student.id}`;
+  const id = `gdpt-cfg_${sanitizeIdPart(config.academicYear)}_${sanitizeIdPart(student.id)}`;
   const meta: EmbeddedGdptMeta = {
     _gdpt2018: true,
     kind: 'ENROLLMENT_CONFIG',

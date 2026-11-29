@@ -2752,6 +2752,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
               slots={personalSlots}
               specialBlocks={workspace.timetableSpecialBlocks || []}
               student={personalPerspective === 'STUDENT' ? selectedStudent : undefined}
+              scores={workspace.scores}
               title={
                 personalPerspective === 'STUDENT' && selectedStudent
                   ? `Thời khóa biểu cá nhân — ${selectedStudent.fullName} (${selectedStudent.centerClass})`

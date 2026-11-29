@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type {
   DayOfWeek,
+  ScoreRecord,
   SessionPeriod,
   ShiftCode,
   SiteConfig,
@@ -36,6 +37,7 @@ interface ParentTimetableViewProps {
   specialBlocks?: TimetableSpecialBlock[];
   classFilter?: string;
   student?: Student;
+  scores?: ScoreRecord[];
   title?: string;
   subtitle?: string;
   siteConfig?: Partial<SiteConfig>;
@@ -161,6 +163,7 @@ export const ParentTimetableView: React.FC<ParentTimetableViewProps> = ({
   specialBlocks = [],
   classFilter,
   student,
+  scores,
   title = 'Thời khóa biểu học tập cá nhân',
   subtitle,
   siteConfig,
@@ -308,7 +311,10 @@ export const ParentTimetableView: React.FC<ParentTimetableViewProps> = ({
       )}
 
       {viewMode === 'GDPT_SCORES' ? (
-        <Gdpt2018FrontendTranscriptLookup workspaceStudents={student ? [student] : []} />
+        <Gdpt2018FrontendTranscriptLookup
+          workspaceStudents={student ? [student] : []}
+          workspaceScores={scores}
+        />
       ) : slots.length === 0 && activeSpecialBlocks.length === 0 ? (
         <div className="py-10 text-center text-sm text-slate-500 border border-dashed border-slate-200 rounded-xl">
           {emptyMessage}

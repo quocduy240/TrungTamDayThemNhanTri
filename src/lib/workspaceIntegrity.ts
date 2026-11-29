@@ -444,7 +444,12 @@ export function cascadeSyncTeacherUpdate(
 
   let updatedStudents = 0;
   const teacherClassKeys = new Set(
-    (teacher.assignedClasses || []).map((c) => normalizeLookupKey(c)),
+    db.timetable
+      .filter((sl) => sl.teacherId === teacher.id && sl.centerClass)
+      .map((sl) => normalizeLookupKey(sl.centerClass)),
+  );
+  const teacherGradeSet = new Set(
+    Array.isArray(teacher.teachableGrades) ? teacher.teachableGrades : [],
   );
   for (const st of db.students) {
     const matchesById = st.homeroomTeacherId === teacher.id;
@@ -452,7 +457,9 @@ export function cascadeSyncTeacherUpdate(
       !st.homeroomTeacherId && prevKeys.has(normalizeLookupKey(st.homeroomTeacher));
     const matchesUnassigned =
       (!st.homeroomTeacherId || !db.teachers.some((t) => t.id === st.homeroomTeacherId)) &&
-      (teacherClassKeys.has(normalizeLookupKey(st.centerClass)) || db.teachers.length === 1);
+      (teacherClassKeys.has(normalizeLookupKey(st.centerClass)) ||
+        (teacherGradeSet.size > 0 && teacherGradeSet.has(st.grade) && db.teachers.length === 1) ||
+        db.teachers.length === 1);
     if (matchesById || matchesByOldName || matchesUnassigned) {
       if (st.homeroomTeacherId !== teacher.id || st.homeroomTeacher !== displayName) {
         st.homeroomTeacherId = teacher.id;
@@ -522,12 +529,21 @@ export function cascadeSyncStudentUpdate(
   student: Student,
 ): { updatedScores: number; updatedAttendance: number; updatedTuition: number } {
   // Resolve canonical homeroomTeacherId and roomId dynamically without legacy mockdata fallbacks
-  const findFallbackTeacher = () =>
-    db.teachers.find((item) =>
-      (item.assignedClasses || []).some(
-        (c) => normalizeLookupKey(c) === normalizeLookupKey(student.centerClass),
-      ),
-    ) || db.teachers[0];
+  const findFallbackTeacher = () => {
+    const targetClassKey = normalizeLookupKey(student.centerClass);
+    const slotMatch = db.timetable.find(
+      (sl) => sl.teacherId && normalizeLookupKey(sl.centerClass) === targetClassKey,
+    );
+    if (slotMatch) {
+      const bySlot = db.teachers.find((item) => item.id === slotMatch.teacherId);
+      if (bySlot) return bySlot;
+    }
+    return (
+      db.teachers.find(
+        (item) => Array.isArray(item.teachableGrades) && item.teachableGrades.includes(student.grade),
+      ) || db.teachers[0]
+    );
+  };
 
   if (!student.homeroomTeacherId && student.homeroomTeacher) {
     const key = normalizeLookupKey(student.homeroomTeacher);

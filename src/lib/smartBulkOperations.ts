@@ -448,35 +448,51 @@ export function bulkImportScores(
 
   for (const row of rows.slice(0, 1200)) {
     const explicitId = typeof row.id === 'string' ? row.id.trim() : '';
-    const isGdptRow = explicitId.startsWith('gdpt::') || explicitId.startsWith('gdpt-cfg::');
+    const isGdptRow =
+      explicitId.startsWith('gdpt_') ||
+      explicitId.startsWith('gdpt-cfg_') ||
+      explicitId.startsWith('gdpt::') ||
+      explicitId.startsWith('gdpt-cfg::');
 
     if (isGdptRow) {
-      if (row.delete === true) {
-        db.scores = db.scores.filter((s) => s.id !== explicitId);
-        continue;
-      }
       const studentId = String(row.studentId || '').trim();
       const student = db.students.find((s) => s.id === studentId);
       if (!student) continue;
 
+      if (row.delete === true) {
+        // Strict ownership check: only delete records explicitly belonging to the target studentId
+        db.scores = db.scores.filter(
+          (s) => !(s.id === explicitId && s.studentId === student.id),
+        );
+        continue;
+      }
+
       const numericScore = Math.max(0, Math.min(10, Number(row.score) || 0));
+      const sanitizedStrengths = Array.isArray(row.strengths)
+        ? row.strengths
+            .slice(0, 10)
+            .map((v) => String(v || '').slice(0, 600))
+            .filter(Boolean)
+        : undefined;
       const record: ScoreRecord = {
-        id: explicitId,
+        id: explicitId.slice(0, 128),
         studentId: student.id,
         studentName: student.fullName,
         centerClass: student.centerClass,
-        subject: String(row.subject || 'Toán').trim(),
+        subject: String(row.subject || 'Toán').trim().slice(0, 80),
         examType: normalizeExamType(row.examType),
         score: Math.round(numericScore * 10) / 10,
         maxScore: 10,
-        date: String(row.date || '').trim() || today,
+        date: String(row.date || '').trim().slice(0, 30) || today,
         school: student.school,
         source: actorRole === 'STUDENT' || actorRole === 'PARENT' ? 'SELF_ENTRY' : 'TEACHER',
         verified: actorRole !== 'STUDENT' && actorRole !== 'PARENT',
-        aiSummary: String(row.aiSummary || '').trim() || undefined,
-        strengths: Array.isArray(row.strengths) ? row.strengths.map(String) : undefined,
+        aiSummary: String(row.aiSummary || '').trim().slice(0, 500) || undefined,
+        strengths: sanitizedStrengths,
       };
-      const existingIdx = db.scores.findIndex((s) => s.id === explicitId);
+      const existingIdx = db.scores.findIndex(
+        (s) => s.id === record.id && s.studentId === student.id,
+      );
       if (existingIdx >= 0) {
         db.scores[existingIdx] = record;
       } else {
@@ -734,15 +750,12 @@ export function findStudentByQrTokenOrCode(db: DatabaseState, tokenOrCode: strin
   const key = String(tokenOrCode || '').trim();
   if (!key) return undefined;
   const upper = key.toUpperCase();
-  const normPhone = normalizePhoneVN(key);
-  const normName = normalizeVn(key);
+  // Strict exact match ONLY on qrToken, student code, or parentLinkCode (prevents public name/phone enumeration)
   return db.students.find(
     (s) =>
       (s.qrToken && s.qrToken === key) ||
       s.code.trim().toUpperCase() === upper ||
-      (s.parentLinkCode && s.parentLinkCode.trim().toUpperCase() === upper) ||
-      (normPhone.length >= 8 && normalizePhoneVN(s.parentPhone) === normPhone) ||
-      (normName.length >= 3 && normalizeVn(s.fullName).includes(normName)),
+      (s.parentLinkCode && s.parentLinkCode.trim().toUpperCase() === upper),
   );
 }
 

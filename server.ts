@@ -623,7 +623,8 @@ app.post('/api/v1/auth/student-login', (req, res) => {
     });
     saveDb(db);
     const token = signSessionToken(studentUser);
-    res.json({ token, user: studentUser, student });
+    const { accessPin: _omitPin, ...safeStudent } = student;
+    res.json({ token, user: studentUser, student: safeStudent });
     return;
   }
 
@@ -703,7 +704,8 @@ app.post('/api/v1/auth/student-login', (req, res) => {
     });
     saveDb(db);
     const token = signSessionToken(studentUser);
-    res.json({ token, user: studentUser, student: chosen });
+    const { accessPin: _omitPin, ...safeStudent } = chosen;
+    res.json({ token, user: studentUser, student: safeStudent });
     return;
   }
 
@@ -4246,6 +4248,93 @@ app.post('/api/v1/qr/:token/unlock', (req, res) => {
     unlocked: true,
     bundle: buildUnlockedQrStudentData(db, student),
   });
+});
+
+// Secure 2FA Public GDPT 2018 Transcript Lookup (requires exact studentCode + parent phone last 4 digits or PIN; never leaks full workspace or accessPin)
+app.post('/api/v1/public/transcript-lookup', (req: AuthedRequest, res) => {
+  const clientIp = req.ip || 'local';
+  if (isRateLimited(clientIp, 'public-transcript', 12, 5 * 60_000)) {
+    res.status(429).json({ error: 'Bạn tra cứu bảng điểm quá nhiều lần. Vui lòng thử lại sau 5 phút.' });
+    return;
+  }
+  const query = String(req.body?.studentCode || req.body?.query || '').trim();
+  const verifySecret = String(req.body?.verifySecret || req.body?.phoneLast4 || req.body?.pin || '').trim();
+  if (query.length < 3) {
+    res.status(400).json({ error: 'Vui lòng nhập Mã số học sinh hợp lệ (VD: NT26-6A1-001).' });
+    return;
+  }
+
+  const db = loadDb();
+  const isStaff = Boolean(
+    req.user && ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(req.user.role),
+  );
+
+  let student = findStudentByQrTokenOrCode(db, query);
+  if (!student && isStaff) {
+    const qLower = query.toLowerCase();
+    const normPhone = normalizePhoneVN(query);
+    student = db.students.find(
+      (s) =>
+        s.fullName.toLowerCase().includes(qLower) ||
+        (normPhone.length >= 8 && studentMatchesPhone(s, normPhone)),
+    );
+  }
+
+  if (!student || student.accessStatus === 'LOCKED') {
+    res.status(404).json({
+      error: 'Không tìm thấy hồ sơ học sinh khớp với Mã HS đã nhập hoặc hồ sơ đang tạm khóa.',
+    });
+    return;
+  }
+
+  if (!isStaff) {
+    const cleanDigits = verifySecret.replace(/\D/g, '');
+    const p1 = normalizePhoneVN(student.parentPhone);
+    const p2 = normalizePhoneVN(student.parentSecondaryPhone);
+    const p3 = normalizePhoneVN(student.parentZalo);
+    const pinMatch =
+      typeof student.accessPin === 'string' &&
+      student.accessPin.trim().length >= 4 &&
+      verifySecret.length >= 4 &&
+      timingSafeStringEqual(student.accessPin.trim().toUpperCase(), verifySecret.toUpperCase());
+    const phoneLast4Match =
+      cleanDigits.length === 4 &&
+      ((p1.length >= 4 && p1.endsWith(cleanDigits)) ||
+        (p2.length >= 4 && p2.endsWith(cleanDigits)) ||
+        (p3.length >= 4 && p3.endsWith(cleanDigits)));
+
+    if (!pinMatch && !phoneLast4Match) {
+      res.status(401).json({
+        error: 'Để bảo vệ thông tin học sinh, vui lòng nhập đúng 4 số cuối SĐT Phụ huynh hoặc Mã PIN gia đình.',
+        requiresVerification: true,
+      });
+      return;
+    }
+  }
+
+  const safeStudent: Student = {
+    id: student.id,
+    code: student.code,
+    fullName: student.fullName,
+    grade: student.grade,
+    level: student.level,
+    centerClass: student.centerClass,
+    schoolClass: student.schoolClass || '',
+    school: student.school,
+    homeroomTeacher: student.homeroomTeacher,
+    room: student.room,
+    parentName: '',
+    parentPhone: '',
+    parentZalo: '',
+    packageType: student.packageType,
+    hasBoarding: false,
+    hasShuttle: false,
+    annualPrepaid: false,
+    enrolledSubjects: student.enrolledSubjects,
+    status: student.status,
+  };
+  const scores = db.scores.filter((sc) => sc.studentId === student!.id);
+  res.json({ student: safeStudent, scores });
 });
 
 // Teacher / Manager / Admin 1-Tap QR Attendance Check-in
