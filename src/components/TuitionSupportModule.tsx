@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { neutralizeSpreadsheetCell } from '../lib/securityGuards';
 import {
   BellRing,
   Calculator,
@@ -338,8 +339,8 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
     const XLSX = await import('xlsx');
     const sheetRows = payrollSummary.rows.map((r, idx) => ({
       STT: idx + 1,
-      'Họ tên Giáo viên': r.teacherName,
-      'Tên TKB': r.shortName,
+      'Họ tên Giáo viên': neutralizeSpreadsheetCell(r.teacherName),
+      'Tên TKB': neutralizeSpreadsheetCell(r.shortName),
       'Phân nhóm': r.teacherGroup === 'TUTOR_REVIEW' ? 'GV Trả bài' : 'GV Bộ môn',
       'Ca chính/tuần': r.mainSlotsPerWeek,
       'Ca trả bài/tuần': r.tutorSlotsPerWeek,

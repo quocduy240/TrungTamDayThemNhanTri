@@ -1,4 +1,5 @@
 import type { SmartImportEntityType } from '../types';
+import { neutralizeSpreadsheetCell } from './securityGuards';
 
 const MAX_SPREADSHEET_BYTES = 10 * 1024 * 1024; // 10 MB safety ceiling
 const MAX_DOCX_BYTES = 12 * 1024 * 1024; // 12 MB safety ceiling
@@ -324,7 +325,13 @@ export async function parseExcelOrCsvFile(
   }
   const XLSX = await import('xlsx');
   const buf = await file.arrayBuffer();
-  const workbook = XLSX.read(buf, { type: 'array', sheetRows: MAX_PARSED_ROWS + 15 });
+  const workbook = XLSX.read(buf, {
+    type: 'array',
+    sheetRows: MAX_PARSED_ROWS + 15,
+    cellFormula: false,
+    cellHTML: false,
+    cellStyles: false,
+  });
   const sheetNames = workbook.SheetNames.slice(0, 20);
   if (sheetNames.length === 0) {
     throw new Error('File bảng tính không có sheet dữ liệu nào.');
@@ -518,7 +525,7 @@ export async function downloadOfficialExcelTemplate(entityType: SmartImportEntit
   const schema = ENTITY_FIELD_SCHEMAS[entityType];
   const sampleRow: Record<string, string> = {};
   schema.forEach((f) => {
-    sampleRow[f.label] = f.example;
+    sampleRow[f.label] = neutralizeSpreadsheetCell(f.example);
   });
 
   const ws = XLSX.utils.json_to_sheet([sampleRow]);

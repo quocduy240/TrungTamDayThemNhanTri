@@ -45,6 +45,11 @@ import {
   sanitizeSubjectCatalog,
 } from './src/lib/subjectCatalog.ts';
 import {
+  safePublicErrorMessage,
+  sanitizeJsonPayload,
+  SlidingWindowRateLimiter,
+} from './src/lib/securityGuards.ts';
+import {
   buildUnlockedQrStudentData,
   bulkImportScores,
   bulkUpsertStudents,
@@ -208,6 +213,7 @@ app.use((req, res, next) => {
   res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
   res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   if (req.path.startsWith('/api/')) {
+    res.setHeader('Cache-Control', 'no-store');
     const origJson = res.json.bind(res);
     res.json = ((body: unknown) => {
       try {
@@ -222,27 +228,18 @@ app.use((req, res, next) => {
   next();
 });
 app.use(express.json({ limit: '12mb' }));
+app.use((req, _res, next) => {
+  if (req.body && typeof req.body === 'object') {
+    req.body = sanitizeJsonPayload(req.body);
+  }
+  next();
+});
 app.use(extractAuth);
 
-// Lightweight sliding-window rate limiter with bounded eviction to prevent unbounded memory growth
-const rateBuckets = new Map<string, { timestamps: number[]; expiresAt: number }>();
+// Shared sliding-window rate limiter with bounded eviction
+const serverRateLimiter = new SlidingWindowRateLimiter(600);
 function isRateLimited(ip: string, key: string, maxRequests: number, windowMs: number): boolean {
-  const now = Date.now();
-  if (rateBuckets.size > 500) {
-    for (const [k, entry] of rateBuckets.entries()) {
-      if (entry.expiresAt <= now) rateBuckets.delete(k);
-    }
-  }
-  const bucketKey = `${key}:${ip}`;
-  const entry = rateBuckets.get(bucketKey);
-  const recent = (entry?.timestamps || []).filter((ts) => now - ts < windowMs);
-  if (recent.length >= maxRequests) {
-    rateBuckets.set(bucketKey, { timestamps: recent, expiresAt: now + windowMs });
-    return true;
-  }
-  recent.push(now);
-  rateBuckets.set(bucketKey, { timestamps: recent, expiresAt: now + windowMs });
-  return false;
+  return serverRateLimiter.isLimited(ip, key, maxRequests, windowMs);
 }
 
 function getAllowedStudentIds(user: AuthedRequest['user']): string[] {
@@ -417,6 +414,7 @@ function sanitizeEmailList(raw: unknown): string[] {
 // ============================================================
 
 app.get('/api/v1/bootstrap', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=45');
   const db = loadDb();
   const levelVis = sanitizeLevelVisibility(db.levelVisibility);
   const hasEnvAdminPasscode = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim());
@@ -4263,6 +4261,11 @@ app.post('/api/v1/social/posts/:id/view', (req, res) => {
 // ============================================================
 
 app.post('/api/v1/ai/analyze-test', requireAuth(), async (req, res) => {
+  const clientIp = req.ip || 'local';
+  if (isRateLimited(clientIp, 'ai-analyze-test', 20, 5 * 60_000)) {
+    res.status(429).json({ error: 'Bạn đã gửi quá nhiều yêu cầu phân tích bài kiểm tra. Vui lòng thử lại sau vài phút.' });
+    return;
+  }
   try {
     let base64Data = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64 : '';
     let mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType : 'image/jpeg';
@@ -4287,12 +4290,16 @@ app.post('/api/v1/ai/analyze-test', requireAuth(), async (req, res) => {
     const analysis = await analyzeTestPaperImage(cleanedBase64, mimeType);
     res.json({ analysis });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Lỗi phân tích ảnh bài kiểm tra bằng AI.';
-    res.status(500).json({ error: message });
+    res.status(500).json({ error: safePublicErrorMessage(err, 'Lỗi phân tích ảnh bài kiểm tra bằng AI.') });
   }
 });
 
 app.post('/api/v1/ai/import-students-image', requireAuth(['MANAGER', 'TEACHER']), async (req, res) => {
+  const clientIp = req.ip || 'local';
+  if (isRateLimited(clientIp, 'ai-import-students', 20, 5 * 60_000)) {
+    res.status(429).json({ error: 'Thao tác nhận dạng ảnh danh sách quá nhanh. Vui lòng thử lại sau vài phút.' });
+    return;
+  }
   try {
     let base64Data = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64 : '';
     let mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType : 'image/jpeg';
@@ -4316,8 +4323,7 @@ app.post('/api/v1/ai/import-students-image', requireAuth(['MANAGER', 'TEACHER'])
     const rows = await extractStudentsFromRosterImage(cleanedBase64, mimeType);
     res.json({ rows });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Lỗi nhận dạng danh sách học sinh từ ảnh.';
-    res.status(500).json({ error: message });
+    res.status(500).json({ error: safePublicErrorMessage(err, 'Lỗi nhận dạng danh sách học sinh từ ảnh.') });
   }
 });
 
@@ -4340,8 +4346,7 @@ app.post('/api/v1/ai/consult', async (req, res) => {
     const answer = await askNhanTriAdvisor(question, contextSummary, language);
     res.json({ answer });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Không thể kết nối trợ lý AI ngay lúc này.';
-    res.status(500).json({ error: message });
+    res.status(500).json({ error: safePublicErrorMessage(err, 'Không thể kết nối trợ lý AI ngay lúc này.') });
   }
 });
 
@@ -4350,6 +4355,11 @@ app.post('/api/v1/ai/consult', async (req, res) => {
 // ============================================================
 
 app.post('/api/v1/ai/smart-extract', requireAuth(['MANAGER', 'TEACHER']), async (req, res) => {
+  const clientIp = req.ip || 'local';
+  if (isRateLimited(clientIp, 'ai-smart-extract', 20, 5 * 60_000)) {
+    res.status(429).json({ error: 'Bạn đang trích xuất tài liệu quá nhanh. Vui lòng thử lại sau vài phút.' });
+    return;
+  }
   try {
     const b = (req.body || {}) as Record<string, unknown>;
     const entityType = String(b.entityType || '').toUpperCase();
@@ -4379,8 +4389,7 @@ app.post('/api/v1/ai/smart-extract', requireAuth(['MANAGER', 'TEACHER']), async 
     });
     res.json({ rows, count: rows.length });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Lỗi AI trích xuất tài liệu đa phương thức.';
-    res.status(500).json({ error: message });
+    res.status(500).json({ error: safePublicErrorMessage(err, 'Lỗi AI trích xuất tài liệu đa phương thức.') });
   }
 });
 
@@ -4976,6 +4985,7 @@ app.post('/api/v1/timetable/dispatch-personal', requireAuth(['MANAGER']), async 
             const hookRes = await fetch(webhookUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
+              redirect: 'manual',
               signal: AbortSignal.timeout(5000),
               body: JSON.stringify({
                 type: 'PERSONAL_TIMETABLE_DISPATCH',
@@ -5567,6 +5577,11 @@ app.post('/api/v1/tuition/reconcile-statement', requireAuth(['ADMIN']), (req: Au
 });
 
 app.post('/api/v1/webhooks/bank-transfer', (req, res) => {
+  const clientIp = req.ip || 'local';
+  if (isRateLimited(clientIp, 'bank-webhook', 30, 5 * 60_000)) {
+    res.status(429).json({ error: 'Webhook nhận quá nhiều yêu cầu liên tiếp. Vui lòng thử lại sau.' });
+    return;
+  }
   const configuredSecret = (process.env.BANK_WEBHOOK_SECRET || '').trim();
   if (!configuredSecret) {
     res.status(503).json({

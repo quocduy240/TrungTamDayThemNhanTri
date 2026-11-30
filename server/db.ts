@@ -229,9 +229,18 @@ export function saveDb(state: DatabaseState, expectedVersion?: number): number {
   state.stateVersion = currentVersion + 1;
   memoryDb = state;
   ensureDataDir();
-  const tmpFile = `${DB_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(state, null, 2), 'utf8');
-  fs.renameSync(tmpFile, DB_FILE);
+  const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmpFile, JSON.stringify(state, null, 2), 'utf8');
+    fs.renameSync(tmpFile, DB_FILE);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+    } catch {
+      // ignore cleanup failure
+    }
+    throw err;
+  }
   return state.stateVersion;
 }
 

@@ -14,33 +14,10 @@ import type {
   UserNotificationPreference,
 } from '../types.ts';
 
+import { validateOutboundWebhookUrl } from './securityGuards.ts';
+
 export function validateWebhookUrl(raw?: string): { ok: true; url?: string } | { ok: false; error: string } {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return { ok: true, url: '' };
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:') {
-      return { ok: false, error: 'Webhook URL bắt buộc sử dụng giao thức HTTPS.' };
-    }
-    const host = parsed.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '0.0.0.0' ||
-      host === '::1' ||
-      host.startsWith('10.') ||
-      host.startsWith('192.168.') ||
-      host.startsWith('169.254.') ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-      host.endsWith('.internal') ||
-      host.endsWith('.local')
-    ) {
-      return { ok: false, error: 'Webhook URL không được trỏ tới địa chỉ nội bộ (SSRF protection).' };
-    }
-    return { ok: true, url: parsed.toString() };
-  } catch {
-    return { ok: false, error: 'Định dạng Webhook URL không hợp lệ.' };
-  }
+  return validateOutboundWebhookUrl(raw);
 }
 
 export function resolvePrefKey(user: AuthUser): string {
@@ -136,6 +113,7 @@ async function postWebhookSafely(
     const res = await fetch(checked.url, {
       method: 'POST',
       headers,
+      redirect: 'manual',
       body: JSON.stringify(payload),
       signal: controller.signal,
     });

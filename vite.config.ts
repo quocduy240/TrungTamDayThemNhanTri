@@ -117,30 +117,46 @@ export default defineConfig(() => {
       },
     },
     build: {
-      rollupOptions: {
+      rolldownOptions: {
         output: {
-          manualChunks(id) {
-            if (id.includes('node_modules/firebase') || id.includes('node_modules/@firebase')) {
-              return 'vendor-firebase';
-            }
-            if (id.includes('node_modules/recharts') || id.includes('node_modules/d3-')) {
-              return 'vendor-recharts';
-            }
-            if (id.includes('node_modules/xlsx')) {
-              return 'vendor-xlsx';
-            }
-            if (id.includes('node_modules/mammoth') || id.includes('node_modules/jszip')) {
-              return 'vendor-mammoth';
-            }
-            if (id.includes('node_modules/qrcode') || id.includes('node_modules/jsqr')) {
-              return 'vendor-qr';
-            }
-            if (id.includes('node_modules/lucide-react')) {
-              return 'vendor-lucide';
-            }
-            if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) {
-              return 'vendor-react';
-            }
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-firebase',
+                test: /node_modules[\\/](?:@firebase|firebase)/,
+                priority: 30,
+              },
+              {
+                name: 'vendor-recharts',
+                test: /node_modules[\\/](?:recharts|d3-)/,
+                priority: 25,
+              },
+              {
+                name: 'vendor-xlsx',
+                test: /node_modules[\\/]xlsx/,
+                priority: 25,
+              },
+              {
+                name: 'vendor-mammoth',
+                test: /node_modules[\\/](?:mammoth|jszip)/,
+                priority: 25,
+              },
+              {
+                name: 'vendor-qr',
+                test: /node_modules[\\/](?:qrcode|jsqr)/,
+                priority: 25,
+              },
+              {
+                name: 'vendor-lucide',
+                test: /node_modules[\\/]lucide-react/,
+                priority: 20,
+              },
+              {
+                name: 'vendor-react',
+                test: /node_modules[\\/](?:react|react-dom|scheduler)/,
+                priority: 15,
+              },
+            ],
           },
         },
       },

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { ScoreRecord, Student } from '../types';
 import { apiRequest, isApiConflictError, type WorkspacePayload } from '../lib/api';
+import { neutralizeSpreadsheetCell } from '../lib/securityGuards';
 import {
   buildBatchUpsertItemsForRow,
   buildEnrollmentConfigUpsertItem,
@@ -364,9 +365,9 @@ export const Gdpt2018BackendScorebookPanel: React.FC<Gdpt2018BackendScorebookPan
         const summary = row ? calculateSemesterSummary(row) : null;
         const base: Record<string, string | number> = {
           STT: idx + 1,
-          'Mã HS': st.code,
-          'Họ và tên': st.fullName,
-          'Lớp TT': st.centerClass,
+          'Mã HS': neutralizeSpreadsheetCell(st.code),
+          'Họ và tên': neutralizeSpreadsheetCell(st.fullName),
+          'Lớp TT': neutralizeSpreadsheetCell(st.centerClass),
         };
         if (isScore) {
           for (let i = 0; i < activeCurriculumItem.requiredTxCount; i++) {
@@ -396,7 +397,7 @@ export const Gdpt2018BackendScorebookPanel: React.FC<Gdpt2018BackendScorebookPan
                 ? 'Chưa đạt'
                 : '';
         }
-        base['Nhận xét giáo viên'] = row?.teacherComment || '';
+        base['Nhận xét giáo viên'] = neutralizeSpreadsheetCell(row?.teacherComment || '');
         return base;
       });
 

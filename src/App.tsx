@@ -1,33 +1,11 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
-  Bell,
   BellRing,
-  BookOpen,
-  Calendar,
   Check,
-  ChevronDown,
   DoorOpen,
-  ExternalLink,
-  FileBarChart2,
-  GraduationCap,
-  Home,
-  Layers,
-  LayoutDashboard,
   LogIn,
-  LogOut,
-  Menu,
-  MessageSquare,
-  Pencil,
-  Plus,
-  Settings,
   ShieldCheck,
-  Tv,
-  Upload,
-  UserCheck,
-  Users,
-  Wallet,
-  Wand2,
   X,
 } from 'lucide-react';
 import type {
@@ -84,7 +62,7 @@ import {
 import { buildWorkspaceIndexes } from './lib/workspaceIntegrity';
 import { FrontendPortal } from './components/FrontendPortal';
 import { LevelVisibilityControl } from './components/LevelVisibilityControl';
-import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallPrompt';
+import { OfflineIndicator } from './components/PWAInstallPrompt';
 import type { StudentLoginResult } from './components/PortalAuthGates';
 import {
   ContextualReloginModal,
@@ -94,7 +72,14 @@ import type {
   CrossNavIntent,
   QuickDrawerTarget,
 } from './components/EntityQuickDrawer';
+import type { CmsTab, QuickEntryAction } from './components/CmsNavigationShell';
 import { computeQuickClassSnapshot, formatCountdownSeconds } from './lib/quickClassEngine';
+
+const CmsNavigationShell = lazy(() =>
+  import('./components/CmsNavigationShell').then((m) => ({
+    default: m.CmsNavigationShell,
+  })),
+);
 
 const NotificationPrefsModal = lazy(() =>
   import('./components/NotificationPrefsModal').then((m) => ({
@@ -179,20 +164,6 @@ const PublicReceiptVerifyView = lazy(() =>
   })),
 );
 
-type CmsTab =
-  | 'overview'
-  | 'operations'
-  | 'teacher-portal'
-  | 'system'
-  | 'social'
-  | 'timetable'
-  | 'teachers'
-  | 'students'
-  | 'scores'
-  | 'exams'
-  | 'tuition'
-  | 'support';
-
 export default function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
   const [bootstrapError, setBootstrapError] = useState('');
@@ -268,9 +239,7 @@ export default function App() {
     shiftLabel?: string;
   } | null>(null);
 
-  // Global Quick Data-Entry Menu (+ Nhập liệu nhanh) across all Backend screens
-  const [quickEntryOpen, setQuickEntryOpen] = useState(false);
-  const quickEntryRef = useRef<HTMLDivElement | null>(null);
+  // Global Quick Data-Entry Action Triggers (+ Nhập liệu nhanh) across all Backend screens
   const [studentQuickAction, setStudentQuickAction] = useState<{
     nonce: number;
     type: 'CREATE' | 'IMPORT';
@@ -284,23 +253,11 @@ export default function App() {
     type: 'CREATE_MAIN' | 'SPLIT_REVIEW' | 'IMPORT' | 'AUTO_SCHEDULE';
   } | null>(null);
 
-  useEffect(() => {
-    if (!quickEntryOpen) return;
-    const onOutsideClick = (e: MouseEvent) => {
-      if (quickEntryRef.current && !quickEntryRef.current.contains(e.target as Node)) {
-        setQuickEntryOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onOutsideClick);
-    return () => document.removeEventListener('mousedown', onOutsideClick);
-  }, [quickEntryOpen]);
-
-  // Notifications, Preferences, Attendance Preset, Level Visibility Modal & Mobile Drawer
+  // Notifications, Preferences, Attendance Preset & Level Visibility Modal
   const [showNotifDrawer, setShowNotifDrawer] = useState(false);
   const [showNotifPrefsModal, setShowNotifPrefsModal] = useState(false);
   const [showLevelVisModal, setShowLevelVisModal] = useState(false);
   const [levelVisBusy, setLevelVisBusy] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [attendancePreset, setAttendancePreset] = useState<{
     centerClass?: string;
     shiftLabel?: string;
@@ -1087,272 +1044,11 @@ export default function App() {
     isAdminOrSuper(activeRole) || activeRole === 'MANAGER' || activeRole === 'TEACHER';
   const showTuitionNav =
     canManageFinance(activeRole) || activeRole === 'PARENT' || activeRole === 'STUDENT';
-
   const showTeacherPortalNav =
     activeRole === 'TEACHER' || activeRole === 'MANAGER' || isAdminOrSuper(activeRole);
-  const canQuickEntry = isTimetableManager(activeRole);
 
-  interface HubChildTab {
-    id: CmsTab;
-    label: string;
-    shortLabel: string;
-    icon: React.ReactNode;
-    count?: number;
-  }
-  interface NavHub {
-    id: string;
-    defaultTab: CmsTab;
-    label: string;
-    shortLabel: string;
-    icon: React.ReactNode;
-    badgeCount?: number;
-    children: HubChildTab[];
-  }
-
-  const totalStudentsCount = workspace?.students.length ?? 0;
-  const totalTeachersCount = workspace?.teachers.length ?? 0;
-  const pendingLeavesCount =
-    workspace?.teacherLeaves.filter((l) => l.status === 'PENDING').length ?? 0;
-  const openTicketsCount =
-    workspace?.tickets.filter((t) => t.status === 'OPEN').length ?? 0;
-
-  const opsChildren: HubChildTab[] = [
-    {
-      id: 'overview',
-      label: lang === 'vi' ? 'Tổng quan & Phân tích' : 'Analytics Overview',
-      shortLabel: 'Tổng quan',
-      icon: <LayoutDashboard className="w-3.5 h-3.5 shrink-0" />,
-    },
-    {
-      id: 'operations',
-      label: lang === 'vi' ? 'Sổ Liên Lạc & Tự động hóa' : 'Reports & Automation',
-      shortLabel: 'Sổ Liên Lạc',
-      icon: <ShieldCheck className="w-3.5 h-3.5 shrink-0" />,
-    },
-    ...(showTeacherPortalNav && activeRole !== 'TEACHER'
-      ? [
-          {
-            id: 'teacher-portal' as CmsTab,
-            label: lang === 'vi' ? 'Không gian Giáo viên' : 'Teacher Space',
-            shortLabel: 'Cổng GV',
-            icon: <UserCheck className="w-3.5 h-3.5 shrink-0" />,
-          },
-        ]
-      : []),
-  ];
-
-  const directoryChildren: HubChildTab[] = [
-    {
-      id: 'students',
-      label: lang === 'vi' ? 'Học sinh & Điểm danh' : 'Students & Attendance',
-      shortLabel: 'Học sinh',
-      icon: <GraduationCap className="w-3.5 h-3.5 shrink-0" />,
-      count: totalStudentsCount,
-    },
-    ...(showTeachersNav
-      ? [
-          {
-            id: 'teachers' as CmsTab,
-            label: lang === 'vi' ? 'Giáo viên (Bộ môn & Trả bài)' : 'Teachers (2 Groups)',
-            shortLabel: 'Giáo viên',
-            icon: <Users className="w-3.5 h-3.5 shrink-0" />,
-            count: totalTeachersCount,
-          },
-        ]
-      : []),
-  ];
-
-  const academicChildren: HubChildTab[] = [
-    {
-      id: 'scores',
-      label: lang === 'vi' ? 'Học bạ Online & Điểm AI' : 'Report Card & AI Scan',
-      shortLabel: 'Học bạ & Điểm',
-      icon: <FileBarChart2 className="w-3.5 h-3.5 shrink-0" />,
-    },
-    {
-      id: 'exams',
-      label: lang === 'vi' ? 'Thư viện Đề chuẩn' : 'National Exam Bank',
-      shortLabel: 'Đề chuẩn',
-      icon: <BookOpen className="w-3.5 h-3.5 shrink-0" />,
-    },
-  ];
-
-  const adminSystemChildren: HubChildTab[] = [
-    ...(showSocialCmsNav
-      ? [
-          {
-            id: 'social' as CmsTab,
-            label: lang === 'vi' ? 'Bài viết, Banner & Truyền thông' : 'Articles & Social',
-            shortLabel: 'Truyền thông',
-            icon: <Tv className="w-3.5 h-3.5 shrink-0" />,
-          },
-        ]
-      : []),
-    ...(showSystemCmsNav
-      ? [
-          {
-            id: 'system' as CmsTab,
-            label: lang === 'vi' ? 'Cấu hình CMS & Toàn vẹn' : 'Site CMS & Integrity',
-            shortLabel: 'Cấu hình CMS',
-            icon: <Settings className="w-3.5 h-3.5 shrink-0" />,
-          },
-        ]
-      : []),
-    {
-      id: 'support',
-      label: lang === 'vi' ? 'Hỗ trợ 24/7 & Hạ tầng' : '24/7 Support',
-      shortLabel: 'Hỗ trợ 24/7',
-      icon: <MessageSquare className="w-3.5 h-3.5 shrink-0" />,
-      count: openTicketsCount > 0 ? openTicketsCount : undefined,
-    },
-  ];
-
-  const rawNavGroups: {
-    id: string;
-    title: string;
-    hubs: NavHub[];
-  }[] = [
-    {
-      id: 'ops-schedule',
-      title: lang === 'vi' ? '1. Điều hành & Lịch học' : '1. Operations & Schedule',
-      hubs: [
-        ...(activeRole === 'TEACHER'
-          ? [
-              {
-                id: 'hub-my-teacher',
-                defaultTab: 'teacher-portal' as CmsTab,
-                label: lang === 'vi' ? 'Lịch & Hồ sơ của tôi' : 'My Schedule & Profile',
-                shortLabel: 'Của tôi',
-                icon: <UserCheck className="w-4 h-4 shrink-0" />,
-                children: [
-                  {
-                    id: 'teacher-portal' as CmsTab,
-                    label: lang === 'vi' ? 'Lịch & Hồ sơ của tôi' : 'My Schedule & Profile',
-                    shortLabel: 'Của tôi',
-                    icon: <UserCheck className="w-3.5 h-3.5 shrink-0" />,
-                  },
-                ],
-              },
-            ]
-          : []),
-        {
-          id: 'hub-ops',
-          defaultTab: 'overview',
-          label: lang === 'vi' ? 'Tổng quan & Điều hành' : 'Overview & Ops',
-          shortLabel: 'Tổng quan',
-          icon: <LayoutDashboard className="w-4 h-4 shrink-0" />,
-          children: opsChildren,
-        },
-        {
-          id: 'hub-timetable',
-          defaultTab: 'timetable',
-          label: lang === 'vi' ? 'Thời khóa biểu (Chính & Phụ)' : 'Dual Timetables',
-          shortLabel: 'TKB Chính/Phụ',
-          icon: <Calendar className="w-4 h-4 shrink-0" />,
-          badgeCount: pendingLeavesCount > 0 ? pendingLeavesCount : undefined,
-          children: [
-            {
-              id: 'timetable',
-              label: lang === 'vi' ? 'Thời khóa biểu (Chính & Phụ)' : 'Timetable & Rooms',
-              shortLabel: 'TKB',
-              icon: <Calendar className="w-3.5 h-3.5 shrink-0" />,
-            },
-          ],
-        },
-      ],
-    },
-    {
-      id: 'people-academics',
-      title: lang === 'vi' ? '2. Hồ sơ & Đào tạo' : '2. Directory & Academics',
-      hubs: [
-        {
-          id: 'hub-directory',
-          defaultTab: 'students',
-          label:
-            showTeachersNav
-              ? lang === 'vi'
-                ? 'Học sinh & Giáo viên'
-                : 'Students & Teachers'
-              : lang === 'vi'
-                ? 'Học sinh & Điểm danh'
-                : 'Students',
-          shortLabel: showTeachersNav ? 'HS & GV' : 'Học sinh',
-          icon: <GraduationCap className="w-4 h-4 shrink-0" />,
-          children: directoryChildren,
-        },
-        {
-          id: 'hub-academics',
-          defaultTab: 'scores',
-          label: lang === 'vi' ? 'Học bạ, Điểm AI & Đề chuẩn' : 'Scores & Exam Bank',
-          shortLabel: 'Học tập',
-          icon: <FileBarChart2 className="w-4 h-4 shrink-0" />,
-          children: academicChildren,
-        },
-      ],
-    },
-    {
-      id: 'finance-admin',
-      title: lang === 'vi' ? '3. Tài chính & Quản trị' : '3. Finance & Admin',
-      hubs: [
-        ...(showTuitionNav
-          ? [
-              {
-                id: 'hub-tuition',
-                defaultTab: 'tuition' as CmsTab,
-                label: lang === 'vi' ? 'Học phí & Công nợ' : 'Tuition & Billing',
-                shortLabel: 'Học phí',
-                icon: <Wallet className="w-4 h-4 shrink-0" />,
-                children: [
-                  {
-                    id: 'tuition' as CmsTab,
-                    label: lang === 'vi' ? 'Học phí & Công nợ' : 'Tuition & Billing',
-                    shortLabel: 'Học phí',
-                    icon: <Wallet className="w-3.5 h-3.5 shrink-0" />,
-                  },
-                ],
-              },
-            ]
-          : []),
-        {
-          id: 'hub-admin',
-          defaultTab: showSocialCmsNav ? 'social' : showSystemCmsNav ? 'system' : 'support',
-          label:
-            showSocialCmsNav || showSystemCmsNav
-              ? lang === 'vi'
-                ? 'Truyền thông & Hệ thống'
-                : 'Media & System'
-              : lang === 'vi'
-                ? 'Hỗ trợ 24/7'
-                : 'Support 24/7',
-          shortLabel: showSocialCmsNav || showSystemCmsNav ? 'Hệ thống' : 'Hỗ trợ',
-          icon: <Settings className="w-4 h-4 shrink-0" />,
-          badgeCount: openTicketsCount > 0 ? openTicketsCount : undefined,
-          children: adminSystemChildren,
-        },
-      ],
-    },
-  ];
-  const navGroups = rawNavGroups.filter((g) => g.hubs.length > 0);
-  const allNavHubs = navGroups.flatMap((g) => g.hubs);
-  const activeHub =
-    allNavHubs.find((h) => h.children.some((c) => c.id === activeTab)) || allNavHubs[0];
-  const activeChildMeta = activeHub?.children.find((c) => c.id === activeTab);
-  const activeNavLabel = activeChildMeta?.label || activeHub?.label || 'Tổng quan';
-
-  function triggerQuickEntry(
-    action:
-      | 'NEW_STUDENT'
-      | 'NEW_TEACHER'
-      | 'NEW_MAIN_SLOT'
-      | 'SPLIT_REVIEW_GROUPS'
-      | 'AUTO_SCHEDULE'
-      | 'IMPORT_STUDENTS'
-      | 'IMPORT_TEACHERS'
-      | 'IMPORT_TIMETABLE',
-  ) {
+  function triggerQuickEntry(action: QuickEntryAction) {
     const nonce = Date.now();
-    setQuickEntryOpen(false);
-    setMobileMenuOpen(false);
     setViewShell('CMS');
     if (action === 'NEW_STUDENT') {
       setActiveTab('students');
@@ -1470,563 +1166,38 @@ export default function App() {
           authBusy={authBusy}
         />
       ) : (
-        <div className="min-h-screen bg-slate-50 flex">
-          {/* Desktop Sidebar — Sticky full-viewport height so ALL menu items stay visible without clipping */}
-          <aside className="hidden lg:flex w-64 shrink-0 bg-white border-r border-slate-200 flex-col sticky top-0 h-[100dvh]">
-            <div className="h-14 px-4 border-b border-slate-200 flex items-center gap-2.5 shrink-0">
-              <BrandLogo size="sm" />
-              <div className="min-w-0">
-                <p className="text-sm font-extrabold text-blue-950 truncate">Nhân Trí CMS</p>
-                <p className="text-[11px] font-mono-num text-slate-500 truncate">
-                  {siteConfig.domain}
-                </p>
-              </div>
+        <Suspense
+          fallback={
+            <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-xs text-slate-500">
+              Đang mở không gian quản trị Nhân Trí CMS...
             </div>
-
-            <nav
-              aria-label="Menu quản trị Nhân Trí CMS"
-              className="flex-1 min-h-0 overflow-y-auto scroll-touch px-2.5 py-2.5 space-y-3"
-            >
-              {navGroups.map((group) => (
-                <div key={group.id} className="space-y-1">
-                  <p className="px-2.5 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    {group.title}
-                  </p>
-                  {group.hubs.map((hub) => {
-                    const isHubActive = hub.children.some((c) => c.id === activeTab);
-                    const hasSubTabs = hub.children.length > 1;
-                    return (
-                      <div key={hub.id} className="space-y-0.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!isHubActive) setActiveTab(hub.defaultTab);
-                          }}
-                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-[13px] font-semibold transition-colors cursor-pointer ${
-                            isHubActive
-                              ? 'bg-blue-900 text-white shadow-xs'
-                              : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2 min-w-0">
-                            {hub.icon}
-                            <span className="truncate">{hub.label}</span>
-                          </span>
-                          {typeof hub.badgeCount === 'number' && hub.badgeCount > 0 && (
-                            <span
-                              className={`text-[11px] font-bold tabular-nums shrink-0 ${
-                                isHubActive ? 'text-amber-300' : 'text-red-700'
-                              }`}
-                            >
-                              {hub.badgeCount}
-                            </span>
-                          )}
-                        </button>
-                        {isHubActive && hasSubTabs && (
-                          <div className="pl-3.5 pr-1 py-0.5 space-y-0.5">
-                            {hub.children.map((child) => {
-                              const isChildActive = activeTab === child.id;
-                              return (
-                                <button
-                                  key={child.id}
-                                  type="button"
-                                  onClick={() => setActiveTab(child.id)}
-                                  className={`w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-md text-xs transition-colors cursor-pointer ${
-                                    isChildActive
-                                      ? 'bg-blue-50 text-blue-950 font-bold'
-                                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium'
-                                  }`}
-                                >
-                                  <span className="flex items-center gap-1.5 min-w-0">
-                                    {child.icon}
-                                    <span className="truncate">{child.shortLabel}</span>
-                                  </span>
-                                  {typeof child.count === 'number' && (
-                                    <span className="text-[11px] tabular-nums text-slate-500 font-semibold shrink-0">
-                                      {child.count}
-                                    </span>
-                                  )}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-                        {isHubActive && hub.id === 'hub-timetable' && canQuickEntry && (
-                          <div className="pl-3.5 pr-1 py-0.5 space-y-0.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCrossNavPreset({ nonce: Date.now(), timetableSubTab: 'SCHEDULE' })
-                              }
-                              className="w-full flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold text-blue-900 hover:bg-blue-50 cursor-pointer"
-                            >
-                              <Calendar className="w-3 h-3 shrink-0" />
-                              <span className="truncate">TKB Chính · GV Bộ môn</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCrossNavPreset({ nonce: Date.now(), timetableSubTab: 'REVIEW_GRID' })
-                              }
-                              className="w-full flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold text-teal-800 hover:bg-teal-50 cursor-pointer"
-                            >
-                              <Layers className="w-3 h-3 shrink-0" />
-                              <span className="truncate">TKB Phụ · Trả kiểm bài</span>
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
-            </nav>
-
-            <div className="p-3 border-t border-slate-200 space-y-2 shrink-0 bg-slate-50/70">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <div className="min-w-0">
-                  <p className="font-bold text-slate-950 truncate leading-tight">{currentUser.name}</p>
-                  <p className="text-[11px] text-blue-900 font-semibold truncate">
-                    {roleLabel(currentUser.role, lang)}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  title="Đăng xuất"
-                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-red-700 bg-red-50 hover:bg-red-100 rounded-md cursor-pointer shrink-0"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Thoát</span>
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {isAdminOrSuper(currentUser.role) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditMode(true);
-                      setViewShell('FRONTEND');
-                    }}
-                    className="inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 rounded-lg cursor-pointer whitespace-nowrap"
-                  >
-                    <Pencil className="w-3 h-3" />
-                    <span>Sửa 1-Click</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setViewShell('FRONTEND')}
-                  className={`inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg cursor-pointer whitespace-nowrap ${
-                    isAdminOrSuper(currentUser.role) ? '' : 'col-span-2'
-                  }`}
-                >
-                  <Home className="w-3.5 h-3.5" />
-                  <span>Frontend</span>
-                </button>
-              </div>
-              <PWAInstallButton variant="sidebar" />
-            </div>
-          </aside>
-
-          {/* Mobile Drawer Sidebar */}
-          {mobileMenuOpen && (
-            <div className="fixed inset-0 z-50 lg:hidden flex">
-              <div
-                className="fixed inset-0 bg-slate-950/55 backdrop-blur-[1px]"
-                onClick={() => setMobileMenuOpen(false)}
-              />
-              <div className="relative w-[min(20rem,88vw)] bg-white h-[100dvh] flex flex-col justify-between p-4 pb-safe z-10 shadow-2xl">
-                <div className="flex flex-col min-h-0 flex-1">
-                  <div className="flex items-center justify-between pb-3 border-b border-slate-200 shrink-0">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <BrandLogo size="sm" />
-                      <div className="min-w-0">
-                        <span className="font-extrabold text-sm text-blue-950 block truncate">Nhân Trí CMS</span>
-                        <span className="text-[11px] font-semibold text-blue-900 block truncate">
-                          {roleLabel(currentUser.role, lang)}
-                        </span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setMobileMenuOpen(false)}
-                      aria-label="Đóng menu"
-                      className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
-                    >
-                      <X className="w-5 h-5" />
-                    </button>
-                  </div>
-                  <nav className="mt-3 space-y-4 overflow-y-auto scroll-touch flex-1 pr-1">
-                    {navGroups.map((group) => (
-                      <div key={group.id} className="space-y-1">
-                        <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          {group.title}
-                        </p>
-                        {group.hubs.map((hub) => {
-                          const isHubActive = hub.children.some((c) => c.id === activeTab);
-                          return (
-                            <div key={hub.id} className="space-y-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActiveTab(hub.defaultTab);
-                                  setMobileMenuOpen(false);
-                                }}
-                                className={`w-full min-h-[42px] flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-[13px] font-semibold cursor-pointer transition-colors ${
-                                  isHubActive
-                                    ? 'bg-blue-900 text-white'
-                                    : 'text-slate-700 hover:bg-slate-100'
-                                }`}
-                              >
-                                <span className="flex items-center gap-2.5 min-w-0">
-                                  {hub.icon}
-                                  <span className="truncate">{hub.label}</span>
-                                </span>
-                                {typeof hub.badgeCount === 'number' && hub.badgeCount > 0 && (
-                                  <span
-                                    className={`text-[11px] font-bold tabular-nums ${
-                                      isHubActive ? 'text-amber-300' : 'text-red-700'
-                                    }`}
-                                  >
-                                    {hub.badgeCount}
-                                  </span>
-                                )}
-                              </button>
-                              {hub.children.length > 1 && (
-                                <div className="pl-4 space-y-0.5">
-                                  {hub.children.map((child) => (
-                                    <button
-                                      key={child.id}
-                                      type="button"
-                                      onClick={() => {
-                                        setActiveTab(child.id);
-                                        setMobileMenuOpen(false);
-                                      }}
-                                      className={`w-full min-h-[36px] flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer ${
-                                        activeTab === child.id
-                                          ? 'bg-blue-50 text-blue-950 font-bold'
-                                          : 'text-slate-600 hover:bg-slate-100 font-medium'
-                                      }`}
-                                    >
-                                      <span className="flex items-center gap-2 truncate">
-                                        {child.icon}
-                                        <span className="truncate">{child.label}</span>
-                                      </span>
-                                      {typeof child.count === 'number' && (
-                                        <span className="text-[11px] tabular-nums text-slate-500 font-semibold">
-                                          {child.count}
-                                        </span>
-                                      )}
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ))}
-                  </nav>
-                </div>
-                <div className="space-y-2 pt-3 border-t border-slate-200 shrink-0">
-                  <div className="px-1 text-xs">
-                    <p className="font-bold text-slate-950 truncate">{currentUser.name}</p>
-                    <p className="text-[11px] font-mono-num text-slate-500 truncate">{currentUser.email}</p>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {isAdminOrSuper(currentUser.role) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMobileMenuOpen(false);
-                          setEditMode(true);
-                          setViewShell('FRONTEND');
-                        }}
-                        className="min-h-[42px] inline-flex items-center justify-center gap-1 px-2 text-xs font-semibold text-blue-950 bg-blue-50 rounded-lg cursor-pointer"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                        <span>Sửa 1-Click</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileMenuOpen(false);
-                        setViewShell('FRONTEND');
-                      }}
-                      className={`min-h-[42px] inline-flex items-center justify-center gap-1 px-2 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg cursor-pointer ${
-                        isAdminOrSuper(currentUser.role) ? '' : 'col-span-2'
-                      }`}
-                    >
-                      <Home className="w-3.5 h-3.5" />
-                      <span>Frontend</span>
-                    </button>
-                  </div>
-                  <PWAInstallButton variant="sidebar" />
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-red-700 bg-red-50 rounded-lg cursor-pointer"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Đăng xuất</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Main CMS Workspace */}
-          <div className="flex-1 min-w-0 flex flex-col">
-            <header className="h-14 sm:h-16 bg-white/95 backdrop-blur border-b border-slate-200 px-3 sm:px-5 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30">
-              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-                <button
-                  type="button"
-                  onClick={() => setMobileMenuOpen(true)}
-                  aria-label="Mở menu điều hướng"
-                  className="lg:hidden min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer shrink-0"
-                >
-                  <Menu className="w-5 h-5" />
-                </button>
-                <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
-                  <span className="text-slate-400 hidden md:inline font-mono-num">
-                    {siteConfig.domain}
-                  </span>
-                  <span className="text-slate-300 hidden md:inline">/</span>
-                  <span className="font-bold sm:font-semibold text-slate-950 truncate">{activeNavLabel}</span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                {canQuickEntry && (
-                  <div ref={quickEntryRef} className="relative">
-                    <button
-                      type="button"
-                      onClick={() => setQuickEntryOpen((o) => !o)}
-                      aria-expanded={quickEntryOpen}
-                      className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 py-1.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap shadow-xs"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Nhập liệu nhanh</span>
-                      <ChevronDown className="w-3.5 h-3.5 hidden sm:inline" />
-                    </button>
-                    {quickEntryOpen && (
-                      <div className="absolute right-0 mt-1.5 w-72 bg-white border border-slate-200 rounded-xl shadow-xl p-2 z-50 space-y-1">
-                        <p className="px-2.5 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          Tạo mới nhanh (1 chạm)
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => triggerQuickEntry('NEW_STUDENT')}
-                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-800 hover:bg-blue-50 hover:text-blue-950 cursor-pointer text-left"
-                        >
-                          <GraduationCap className="w-4 h-4 text-blue-900 shrink-0" />
-                          <span>+ Thêm Học sinh mới (Tự sinh mã NT26)</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => triggerQuickEntry('NEW_TEACHER')}
-                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-800 hover:bg-blue-50 hover:text-blue-950 cursor-pointer text-left"
-                        >
-                          <Users className="w-4 h-4 text-blue-900 shrink-0" />
-                          <span>+ Thêm Giáo viên (Bộ môn / Trả bài)</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => triggerQuickEntry('NEW_MAIN_SLOT')}
-                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-800 hover:bg-blue-50 hover:text-blue-950 cursor-pointer text-left"
-                        >
-                          <Calendar className="w-4 h-4 text-blue-900 shrink-0" />
-                          <span>+ Xếp ca TKB Chính (GV Bộ môn)</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => triggerQuickEntry('SPLIT_REVIEW_GROUPS')}
-                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-teal-900 hover:bg-teal-50 cursor-pointer text-left"
-                        >
-                          <Layers className="w-4 h-4 text-teal-700 shrink-0" />
-                          <span>+ Chia 3 nhóm TKB Phụ (6–7 HS/nhóm)</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => triggerQuickEntry('AUTO_SCHEDULE')}
-                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-emerald-900 hover:bg-emerald-50 cursor-pointer text-left"
-                        >
-                          <Wand2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                          <span>Xếp TKB Tự động (6 lớp chống trùng)</span>
-                        </button>
-                        <div className="border-t border-slate-100 my-1 pt-1">
-                          <p className="px-2.5 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                            Nhập hàng loạt (Excel · Ảnh · PDF · AI)
-                          </p>
-                          <div className="grid grid-cols-3 gap-1 px-1">
-                            <button
-                              type="button"
-                              onClick={() => triggerQuickEntry('IMPORT_STUDENTS')}
-                              className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-50 hover:bg-blue-50 text-slate-800 hover:text-blue-950 border border-slate-200 cursor-pointer"
-                            >
-                              <Upload className="w-3 h-3" />
-                              <span>Học sinh</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => triggerQuickEntry('IMPORT_TEACHERS')}
-                              className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-50 hover:bg-blue-50 text-slate-800 hover:text-blue-950 border border-slate-200 cursor-pointer"
-                            >
-                              <Upload className="w-3 h-3" />
-                              <span>Giáo viên</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => triggerQuickEntry('IMPORT_TIMETABLE')}
-                              className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-50 hover:bg-blue-50 text-slate-800 hover:text-blue-950 border border-slate-200 cursor-pointer"
-                            >
-                              <Upload className="w-3 h-3" />
-                              <span>Lịch TKB</span>
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-                <a
-                  href={typeof window !== 'undefined' ? `${window.location.origin}/?view=frontend` : '/?view=frontend'}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="Mở giao diện Frontend trong tab trình duyệt mới"
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[38px] min-w-[38px] sm:min-w-0 px-2 sm:px-3 py-1.5 text-xs font-semibold text-blue-950 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 text-blue-900" />
-                  <span className="hidden sm:inline">Mở Frontend</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => setLang((l) => (l === 'vi' ? 'en' : 'vi'))}
-                  className="hidden sm:inline-flex items-center justify-center min-h-[38px] px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer whitespace-nowrap"
-                >
-                  {lang === 'vi' ? 'EN' : 'VI'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowNotifPrefsModal(true)}
-                  title="Cài đặt nhắc lịch học trước 10 phút"
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[38px] min-w-[38px] sm:min-w-0 px-2 sm:px-3 py-1.5 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg cursor-pointer whitespace-nowrap"
-                >
-                  <BellRing className="w-3.5 h-3.5 text-amber-700" />
-                  <span className="hidden xl:inline">Nhắc trước 10p</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowNotifDrawer(true)}
-                  title="Thông báo hệ thống"
-                  className="relative inline-flex items-center justify-center gap-1.5 min-h-[38px] min-w-[38px] sm:min-w-0 px-2 sm:px-3 py-1.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer whitespace-nowrap"
-                >
-                  <Bell className="w-4 h-4 text-blue-900" />
-                  <span className="hidden sm:inline">Thông báo</span>
-                  {unreadCount > 0 && (
-                    <span className="font-mono-num text-[11px] text-red-700 font-bold">
-                      {unreadCount > 99 ? '99+' : unreadCount}
-                    </span>
-                  )}
-                </button>
-              </div>
-            </header>
-
-            {/* Tablet & Mobile Compact Grouped Hub Ribbon — Only 6-7 clean hub buttons, 100% visible */}
-            <nav
-              aria-label="Menu nhóm phân hệ CMS"
-              className="lg:hidden bg-white border-b border-slate-200 px-3 py-2"
-            >
-              <div className="flex flex-wrap gap-1.5">
-                {allNavHubs.map((hub) => {
-                  const isActive = hub.children.some((c) => c.id === activeTab);
-                  return (
-                    <button
-                      key={hub.id}
-                      type="button"
-                      onClick={() => {
-                        if (!isActive) setActiveTab(hub.defaultTab);
-                      }}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                        isActive
-                          ? 'bg-blue-900 text-white'
-                          : 'bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      {hub.icon}
-                      <span>{hub.shortLabel}</span>
-                      {typeof hub.badgeCount === 'number' && hub.badgeCount > 0 && (
-                        <span
-                          className={`text-[10px] font-bold tabular-nums ${
-                            isActive ? 'text-amber-300' : 'text-red-700'
-                          }`}
-                        >
-                          {hub.badgeCount}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </nav>
-
-            {/* 1-Click School-Level Visibility Bar (Cấp 1: 1–5 · Cấp 2: 6–9 · Cấp 3: 10–12) for Managers & Admins */}
-            {isTimetableManager(activeRole) && (
-              <div className="bg-slate-50/90 border-b border-slate-200 px-3 sm:px-5 lg:px-8 py-1.5 flex flex-wrap items-center justify-between gap-2">
-                <LevelVisibilityControl
-                  variant="compact"
-                  visibility={activeLevelVisibility}
-                  canEdit={isTimetableManager(activeRole)}
-                  busy={levelVisBusy}
-                  onChange={handleUpdateLevelVisibility}
-                  onOpenDetail={() => setShowLevelVisModal(true)}
-                />
-                <span className="text-[11px] text-slate-500 hidden md:inline">
-                  Bật/tắt 1 chạm để công khai hoặc tạm ẩn toàn khối trong từng cấp học
-                </span>
-              </div>
-            )}
-
-            <main className="flex-1 p-3.5 sm:p-5 lg:p-8 pb-24 lg:pb-8 max-w-[1360px] w-full mx-auto min-w-0">
-              {/* In-Page Grouped Hub Sub-Navigation Bar (when active Hub has 2+ related workspaces) */}
-              {activeHub && activeHub.children.length > 1 && (
-                <div className="mb-4 bg-white border border-slate-200 rounded-xl p-1.5 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1">
-                    {activeHub.children.map((child) => {
-                      const isActiveChild = activeTab === child.id;
-                      return (
-                        <button
-                          key={child.id}
-                          type="button"
-                          onClick={() => setActiveTab(child.id)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                            isActiveChild
-                              ? 'bg-blue-900 text-white shadow-xs'
-                              : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
-                          }`}
-                        >
-                          {child.icon}
-                          <span>{child.label}</span>
-                          {typeof child.count === 'number' && (
-                            <span
-                              className={`text-[11px] tabular-nums font-bold ${
-                                isActiveChild ? 'text-blue-200' : 'text-slate-500'
-                              }`}
-                            >
-                              · {child.count}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <span className="text-[11px] text-slate-400 px-2 hidden md:inline whitespace-nowrap">
-                    Nhóm: <strong className="text-slate-600">{activeHub.label}</strong>
-                  </span>
-                </div>
-              )}
+          }
+        >
+          <CmsNavigationShell
+            currentUser={currentUser}
+            workspace={workspace}
+            siteConfig={siteConfig}
+            lang={lang}
+            activeTab={activeTab}
+            activeLevelVisibility={activeLevelVisibility}
+            levelVisBusy={levelVisBusy}
+            unreadCount={unreadCount}
+            onSelectTab={setActiveTab}
+            onSelectTimetableSubTab={(subTab) =>
+              setCrossNavPreset({ nonce: Date.now(), timetableSubTab: subTab })
+            }
+            onTriggerQuickEntry={triggerQuickEntry}
+            onToggleLang={() => setLang((l) => (l === 'vi' ? 'en' : 'vi'))}
+            onOpenNotifPrefs={() => setShowNotifPrefsModal(true)}
+            onOpenNotifDrawer={() => setShowNotifDrawer(true)}
+            onUpdateLevelVisibility={handleUpdateLevelVisibility}
+            onOpenLevelVisDetail={() => setShowLevelVisModal(true)}
+            onSwitchToFrontend={(enableEdit) => {
+              if (enableEdit) setEditMode(true);
+              setViewShell('FRONTEND');
+            }}
+            onLogout={handleLogout}
+          >
 
               <SessionExpiredBanner
                 reason={sessionExpiredReason}
@@ -2191,77 +1362,15 @@ export default function App() {
                   <SupportSystemModule workspace={workspace} onRefresh={refreshWorkspace} />
                 )}
               </Suspense>
-            </main>
-
-            {/* Mobile Fixed Bottom Navigation Bar (Thumb-Zone Ergonomics for Smartphones) */}
-            <nav
-              aria-label="Điều hướng nhanh CMS trên điện thoại"
-              className="lg:hidden fixed inset-x-0 bottom-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 pb-safe shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
-            >
-              <div className="grid grid-cols-5 h-14">
-                {[
-                  {
-                    id: (activeRole === 'TEACHER' ? 'teacher-portal' : 'overview') as CmsTab,
-                    label: activeRole === 'TEACHER' ? 'Của tôi' : 'Tổng quan',
-                    icon: activeRole === 'TEACHER' ? <UserCheck className="w-4 h-4" /> : <LayoutDashboard className="w-4 h-4" />,
-                  },
-                  {
-                    id: 'timetable' as CmsTab,
-                    label: 'TKB',
-                    icon: <Calendar className="w-4 h-4" />,
-                  },
-                  {
-                    id: 'students' as CmsTab,
-                    label: 'Học sinh',
-                    icon: <GraduationCap className="w-4 h-4" />,
-                  },
-                  {
-                    id: 'scores' as CmsTab,
-                    label: 'Điểm số',
-                    icon: <FileBarChart2 className="w-4 h-4" />,
-                  },
-                ].map((tab) => {
-                  const isActive = activeTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
-                        isActive ? 'text-blue-900' : 'text-slate-500 hover:text-slate-900'
-                      }`}
-                    >
-                      <span
-                        className={`p-1 rounded-lg ${isActive ? 'bg-blue-50 text-blue-900' : ''}`}
-                      >
-                        {tab.icon}
-                      </span>
-                      <span className="truncate max-w-full px-1">{tab.label}</span>
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => setMobileMenuOpen(true)}
-                  className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
-                >
-                  <span className="p-1 rounded-lg">
-                    <Menu className="w-4 h-4" />
-                  </span>
-                  <span>Menu</span>
-                </button>
-              </div>
-            </nav>
-          </div>
-
-          {/* Right-Edge Docked 2-Level ZPD Backend Admin Manual (Collapsed by default) */}
-          <Suspense fallback={null}>
-            <ZpdBackendManualDrawer
-              activeTab={activeTab}
-              onNavigateTab={(tabId) => setActiveTab(tabId as CmsTab)}
-            />
-          </Suspense>
-        </div>
+            {/* Right-Edge Docked 2-Level ZPD Backend Admin Manual (Collapsed by default) */}
+            <Suspense fallback={null}>
+              <ZpdBackendManualDrawer
+                activeTab={activeTab}
+                onNavigateTab={(tabId) => setActiveTab(tabId as CmsTab)}
+              />
+            </Suspense>
+          </CmsNavigationShell>
+        </Suspense>
       )}
 
       {/* Detailed Grade & School-Level Visibility Modal (accessible from any CMS tab) */}

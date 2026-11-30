@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   BellRing,
@@ -69,28 +69,35 @@ import {
   isGradePublished,
   sanitizeLevelVisibility,
 } from '../lib/gradeLevelConfig';
-import {
-  buildExamDocumentHtml,
-  buildReportCardDocumentHtml,
-  buildTuitionReceiptDocumentHtml,
-} from '../lib/brandedDocumentExporter';
 import { BrandLogo } from './BrandLogo';
-import { BrandedPrintModal } from './BrandedPrintModal';
-import { ExamSmartWorkbench } from './ExamSmartWorkbench';
 import { InlineEditable } from './InlineEditable';
-import { ParentTimetableView } from './ParentTimetableView';
 import { PWAInstallButton } from './PWAInstallPrompt';
 import {
   ClassroomAuthGate,
   ParentAuthGate,
   type StudentLoginResult,
 } from './PortalAuthGates';
-import { QuickClassBanner, QuickClassLookupModal } from './QuickClassHub';
+import { QuickClassBanner } from './QuickClassHub';
 import { SocialActivityLibrary } from './SocialActivityLibrary';
 import { ShareMenu } from './ShareMenu';
-import { ZpdFrontendManualModal } from './ZpdFrontendManualModal';
 import { FrontendBannerSlot, FrontendEditorialFeed } from './FrontendPromoLayer';
 import { isBannerVisibleNow, sanitizeSafeUrl } from '../lib/contentStudioEngine';
+
+const BrandedPrintModal = lazy(() =>
+  import('./BrandedPrintModal').then((m) => ({ default: m.BrandedPrintModal })),
+);
+const ExamSmartWorkbench = lazy(() =>
+  import('./ExamSmartWorkbench').then((m) => ({ default: m.ExamSmartWorkbench })),
+);
+const ParentTimetableView = lazy(() =>
+  import('./ParentTimetableView').then((m) => ({ default: m.ParentTimetableView })),
+);
+const QuickClassLookupModal = lazy(() =>
+  import('./QuickClassHub').then((m) => ({ default: m.QuickClassLookupModal })),
+);
+const ZpdFrontendManualModal = lazy(() =>
+  import('./ZpdFrontendManualModal').then((m) => ({ default: m.ZpdFrontendManualModal })),
+);
 
 interface FrontendPortalProps {
   bootstrap: BootstrapPayload;
@@ -1373,7 +1380,10 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={async () => {
+                            const { buildExamDocumentHtml } = await import(
+                              '../lib/brandedDocumentExporter'
+                            );
                             const ansByQ: Record<string, number> = {};
                             activeExam.questions.forEach((q, idx) => {
                               if (examAnswers[idx] !== undefined) ansByQ[q.id] = examAnswers[idx];
@@ -1480,7 +1490,15 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                         </button>
                       )}
                     </div>
-                    <ExamSmartWorkbench examTitle={activeExam.title} />
+                    <Suspense
+                      fallback={
+                        <div className="p-4 text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl">
+                          Đang tải bảng nháp toán học &amp; máy tính thông minh...
+                        </div>
+                      }
+                    >
+                      <ExamSmartWorkbench examTitle={activeExam.title} />
+                    </Suspense>
                   </div>
                 ) : (
                   <div className="grid md:grid-cols-2 gap-4">
@@ -1499,7 +1517,10 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                         <div className="flex items-center gap-2 shrink-0">
                           <button
                             type="button"
-                            onClick={() =>
+                            onClick={async () => {
+                              const { buildExamDocumentHtml } = await import(
+                                '../lib/brandedDocumentExporter'
+                              );
                               setFrontendPrintDoc({
                                 title: ex.title,
                                 fileName: `DeThi_NhanTri_Lop${ex.grade}_${ex.id.slice(0, 6)}.html`,
@@ -1509,8 +1530,8 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                                   studentName: currentUser?.name,
                                   siteConfig,
                                 }),
-                              })
-                            }
+                              });
+                            }}
                             className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                             title="In hoặc tải đề thi có gắn Logo & Watermark Nhân Trí"
                           >
@@ -1890,7 +1911,10 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                               </h3>
                               <button
                                 type="button"
-                                onClick={() =>
+                                onClick={async () => {
+                                  const { buildReportCardDocumentHtml } = await import(
+                                    '../lib/brandedDocumentExporter'
+                                  );
                                   setFrontendPrintDoc({
                                     title: `Học bạ Online — ${focusedStudent.fullName}`,
                                     fileName: `HocBa_NhanTri_${focusedStudent.code}.html`,
@@ -1899,8 +1923,8 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                                       scores: focusedScores,
                                       siteConfig,
                                     }),
-                                  })
-                                }
+                                  });
+                                }}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md cursor-pointer whitespace-nowrap"
                               >
                                 <Printer className="w-3 h-3" />
@@ -1957,20 +1981,28 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                             </div>
                           </div>
 
-                          <ParentTimetableView
-                            slots={focusedTimetable}
-                            specialBlocks={
-                              workspace?.timetableSpecialBlocks ||
-                              bootstrap.timetableSpecialBlocks ||
-                              []
+                          <Suspense
+                            fallback={
+                              <div className="p-4 text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl">
+                                Đang tải thời khóa biểu học sinh...
+                              </div>
                             }
-                            student={focusedStudent}
-                            scores={focusedScores}
-                            title={`Thời khóa biểu của ${focusedStudent.fullName}`}
-                            subtitle={`${focusedStudent.centerClass} · ${focusedTimetable.length} buổi/tuần · Mặc định bảng đồ họa theo môn học`}
-                            siteConfig={siteConfig}
-                            emptyMessage={`Chưa có lịch học được phân công cho lớp ${focusedStudent.centerClass}.`}
-                          />
+                          >
+                            <ParentTimetableView
+                              slots={focusedTimetable}
+                              specialBlocks={
+                                workspace?.timetableSpecialBlocks ||
+                                bootstrap.timetableSpecialBlocks ||
+                                []
+                              }
+                              student={focusedStudent}
+                              scores={focusedScores}
+                              title={`Thời khóa biểu của ${focusedStudent.fullName}`}
+                              subtitle={`${focusedStudent.centerClass} · ${focusedTimetable.length} buổi/tuần · Mặc định bảng đồ họa theo môn học`}
+                              siteConfig={siteConfig}
+                              emptyMessage={`Chưa có lịch học được phân công cho lớp ${focusedStudent.centerClass}.`}
+                            />
+                          </Suspense>
                         </div>
                       </div>
 
@@ -2092,7 +2124,10 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                                   <div className="pt-1 flex justify-end">
                                     <button
                                       type="button"
-                                      onClick={() =>
+                                      onClick={async () => {
+                                        const { buildTuitionReceiptDocumentHtml } = await import(
+                                          '../lib/brandedDocumentExporter'
+                                        );
                                         setFrontendPrintDoc({
                                           title:
                                             t.status === 'PAID'
@@ -2103,8 +2138,8 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                                             record: t,
                                             siteConfig,
                                           }),
-                                        })
-                                      }
+                                        });
+                                      }}
                                       className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-blue-950 bg-white hover:bg-blue-50 border border-blue-200 rounded-md cursor-pointer"
                                     >
                                       <Printer className="w-3 h-3" />
@@ -2956,38 +2991,46 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
         </div>
       )}
 
-      {/* Branded Print & Download Modal for Frontend Documents */}
-      <BrandedPrintModal
-        open={Boolean(frontendPrintDoc)}
-        title={frontendPrintDoc?.title || ''}
-        fileName={frontendPrintDoc?.fileName || 'tai-lieu-nhan-tri.html'}
-        htmlContent={frontendPrintDoc?.html || ''}
-        onClose={() => setFrontendPrintDoc(null)}
-      />
+      {/* Branded Print & Download Modal for Frontend Documents (Lazy-loaded on demand) */}
+      {frontendPrintDoc && (
+        <Suspense fallback={null}>
+          <BrandedPrintModal
+            open={Boolean(frontendPrintDoc)}
+            title={frontendPrintDoc.title || ''}
+            fileName={frontendPrintDoc.fileName || 'tai-lieu-nhan-tri.html'}
+            htmlContent={frontendPrintDoc.html || ''}
+            onClose={() => setFrontendPrintDoc(null)}
+          />
+        </Suspense>
+      )}
 
-      {/* Personalized Frontend ZPD Interactive Manual Modal */}
-      <ZpdFrontendManualModal
-        open={showZpdManual}
-        frontendMode={frontendMode}
-        userRole={currentUser?.role}
-        onClose={() => setShowZpdManual(false)}
-        onJumpToAnchor={(anchor, suggestedMode) => {
-          if (anchor === '#teacher-portal' && currentUser?.role === 'TEACHER') {
-            onOpenCms('teacher-portal');
-            return;
-          }
-          if (suggestedMode && suggestedMode !== frontendMode) {
-            onChangeFrontendMode(suggestedMode);
-          }
-          const cleanId = anchor.replace(/^#/, '');
-          setTimeout(() => {
-            const el = document.getElementById(cleanId);
-            if (el) {
-              el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }
-          }, 120);
-        }}
-      />
+      {/* Personalized Frontend ZPD Interactive Manual Modal (Lazy-loaded on demand) */}
+      {showZpdManual && (
+        <Suspense fallback={null}>
+          <ZpdFrontendManualModal
+            open={showZpdManual}
+            frontendMode={frontendMode}
+            userRole={currentUser?.role}
+            onClose={() => setShowZpdManual(false)}
+            onJumpToAnchor={(anchor, suggestedMode) => {
+              if (anchor === '#teacher-portal' && currentUser?.role === 'TEACHER') {
+                onOpenCms('teacher-portal');
+                return;
+              }
+              if (suggestedMode && suggestedMode !== frontendMode) {
+                onChangeFrontendMode(suggestedMode);
+              }
+              const cleanId = anchor.replace(/^#/, '');
+              setTimeout(() => {
+                const el = document.getElementById(cleanId);
+                if (el) {
+                  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+              }, 120);
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Enrollment Modal */}
       {selectedCourse && (
@@ -3145,15 +3188,19 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
         </div>
       )}
 
-      {/* 3-Second Student Code Quick Class Lookup Modal */}
-      <QuickClassLookupModal
-        open={showQuickLookup}
-        onClose={() => setShowQuickLookup(false)}
-        onProceedToLogin={() => {
-          setShowQuickLookup(false);
-          onChangeFrontendMode('TEACHER_STUDENT');
-        }}
-      />
+      {/* 3-Second Student Code Quick Class Lookup Modal (Lazy-loaded on demand) */}
+      {showQuickLookup && (
+        <Suspense fallback={null}>
+          <QuickClassLookupModal
+            open={showQuickLookup}
+            onClose={() => setShowQuickLookup(false)}
+            onProceedToLogin={() => {
+              setShowQuickLookup(false);
+              onChangeFrontendMode('TEACHER_STUDENT');
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Dynamic Promotional POPUP Banner (session-dismissible, managed in Backend Banner Studio) */}
       <FrontendBannerSlot banners={promoBanners} placement="POPUP" mode={frontendMode} />

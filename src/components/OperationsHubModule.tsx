@@ -234,20 +234,38 @@ export const OperationsHubModule: React.FC<OperationsHubModuleProps> = ({
     if (!file) return;
     setError('');
     try {
+      if (file.size > 10 * 1024 * 1024) {
+        setError('Tệp sao kê vượt quá giới hạn an toàn 10 MB.');
+        return;
+      }
       const XLSX = await import('xlsx');
       const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: 'array' });
+      const wb = XLSX.read(buf, {
+        type: 'array',
+        sheetRows: 1000,
+        cellFormula: false,
+        cellHTML: false,
+        cellStyles: false,
+      });
       const firstSheet = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' }).slice(0, 600);
       const extracted: BankTransactionInput[] = rows
         .map((row, idx) => {
-          const keys = Object.keys(row);
+          const keys = Object.keys(row).filter(
+            (k) => k !== '__proto__' && k !== 'constructor' && k !== 'prototype',
+          );
           const findVal = (re: RegExp) => {
             const k = keys.find((name) => re.test(name.toLowerCase()));
             return k ? row[k] : '';
           };
-          const ref = String(findVal(/ref|mã gd|ma gd|tid|so but toan|doc/i) || `FILE-${idx + 1}`).trim();
-          const desc = String(findVal(/desc|nội dung|noi dung|content|diễn giải|dien giai|memo/i) || '').trim();
+          const ref = String(findVal(/ref|mã gd|ma gd|tid|so but toan|doc/i) || `FILE-${idx + 1}`)
+            .replace(/[\u0000-\u001f\u007f]/g, '')
+            .trim()
+            .slice(0, 80);
+          const desc = String(findVal(/desc|nội dung|noi dung|content|diễn giải|dien giai|memo/i) || '')
+            .replace(/[\u0000-\u001f\u007f]/g, '')
+            .trim()
+            .slice(0, 240);
           const amtRaw = String(findVal(/amount|số tiền|so tien|credit|ghi có|ghi co|phát sinh có/i) || '0');
           const amount = Number(amtRaw.replace(/[^\d]/g, ''));
           return { reference: ref, description: desc, amount };

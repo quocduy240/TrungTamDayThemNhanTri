@@ -29,6 +29,11 @@ import {
   sanitizeSubjectCatalog,
 } from '../src/lib/subjectCatalog.ts';
 import {
+  safePublicErrorMessage,
+  sanitizeJsonPayload,
+  SlidingWindowRateLimiter,
+} from '../src/lib/securityGuards.ts';
+import {
   ALL_SHIFT_KEYS,
   evaluateMoveOrSwap,
   evaluateSlotConstraints,
@@ -388,7 +393,7 @@ function getSessionSecret(env: WorkerEnv): string {
 
 let isolateMemoryDb: DatabaseState | null = null;
 let d1Initialized = false;
-const workerRateBuckets = new Map<string, { timestamps: number[]; expiresAt: number }>();
+const workerRateLimiter = new SlidingWindowRateLimiter(600);
 
 const SECURITY_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
@@ -399,22 +404,7 @@ const SECURITY_HEADERS: Record<string, string> = {
 
 function isWorkerRateLimited(req: Request, key: string, maxRequests: number, windowMs: number): boolean {
   const ip = req.headers.get('CF-Connecting-IP') || req.headers.get('X-Forwarded-For') || 'edge';
-  const bucketKey = `${key}:${ip}`;
-  const now = Date.now();
-  if (workerRateBuckets.size > 500) {
-    for (const [k, entry] of workerRateBuckets.entries()) {
-      if (entry.expiresAt <= now) workerRateBuckets.delete(k);
-    }
-  }
-  const existing = workerRateBuckets.get(bucketKey);
-  const recent = (existing?.timestamps || []).filter((ts) => now - ts < windowMs);
-  if (recent.length >= maxRequests) {
-    workerRateBuckets.set(bucketKey, { timestamps: recent, expiresAt: now + windowMs });
-    return true;
-  }
-  recent.push(now);
-  workerRateBuckets.set(bucketKey, { timestamps: recent, expiresAt: now + windowMs });
-  return false;
+  return workerRateLimiter.isLimited(ip, key, maxRequests, windowMs);
 }
 
 function getAllowedStudentIds(user: AuthUser | null): string[] {
@@ -483,10 +473,10 @@ function computeDynamicBillingPeriod(): { monthText: string; dueDate: string } {
   return { monthText, dueDate };
 }
 
-function json(data: unknown, status = 200): Response {
+function json(data: unknown, status = 200, cacheControl = 'no-store'): Response {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
+    'Cache-Control': cacheControl,
     ...SECURITY_HEADERS,
   };
   if (isolateMemoryDb && typeof isolateMemoryDb.stateVersion === 'number') {
@@ -1008,7 +998,8 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
 
   const readJson = async <T = Record<string, unknown>>(): Promise<T> => {
     try {
-      return (await request.json()) as T;
+      const parsed = await request.json();
+      return sanitizeJsonPayload(parsed) as T;
     } catch {
       return {} as T;
     }
@@ -1097,7 +1088,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       promoBanners: (db.promoBanners || []).filter((b) => b.active),
       timetableSpecialBlocks: (db.timetableSpecialBlocks || []).filter((b) => b.active),
       notificationLeadMinutes: db.notificationConfig?.leadMinutes || 10,
-    });
+    }, 200, 'public, max-age=15, stale-while-revalidate=45');
   }
 
   // 2. AUTH ROUTES
@@ -4401,6 +4392,9 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
   if (method === 'POST' && pathname === '/api/v1/ai/analyze-test') {
     const denied = requireRole();
     if (denied) return denied;
+    if (isWorkerRateLimited(request, 'ai-analyze-test', 20, 5 * 60_000)) {
+      return json({ error: 'Bạn đã gửi quá nhiều yêu cầu phân tích bài kiểm tra. Vui lòng thử lại sau vài phút.' }, 429);
+    }
     try {
       const b = await readJson<{ imageBase64?: string; mimeType?: string; sampleFilename?: string }>();
       let base64Data = typeof b.imageBase64 === 'string' ? b.imageBase64 : '';
@@ -4449,13 +4443,16 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       const analysis = parseGeminiJsonSafely<Record<string, unknown>>(response.text, {});
       return json({ analysis });
     } catch (err: unknown) {
-      return json({ error: err instanceof Error ? err.message : 'Lỗi phân tích ảnh bài kiểm tra.' }, 500);
+      return json({ error: safePublicErrorMessage(err, 'Lỗi phân tích ảnh bài kiểm tra.') }, 500);
     }
   }
 
   if (method === 'POST' && pathname === '/api/v1/ai/import-students-image') {
     const denied = requireRole(['MANAGER', 'TEACHER']);
     if (denied) return denied;
+    if (isWorkerRateLimited(request, 'ai-import-students', 20, 5 * 60_000)) {
+      return json({ error: 'Thao tác nhận dạng ảnh danh sách quá nhanh. Vui lòng thử lại sau vài phút.' }, 429);
+    }
     try {
       const b = await readJson<{ imageBase64?: string; mimeType?: string; sampleFilename?: string }>();
       let base64Data = typeof b.imageBase64 === 'string' ? b.imageBase64 : '';
@@ -4502,7 +4499,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       const rows = parseGeminiJsonSafely<unknown[]>(response.text, []);
       return json({ rows: Array.isArray(rows) ? rows.slice(0, 50) : [] });
     } catch (err: unknown) {
-      return json({ error: err instanceof Error ? err.message : 'Lỗi nhận dạng danh sách học sinh.' }, 500);
+      return json({ error: safePublicErrorMessage(err, 'Lỗi nhận dạng danh sách học sinh.') }, 500);
     }
   }
 
@@ -4531,7 +4528,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       });
       return json({ answer: (response.text ?? '').trim() });
     } catch (err: unknown) {
-      return json({ error: err instanceof Error ? err.message : 'Không thể kết nối trợ lý AI.' }, 500);
+      return json({ error: safePublicErrorMessage(err, 'Không thể kết nối trợ lý AI.') }, 500);
     }
   }
 
@@ -4539,6 +4536,9 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
   if (method === 'POST' && pathname === '/api/v1/ai/smart-extract') {
     const denied = requireRole(['MANAGER', 'TEACHER']);
     if (denied) return denied;
+    if (isWorkerRateLimited(request, 'ai-smart-extract', 20, 5 * 60_000)) {
+      return json({ error: 'Bạn đang trích xuất tài liệu quá nhanh. Vui lòng thử lại sau vài phút.' }, 429);
+    }
     try {
       const b = await readJson<Record<string, unknown>>();
       const entityType = String(b.entityType || '').toUpperCase();
@@ -4569,7 +4569,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       );
       return json({ rows, count: rows.length });
     } catch (err: unknown) {
-      return json({ error: err instanceof Error ? err.message : 'Lỗi AI trích xuất tài liệu đa phương thức.' }, 500);
+      return json({ error: safePublicErrorMessage(err, 'Lỗi AI trích xuất tài liệu đa phương thức.') }, 500);
     }
   }
 
@@ -5163,6 +5163,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
               const hookRes = await fetch(webhookUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                redirect: 'manual',
                 signal: AbortSignal.timeout(5000),
                 body: JSON.stringify({
                   type: 'PERSONAL_TIMETABLE_DISPATCH',
@@ -5736,6 +5737,9 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
   }
 
   if (method === 'POST' && pathname === '/api/v1/webhooks/bank-transfer') {
+    if (isWorkerRateLimited(request, 'bank-webhook', 30, 5 * 60_000)) {
+      return json({ error: 'Webhook nhận quá nhiều yêu cầu liên tiếp. Vui lòng thử lại sau.' }, 429);
+    }
     const configuredSecret = (env.BANK_WEBHOOK_SECRET || '').trim();
     if (!configuredSecret) {
       return json(
@@ -6476,7 +6480,10 @@ export default {
             409,
           );
         }
-        throw err;
+        return json(
+          { error: safePublicErrorMessage(err, 'Máy chủ tạm thời gặp sự cố. Vui lòng thử lại sau.') },
+          500,
+        );
       }
     }
     if (env.ASSETS) {

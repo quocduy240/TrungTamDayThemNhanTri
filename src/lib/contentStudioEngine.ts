@@ -107,12 +107,17 @@ export function sanitizeSafeUrl(url: string, allowDataImage = false): string {
   if (trimmed.startsWith('#')) return trimmed;
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
   const lower = trimmed.toLowerCase();
-  if (
-    lower.startsWith('https://') ||
-    lower.startsWith('http://') ||
-    lower.startsWith('mailto:') ||
-    lower.startsWith('tel:')
-  ) {
+  if (lower.startsWith('https://') || lower.startsWith('http://')) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.username || parsed.password) return '';
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+      return parsed.toString();
+    } catch {
+      return '';
+    }
+  }
+  if (lower.startsWith('mailto:') || lower.startsWith('tel:')) {
     return trimmed;
   }
   if (
