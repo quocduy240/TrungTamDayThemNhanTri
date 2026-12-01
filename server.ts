@@ -16,6 +16,7 @@ import {
 import { queryGdptGradebook } from './src/lib/gdptD1Repository.ts';
 import { FANPAGE_POSTS_FEED, OFFICIAL_FANPAGE_URL, REAL_CENTER_GALLERY } from './server/seedData.ts';
 import {
+  ADMIN_EMAIL,
   DEMO_ACCOUNTS,
   extractAuth,
   hashPassword,
@@ -455,7 +456,7 @@ function sanitizeEmailList(raw: unknown): string[] {
 // ============================================================
 
 app.get('/api/v1/bootstrap', (_req, res) => {
-  res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=45');
+  res.setHeader('Cache-Control', 'no-store');
   const db = loadDb();
   const levelVis = sanitizeLevelVisibility(db.levelVisibility);
   const hasEnvAdminPasscode = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim());
@@ -472,20 +473,28 @@ app.get('/api/v1/bootstrap', (_req, res) => {
   const visibleActiveStudentsCount = db.students.filter(
     (s) => s.status === 'ACTIVE' && isStudentPublished(s, levelVis),
   ).length;
+  const ov = db.siteConfigOverrides || {};
+  const activeCampuses = (db.campuses || []).filter((c) => c.active !== false);
+  const campusLabels =
+    activeCampuses.length > 0
+      ? activeCampuses.map((c) => `${c.name}${c.address ? `: ${c.address}` : ''}`)
+      : [
+          ov.campus1 || 'Cơ sở 1: 35 Lý Thường Kiệt, TP. Long Xuyên, Tỉnh An Giang',
+          ov.campus2 || 'Cơ sở 2: Trung Tâm Nhân Trí 2 — TP. Long Xuyên, Tỉnh An Giang',
+        ];
   res.json({
     center: {
-      name: 'TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ',
-      shortName: 'Nhân Trí',
-      slogan: 'Trao tri thức – Gửi yêu thương',
-      philosophy: 'Soạn bài, trả bài, làm bài tập theo thời khóa biểu trong lớp · Tận tâm, tận lực, tận tình',
-      campuses: [
-        'Cơ sở 1: 35 Lý Thường Kiệt, TP. Long Xuyên, Tỉnh An Giang',
-        'Cơ sở 2: Trung Tâm Nhân Trí 2 — TP. Long Xuyên, Tỉnh An Giang',
-      ],
-      hotlineZalo: '0947 376 444 (Cô Tâm)',
-      email: 'trungtamnhantri.lxag@gmail.com',
-      facebookUrl: OFFICIAL_FANPAGE_URL,
-      domain: 'daythemnhantri.com',
+      name: ov.centerName || 'TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ',
+      shortName: ov.shortName || 'Nhân Trí',
+      slogan: ov.slogan || 'Trao tri thức – Gửi yêu thương',
+      philosophy:
+        ov.philosophy ||
+        'Soạn bài, trả bài, làm bài tập theo thời khóa biểu trong lớp · Tận tâm, tận lực, tận tình',
+      campuses: campusLabels,
+      hotlineZalo: ov.hotlineZalo || '0947 376 444 (Cô Tâm)',
+      email: ov.contactEmail || 'trungtamnhantri.lxag@gmail.com',
+      facebookUrl: ov.facebookUrl || OFFICIAL_FANPAGE_URL,
+      domain: ov.domain || 'daythemnhantri.com',
     },
     courses: visibleCourses,
     teachers: visibleTeachers,
@@ -508,7 +517,7 @@ app.get('/api/v1/bootstrap', (_req, res) => {
       activeStudents: visibleActiveStudentsCount,
       teachersCount: visibleTeachers.length,
       examsCount: visibleExams.length,
-      campusesCount: 2,
+      campusesCount: activeCampuses.length || 2,
     },
     security: {
       adminPasscodeConfigured: hasEnvAdminPasscode || Boolean(db.adminPasscodeHash),
@@ -528,6 +537,7 @@ app.get('/api/v1/bootstrap', (_req, res) => {
     schools: sanitizeSchoolCatalog(db.schools),
     communityPosts: projectPublicCommunityPosts(db),
     teacherResources: (db.teacherResources || []).filter((r) => r.status === 'PUBLISHED').slice(0, 60),
+    productionMode: db.productionMode !== false,
   });
 });
 
@@ -835,6 +845,49 @@ app.post('/api/v1/auth/student-login', (req, res) => {
   res.status(400).json({ error: 'Phương thức vào lớp không hợp lệ.' });
 });
 
+app.post('/api/v1/auth/admin-login', (req, res) => {
+  const clientIp = req.ip || 'local';
+  if (isRateLimited(clientIp, 'admin-login', 8, 10 * 60_000)) {
+    res.status(429).json({ error: 'Bạn đã thử mật khẩu quản trị quá nhiều lần. Vui lòng thử lại sau 10 phút.' });
+    return;
+  }
+  const db = loadDb();
+  const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+  const submitted = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
+  if (!envPasscode && !db.adminPasscodeHash) {
+    res.status(401).json({
+      error: 'Chưa thiết lập mật khẩu Quản trị viên. Vui lòng đăng nhập Gmail chính thức hoặc tạo mật khẩu quản trị lần đầu.',
+      needsAdminClaim: true,
+    });
+    return;
+  }
+  const valid = envPasscode
+    ? Boolean(submitted && timingSafeStringEqual(submitted, envPasscode))
+    : Boolean(submitted && db.adminPasscodeHash && verifyPassword(submitted, db.adminPasscodeHash));
+  if (!valid) {
+    res.status(401).json({ error: 'Mật khẩu Quản trị viên không chính xác.' });
+    return;
+  }
+  const adminUser: AuthUser = {
+    id: 'admin-local-ops',
+    name: 'Admin Quản trị Vận hành',
+    email: ADMIN_EMAIL,
+    role: 'ADMIN',
+    authProvider: 'LOCAL_SESSION',
+    loginChannel: 'STAFF_GMAIL',
+  };
+  appendAuditLog(db, {
+    actorEmail: adminUser.email,
+    actorRole: 'ADMIN',
+    action: 'LOGIN_SUCCESS',
+    targetLabel: 'Quản trị CMS (Mật khẩu nội bộ)',
+    detail: 'Đăng nhập quản trị chính thức bằng mật khẩu Quản trị viên.',
+  });
+  saveDb(db);
+  const token = signSessionToken(adminUser);
+  res.json({ token, user: adminUser });
+});
+
 app.post('/api/v1/auth/admin-claim', (req, res) => {
   const clientIp = req.ip || 'local';
   if (isRateLimited(clientIp, 'admin-claim', 6, 15 * 60_000)) {
@@ -857,9 +910,17 @@ app.post('/api/v1/auth/admin-claim', (req, res) => {
     return;
   }
   db.adminPasscodeHash = hashPassword(passcode);
+  const adminUser: AuthUser = {
+    id: 'admin-local-ops',
+    name: 'Admin Quản trị Vận hành',
+    email: ADMIN_EMAIL,
+    role: 'ADMIN',
+    authProvider: 'LOCAL_SESSION',
+    loginChannel: 'STAFF_GMAIL',
+  };
   saveDb(db);
-  const token = signSessionToken(DEMO_ACCOUNTS.ADMIN);
-  res.json({ token, user: DEMO_ACCOUNTS.ADMIN, claimed: true });
+  const token = signSessionToken(adminUser);
+  res.json({ token, user: adminUser, claimed: true });
 });
 
 app.post('/api/v1/auth/firebase-bridge', async (req, res) => {
@@ -6486,9 +6547,14 @@ app.delete('/api/v1/timetable/special-blocks/:id', requireAuth(['MANAGER']), (re
 // ============================================================
 app.patch('/api/v1/site-config', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
   const db = loadDb();
-  const overrides = applySiteConfigOverride(db, (req.body || {}) as Record<string, unknown>, req.user!.email);
+  const overrides = applySiteConfigOverride(
+    db,
+    (req.body || {}) as Record<string, unknown>,
+    req.user!.email,
+    req.user!.role === 'SUPER_ADMIN',
+  );
   saveDb(db);
-  res.json({ siteConfigOverrides: overrides });
+  res.json({ siteConfigOverrides: overrides, stateVersion: db.stateVersion });
 });
 
 app.patch('/api/v1/courses/:id', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
@@ -6499,7 +6565,133 @@ app.patch('/api/v1/courses/:id', requireAuth(['ADMIN']), (req: AuthedRequest, re
     return;
   }
   saveDb(db);
-  res.json({ course: updated });
+  res.json({ course: updated, stateVersion: db.stateVersion });
+});
+
+// ============================================================
+// PRODUCTION MODE GO-LIVE CLEANUP & CLOUD FIRESTORE HYDRATION
+// ============================================================
+app.post('/api/v1/system/hydrate-from-cloud', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const payload = (req.body || {}) as Record<string, unknown>;
+  const applied: string[] = [];
+
+  if (payload.siteConfigOverrides && typeof payload.siteConfigOverrides === 'object') {
+    applySiteConfigOverride(
+      db,
+      payload.siteConfigOverrides as Record<string, unknown>,
+      req.user!.email,
+      req.user!.role === 'SUPER_ADMIN',
+    );
+    applied.push('siteConfig');
+  }
+  if (Array.isArray(payload.courses) && payload.courses.length > 0) {
+    db.courses = payload.courses as DatabaseState['courses'];
+    applied.push(`courses(${payload.courses.length})`);
+  }
+  if (Array.isArray(payload.schools) && payload.schools.length > 0) {
+    db.schools = sanitizeSchoolCatalog(payload.schools as DatabaseState['schools']);
+    applied.push(`schools(${db.schools.length})`);
+  }
+  if (Array.isArray(payload.campuses) && payload.campuses.length > 0) {
+    db.campuses = payload.campuses as DatabaseState['campuses'];
+    applied.push(`campuses(${payload.campuses.length})`);
+  }
+  if (Array.isArray(payload.rooms) && payload.rooms.length > 0) {
+    db.rooms = payload.rooms as DatabaseState['rooms'];
+    applied.push(`rooms(${payload.rooms.length})`);
+  }
+  if (Array.isArray(payload.teachers) && payload.teachers.length > 0) {
+    db.teachers = payload.teachers as DatabaseState['teachers'];
+    applied.push(`teachers(${payload.teachers.length})`);
+  }
+  if (Array.isArray(payload.students) && payload.students.length > 0) {
+    db.students = payload.students as DatabaseState['students'];
+    applied.push(`students(${payload.students.length})`);
+  }
+  if (Array.isArray(payload.timetable) && payload.timetable.length > 0) {
+    db.timetable = payload.timetable as DatabaseState['timetable'];
+    applied.push(`timetable(${payload.timetable.length})`);
+  }
+  if (Array.isArray(payload.scores) && payload.scores.length > 0) {
+    db.scores = payload.scores as DatabaseState['scores'];
+    applied.push(`scores(${payload.scores.length})`);
+  }
+  if (Array.isArray(payload.attendance) && payload.attendance.length > 0) {
+    db.attendance = payload.attendance as DatabaseState['attendance'];
+    applied.push(`attendance(${payload.attendance.length})`);
+  }
+  if (Array.isArray(payload.tuition) && payload.tuition.length > 0) {
+    db.tuition = payload.tuition as DatabaseState['tuition'];
+    applied.push(`tuition(${payload.tuition.length})`);
+  }
+  if (Array.isArray(payload.expenses) && payload.expenses.length > 0) {
+    db.expenses = payload.expenses as DatabaseState['expenses'];
+    applied.push(`expenses(${payload.expenses.length})`);
+  }
+  if (Array.isArray(payload.exams) && payload.exams.length > 0) {
+    db.exams = payload.exams as DatabaseState['exams'];
+    applied.push(`exams(${payload.exams.length})`);
+  }
+  if (Array.isArray(payload.examArchives) && payload.examArchives.length > 0) {
+    db.examArchives = payload.examArchives as DatabaseState['examArchives'];
+    applied.push(`examArchives(${payload.examArchives.length})`);
+  }
+  if (Array.isArray(payload.scoreAuditLogs) && payload.scoreAuditLogs.length > 0) {
+    db.scoreAuditLogs = payload.scoreAuditLogs as DatabaseState['scoreAuditLogs'];
+    applied.push(`scoreAuditLogs(${payload.scoreAuditLogs.length})`);
+  }
+
+  db.productionMode = true;
+  if (applied.length > 0) {
+    appendAuditLog(db, {
+      actorEmail: req.user!.email,
+      actorRole: req.user!.role,
+      action: 'POLICY_UPDATE',
+      targetLabel: 'Đồng bộ từ Cloud Firestore',
+      detail: `Khôi phục dữ liệu thực từ Firestore: ${applied.join(', ')}.`,
+    });
+    saveDb(db);
+  }
+  res.json({ hydrated: applied.length > 0, applied, stateVersion: db.stateVersion });
+});
+
+app.post('/api/v1/system/go-live-clean', requireAuth(['SUPER_ADMIN']), (req: AuthedRequest, res) => {
+  const phrase = String(req.body?.confirmPhrase || '').trim().toUpperCase();
+  if (phrase !== 'CHUYEN CHINH THUC') {
+    res.status(400).json({
+      error: 'Vui lòng nhập chính xác cụm xác nhận "CHUYEN CHINH THUC" để dọn sạch nội dung mẫu.',
+    });
+    return;
+  }
+  const db = loadDb();
+  const clearEditorial = req.body?.clearSampleContent !== false;
+  const clearExams = Boolean(req.body?.clearSampleExams);
+  db.productionMode = true;
+  db.productionActivatedAt = new Date().toISOString();
+  db.authPolicy = { ...getPolicy(db), allowDemoPreview: false };
+  if (clearEditorial) {
+    db.socialPosts = [];
+    db.promoBanners = [];
+    db.editorialArticles = [];
+    db.communityPosts = [];
+  }
+  if (clearExams) {
+    db.exams = [];
+  }
+  appendAuditLog(db, {
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'POLICY_UPDATE',
+    targetLabel: 'Chế độ Hoạt động Chính thức (Production)',
+    detail: `Đã tắt chế độ Demo/Mockdata và dọn sạch nội dung mẫu (${clearEditorial ? 'Tin bài/Banner/Cộng đồng' : 'Giữ nguyên bài viết'}${clearExams ? ', Kho đề mẫu' : ''}).`,
+  });
+  const nextVersion = saveDb(db);
+  res.json({
+    productionMode: true,
+    allowDemoPreview: false,
+    stateVersion: nextVersion,
+  });
 });
 
 // ============================================================

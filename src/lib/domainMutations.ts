@@ -117,18 +117,18 @@ export const SEED_COMMUNITY_POSTS: CommunityPost[] = [
 ];
 
 export function ensureDomainCollections(db: DatabaseState): void {
-  if (!Array.isArray(db.campuses) || db.campuses.length === 0) {
+  if (!Array.isArray(db.campuses) || (!db.productionMode && db.campuses.length === 0)) {
     db.campuses = structuredClone(DEFAULT_CAMPUSES);
   }
-  if (!Array.isArray(db.schools) || db.schools.length === 0) {
+  if (!Array.isArray(db.schools) || (!db.productionMode && db.schools.length === 0)) {
     db.schools = structuredClone(DEFAULT_SCHOOLS);
   }
   if (!Array.isArray(db.examArchives)) db.examArchives = [];
   if (!Array.isArray(db.scoreAuditLogs)) db.scoreAuditLogs = [];
   if (!Array.isArray(db.pedagogicalNotes)) db.pedagogicalNotes = [];
   if (!Array.isArray(db.teacherResources)) db.teacherResources = [];
-  if (!Array.isArray(db.communityPosts) || db.communityPosts.length === 0) {
-    db.communityPosts = structuredClone(SEED_COMMUNITY_POSTS);
+  if (!Array.isArray(db.communityPosts)) {
+    db.communityPosts = db.productionMode ? [] : structuredClone(SEED_COMMUNITY_POSTS);
   }
   if (!db.communityModerationConfig) {
     db.communityModerationConfig = { ...DEFAULT_COMMUNITY_MODERATION_CONFIG };
@@ -164,19 +164,25 @@ export function applySiteConfigOverride(
   db: DatabaseState,
   patch: Record<string, unknown>,
   actorEmail: string,
+  isSuperAdmin = false,
 ): Partial<SiteConfig> {
-  const allowedKeys: (keyof SiteConfig)[] = [
-    'domain', 'centerName', 'shortName', 'slogan', 'philosophy',
-    'seoTitle', 'seoDescription', 'hotlineZalo', 'zaloUrl', 'facebookUrl', 'contactEmail',
+  const adminKeys: (keyof SiteConfig)[] = [
+    'centerName', 'shortName', 'slogan', 'philosophy',
+    'hotlineZalo', 'zaloUrl', 'facebookUrl', 'contactEmail',
     'campus1', 'campus2', 'announcementBanner', 'showAnnouncement',
     'defaultFrontendMode',
     'heroTitleTeacherStudent', 'heroSubtitleTeacherStudent',
     'heroTitleParent', 'heroSubtitleParent',
     'heroTitleCustomer', 'heroSubtitleCustomer',
     'heroImageUrl', 'heroCaption',
-    'annualDiscountPercent', 'bankName', 'bankAccount', 'bankOwner', 'momoPhone',
-    'enableAiAdvisor', 'enableOnlineExams', 'enableOnlinePayment', 'authPolicy', 'levelVisibility',
+    'annualDiscountPercent', 'levelVisibility',
   ];
+  const superAdminOnlyKeys: (keyof SiteConfig)[] = [
+    'domain', 'seoTitle', 'seoDescription',
+    'bankName', 'bankAccount', 'bankOwner', 'momoPhone',
+    'enableAiAdvisor', 'enableOnlineExams', 'enableOnlinePayment', 'authPolicy',
+  ];
+  const allowedKeys = isSuperAdmin ? [...adminKeys, ...superAdminOnlyKeys] : adminKeys;
 
   const nextOverrides: Record<string, unknown> = { ...(db.siteConfigOverrides || {}) };
   for (const k of allowedKeys) {

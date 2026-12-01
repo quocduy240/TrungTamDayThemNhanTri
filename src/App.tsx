@@ -33,12 +33,15 @@ import { BrandLogo } from './components/BrandLogo';
 import {
   DEFAULT_SITE_CONFIG,
   ensureUserProfileFromGmail,
+  readCloudLiveMeta,
+  readLiveDatabaseFromFirestore,
   saveCourseToFirestore,
   saveSiteConfigPatch,
   subscribeCourses,
   subscribePublicExams,
   subscribePublicTimetable,
   subscribeSiteConfig,
+  syncLiveWorkspaceToFirestore,
 } from './lib/firestoreStore';
 import { DEFAULT_AUTH_POLICY } from './lib/identityPolicy';
 import {
@@ -198,7 +201,10 @@ export default function App() {
   );
   const [pendingStaffPreviewRole, setPendingStaffPreviewRole] = useState<UserRole | null>(null);
   const [staffPasscodeInput, setStaffPasscodeInput] = useState('');
+  const [adminLoginPasscode, setAdminLoginPasscode] = useState('');
   const [needsAdminClaimSetup, setNeedsAdminClaimSetup] = useState(false);
+  const cloudHydratedRef = useRef(false);
+  const lastCloudSyncedVersionRef = useRef<number>(0);
 
   // 1-Click Visual Inline Editing State (SuperAdmin & Admin only)
   const [editMode, setEditMode] = useState(false);
@@ -529,6 +535,72 @@ export default function App() {
     () => (workspace ? buildWorkspaceIndexes(workspace) : null),
     [workspace],
   );
+
+  // Automatic Live Cloud Firestore Hydration & Continuous Background Persistence (Verified Admin Gmail)
+  useEffect(() => {
+    if (
+      !bootstrap ||
+      !workspace ||
+      !currentUser ||
+      currentUser.authProvider !== 'GOOGLE_FIREBASE' ||
+      !isAdminOrSuper(currentUser.role)
+    ) {
+      return;
+    }
+
+    const currentVersion = workspace.stateVersion || 1;
+    const isLocalOperationalEmpty =
+      workspace.students.length === 0 &&
+      workspace.teachers.length === 0 &&
+      workspace.timetable.length === 0;
+
+    if (!cloudHydratedRef.current) {
+      cloudHydratedRef.current = true;
+      lastCloudSyncedVersionRef.current = currentVersion;
+      if (isLocalOperationalEmpty) {
+        void (async () => {
+          const meta = await readCloudLiveMeta();
+          if (
+            meta &&
+            (meta.counts.students > 0 ||
+              meta.counts.teachers > 0 ||
+              meta.counts.timetable > 0 ||
+              meta.counts.scores > 0)
+          ) {
+            const cloudData = await readLiveDatabaseFromFirestore();
+            const res = await apiRequest<{ hydrated: boolean; applied: string[]; stateVersion?: number }>(
+              '/api/v1/system/hydrate-from-cloud',
+              {
+                method: 'POST',
+                body: JSON.stringify(cloudData),
+              },
+            );
+            if (res.hydrated) {
+              if (res.stateVersion) {
+                lastCloudSyncedVersionRef.current = res.stateVersion;
+              }
+              await Promise.all([loadBootstrap(), refreshWorkspace()]);
+              showToast(`Đã tự động đồng bộ dữ liệu chính thức từ Cloud Firestore (${res.applied.length} bảng).`);
+            }
+          }
+        })().catch(() => {});
+      }
+      return;
+    }
+
+    if (currentVersion <= lastCloudSyncedVersionRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      lastCloudSyncedVersionRef.current = currentVersion;
+      void syncLiveWorkspaceToFirestore(workspace, bootstrap, siteConfig, currentUser.email).catch(
+        (err) => {
+          console.warn('Background Cloud Firestore sync deferred:', err);
+        },
+      );
+    }, 1800);
+
+    return () => window.clearTimeout(timer);
+  }, [bootstrap, workspace, currentUser, siteConfig, loadBootstrap, refreshWorkspace, showToast]);
 
   // Guard against duplicate bridge calls when interactive popup login is active
   const interactiveAuthInFlightRef = useRef(false);
@@ -913,6 +985,34 @@ export default function App() {
     }
   }
 
+  async function handleAdminPasscodeLogin(passcode: string) {
+    setAuthBusy(true);
+    setAuthError('');
+    try {
+      const res = await apiRequest<{ token: string; user: AuthUser }>('/api/v1/auth/admin-login', {
+        method: 'POST',
+        body: JSON.stringify({ passcode }),
+      });
+      setAuthToken(res.token);
+      const localUser: AuthUser = { ...res.user, authProvider: 'LOCAL_SESSION' };
+      setCurrentUser(localUser);
+      const ws = await apiRequest<WorkspacePayload>('/api/v1/workspace');
+      setWorkspace({ ...ws, user: localUser });
+      setShowRoleModal(false);
+      setAdminLoginPasscode('');
+      setNeedsAdminClaimSetup(false);
+      setActiveTab('overview');
+      setViewShell('CMS');
+      showToast('Đã đăng nhập Quản trị viên (Chế độ chính thức).');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Mật khẩu Quản trị viên không chính xác.';
+      setNeedsAdminClaimSetup(msg.includes('Chưa thiết lập mật khẩu Quản trị viên'));
+      setAuthError(msg);
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
   async function handleClaimFirstAdminPasscode(passcode: string) {
     setAuthBusy(true);
     setAuthError('');
@@ -929,6 +1029,7 @@ export default function App() {
       setShowRoleModal(false);
       setPendingStaffPreviewRole(null);
       setStaffPasscodeInput('');
+      setAdminLoginPasscode('');
       setNeedsAdminClaimSetup(false);
       setViewShell('CMS');
       showToast('Đã thiết lập mật khẩu Quản trị viên và vào hệ thống CMS.');
@@ -950,35 +1051,37 @@ export default function App() {
     setWorkspace(null);
     setEditMode(false);
     setViewShell('FRONTEND');
+    cloudHydratedRef.current = false;
+    lastCloudSyncedVersionRef.current = 0;
     showToast('Đã đăng xuất an toàn.');
   }
 
   async function handleQuickSaveConfig(patch: Partial<SiteConfig>) {
     if (!currentUser || !isAdminOrSuper(currentUser.role)) return;
-    if (currentUser.authProvider === 'GOOGLE_FIREBASE') {
-      const saved = await saveSiteConfigPatch(
-        siteConfig,
-        patch,
-        currentUser.email,
-        isSuperAdminRole(currentUser.role),
-      );
-      setSiteConfig(saved);
-      showToast('Đã lưu 1-Click lên Cloud Firestore.');
-    } else {
-      setSiteConfig((prev) => ({ ...prev, ...patch }));
-      showToast('Đã sửa bản xem trước (Đăng nhập Gmail quản trị để ghi Firestore).');
-    }
+    const saved = await saveSiteConfigPatch(
+      siteConfig,
+      patch,
+      currentUser.email,
+      isSuperAdminRole(currentUser.role),
+      { syncFirestore: currentUser.authProvider === 'GOOGLE_FIREBASE' },
+    );
+    setSiteConfig(saved);
+    await loadBootstrap();
+    showToast(
+      currentUser.authProvider === 'GOOGLE_FIREBASE'
+        ? 'Đã lưu thay đổi vào Cơ sở dữ liệu & Cloud Firestore.'
+        : 'Đã lưu thay đổi vào Cơ sở dữ liệu chính thức.',
+    );
   }
 
   async function handleQuickSaveCourse(updatedCourse: CoursePackage) {
     if (!currentUser || !isAdminOrSuper(currentUser.role)) return;
+    await saveCourseToFirestore(updatedCourse, {
+      syncFirestore: currentUser.authProvider === 'GOOGLE_FIREBASE',
+    });
     setLiveCourses((prev) => prev.map((c) => (c.id === updatedCourse.id ? updatedCourse : c)));
-    if (currentUser.authProvider === 'GOOGLE_FIREBASE') {
-      await saveCourseToFirestore(updatedCourse);
-      showToast(`Đã lưu khóa học "${updatedCourse.title}" lên Firestore.`);
-    } else {
-      showToast('Đã sửa khóa học trên bản xem trước.');
-    }
+    await loadBootstrap();
+    showToast(`Đã lưu khóa học "${updatedCourse.title}" vào Cơ sở dữ liệu.`);
   }
 
   async function handleReadAllNotifications() {
@@ -1267,6 +1370,7 @@ export default function App() {
                 {activeTab === 'system' && showSystemCmsNav && (
                   <SystemConfigCms
                     currentUser={currentUser}
+                    workspace={workspace}
                     siteConfig={siteConfig}
                     authPolicy={activeAuthPolicy}
                     levelVisibility={activeLevelVisibility}
@@ -1283,7 +1387,8 @@ export default function App() {
                     bootstrap={mergedBootstrap || bootstrap}
                     onConfigSaved={(next) => {
                       setSiteConfig(next);
-                      showToast('Đã đồng bộ cấu hình hệ thống.');
+                      void loadBootstrap();
+                      showToast('Đã lưu cấu hình vào cơ sở dữ liệu chính thức.');
                     }}
                     onUpdateAuthPolicy={handleUpdateAuthPolicy}
                     onUpdateLevelVisibility={handleUpdateLevelVisibility}
@@ -1291,7 +1396,9 @@ export default function App() {
                       setEditMode(true);
                       setViewShell('FRONTEND');
                     }}
-                    onRefreshWorkspace={refreshWorkspace}
+                    onRefreshWorkspace={async () => {
+                      await Promise.all([refreshWorkspace(), loadBootstrap()]);
+                    }}
                   />
                 )}
                 {activeTab === 'social' && showSocialCmsNav && (
@@ -1486,6 +1593,51 @@ export default function App() {
                 <span>{authBusy ? 'Đang mở xác thực Google...' : 'Tiếp tục với tài khoản Gmail'}</span>
               </button>
             </div>
+
+            {/* Official Production Admin Passcode Sign-In (Works independently of Demo Mode) */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!adminLoginPasscode.trim()) return;
+                if (!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup) {
+                  void handleClaimFirstAdminPasscode(adminLoginPasscode.trim());
+                } else {
+                  void handleAdminPasscodeLogin(adminLoginPasscode.trim());
+                }
+              }}
+              className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5"
+            >
+              <p className="text-xs font-bold text-slate-900">
+                {!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup
+                  ? 'Thiết lập Mật khẩu Quản trị viên lần đầu (dự phòng khi không dùng Gmail)'
+                  : 'Đăng nhập Quản trị viên bằng Mật khẩu nội bộ'}
+              </p>
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  value={adminLoginPasscode}
+                  onChange={(e) => setAdminLoginPasscode(e.target.value)}
+                  placeholder={
+                    !bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup
+                      ? 'Tạo mật khẩu quản trị (≥ 6 ký tự)'
+                      : 'Nhập mật khẩu Quản trị viên...'
+                  }
+                  className="flex-1 h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+                />
+                <button
+                  type="submit"
+                  disabled={authBusy || adminLoginPasscode.trim().length < 6}
+                  className="h-9 px-3.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
+                >
+                  {!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup
+                    ? 'Thiết lập & Vào'
+                    : 'Đăng nhập Admin'}
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Phụ huynh &amp; Học sinh vui lòng đăng nhập trực tiếp tại cổng Phụ huynh / Cổng Học sinh bằng SĐT, Mã HS hoặc Gmail đã đăng ký.
+              </p>
+            </form>
 
             {activeAuthPolicy.allowDemoPreview && (
               <div className="space-y-2.5 pt-2 border-t border-slate-200">

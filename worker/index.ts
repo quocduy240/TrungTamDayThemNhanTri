@@ -616,14 +616,23 @@ function sanitizeEmailList(raw: unknown): string[] {
 // ============================================================
 
 function normalizeWorkerState(parsed: DatabaseState): DatabaseState {
-  if (!Array.isArray(parsed.rooms) || parsed.rooms.length === 0) {
+  if (parsed.productionMode !== true) {
+    parsed.productionMode = true;
+    parsed.productionActivatedAt = parsed.productionActivatedAt || new Date().toISOString();
+    parsed.authPolicy = {
+      ...DEFAULT_AUTH_POLICY,
+      ...(parsed.authPolicy || {}),
+      allowDemoPreview: false,
+    };
+  }
+  if (!Array.isArray(parsed.rooms)) {
     parsed.rooms = structuredClone(INITIAL_DB.rooms);
   }
   if (!Array.isArray(parsed.teacherLeaves)) {
-    parsed.teacherLeaves = structuredClone(INITIAL_DB.teacherLeaves);
+    parsed.teacherLeaves = [];
   }
   if (!Array.isArray(parsed.families)) {
-    parsed.families = structuredClone(INITIAL_DB.families);
+    parsed.families = [];
   }
   parsed.teachers = (parsed.teachers || []).map((t) => ({
     ...t,
@@ -633,32 +642,32 @@ function normalizeWorkerState(parsed: DatabaseState): DatabaseState {
     availability:
       Array.isArray(t.availability) && t.availability.length > 0 ? t.availability : [...ALL_SHIFT_KEYS],
   }));
-  if (!Array.isArray(parsed.socialChannels) || parsed.socialChannels.length === 0) {
+  if (!Array.isArray(parsed.socialChannels)) {
     parsed.socialChannels = structuredClone(INITIAL_DB.socialChannels);
   }
   if (!Array.isArray(parsed.socialPosts)) {
-    parsed.socialPosts = structuredClone(INITIAL_DB.socialPosts);
+    parsed.socialPosts = [];
   }
   if (!parsed.notificationConfig) {
     parsed.notificationConfig = structuredClone(INITIAL_DB.notificationConfig);
   }
   if (!Array.isArray(parsed.notificationPrefs)) {
-    parsed.notificationPrefs = structuredClone(INITIAL_DB.notificationPrefs);
+    parsed.notificationPrefs = [];
   }
   if (!Array.isArray(parsed.classCheckins)) {
-    parsed.classCheckins = structuredClone(INITIAL_DB.classCheckins);
+    parsed.classCheckins = [];
   }
   if (!Array.isArray(parsed.reminderDispatchLogs)) {
-    parsed.reminderDispatchLogs = structuredClone(INITIAL_DB.reminderDispatchLogs);
+    parsed.reminderDispatchLogs = [];
   }
   parsed.printTemplates = ensureSystemPrintTemplates(parsed.printTemplates);
   if (!Array.isArray(parsed.archivedStudents)) parsed.archivedStudents = [];
   if (!Array.isArray(parsed.archivedTeachers)) parsed.archivedTeachers = [];
-  if (!Array.isArray(parsed.editorialArticles) || parsed.editorialArticles.length === 0) {
+  if (!Array.isArray(parsed.editorialArticles)) {
     parsed.editorialArticles = structuredClone(DEFAULT_EDITORIAL_ARTICLES);
   }
   parsed.reusableBlocks = ensureDefaultReusableBlocks(parsed.reusableBlocks);
-  if (!Array.isArray(parsed.promoBanners) || parsed.promoBanners.length === 0) {
+  if (!Array.isArray(parsed.promoBanners)) {
     parsed.promoBanners = structuredClone(DEFAULT_PROMO_BANNERS);
   }
   parsed.levelVisibility = sanitizeLevelVisibility(parsed.levelVisibility);
@@ -685,14 +694,8 @@ function normalizeWorkerState(parsed: DatabaseState): DatabaseState {
       return c;
     });
   }
-  if (Array.isArray(parsed.exams)) {
-    const existingExamIds = new Set(parsed.exams.map((e) => e.id));
-    const starterPrimaryExams = INITIAL_DB.exams.filter(
-      (e) => e.level === 'CAP_1' && !existingExamIds.has(e.id),
-    );
-    if (starterPrimaryExams.length > 0) {
-      parsed.exams = [...starterPrimaryExams, ...parsed.exams];
-    }
+  if (!Array.isArray(parsed.exams)) {
+    parsed.exams = [];
   }
   parsed.students = (parsed.students || []).map((st) => {
     let homeroomTeacherId = st.homeroomTeacherId;
@@ -1069,21 +1072,28 @@ export async function handleApiRequest(
     const visibleActiveStudentsCount = db.students.filter(
       (s) => s.status === 'ACTIVE' && isStudentPublished(s, levelVis),
     ).length;
+    const ov = db.siteConfigOverrides || {};
+    const activeCampuses = (db.campuses || []).filter((c) => c.active !== false);
+    const campusLabels =
+      activeCampuses.length > 0
+        ? activeCampuses.map((c) => `${c.name}${c.address ? `: ${c.address}` : ''}`)
+        : [
+            ov.campus1 || 'Cơ sở 1: 35 Lý Thường Kiệt, TP. Long Xuyên, Tỉnh An Giang',
+            ov.campus2 || 'Cơ sở 2: Trung Tâm Nhân Trí 2 — TP. Long Xuyên, Tỉnh An Giang',
+          ];
     return json({
       center: {
-        name: 'TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ',
-        shortName: 'Nhân Trí',
-        slogan: 'Trao tri thức – Gửi yêu thương',
+        name: ov.centerName || 'TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ',
+        shortName: ov.shortName || 'Nhân Trí',
+        slogan: ov.slogan || 'Trao tri thức – Gửi yêu thương',
         philosophy:
+          ov.philosophy ||
           'Soạn bài, trả bài, làm bài tập theo thời khóa biểu trong lớp · Tận tâm, tận lực, tận tình',
-        campuses: [
-          'Cơ sở 1: 35 Lý Thường Kiệt, TP. Long Xuyên, Tỉnh An Giang',
-          'Cơ sở 2: Trung Tâm Nhân Trí 2 — TP. Long Xuyên, Tỉnh An Giang',
-        ],
-        hotlineZalo: '0947 376 444 (Cô Tâm)',
-        email: 'trungtamnhantri.lxag@gmail.com',
-        facebookUrl: OFFICIAL_FANPAGE_URL,
-        domain: 'daythemnhantri.com',
+        campuses: campusLabels,
+        hotlineZalo: ov.hotlineZalo || '0947 376 444 (Cô Tâm)',
+        email: ov.contactEmail || 'trungtamnhantri.lxag@gmail.com',
+        facebookUrl: ov.facebookUrl || OFFICIAL_FANPAGE_URL,
+        domain: ov.domain || 'daythemnhantri.com',
       },
       courses: visibleCourses,
       teachers: visibleTeachers,
@@ -1119,7 +1129,7 @@ export async function handleApiRequest(
         activeStudents: visibleActiveStudentsCount,
         teachersCount: visibleTeachers.length,
         examsCount: visibleExams.length,
-        campusesCount: 2,
+        campusesCount: activeCampuses.length || 2,
       },
       security: {
         adminPasscodeConfigured: hasEnvPass || Boolean(db.adminPasscodeHash),
@@ -1139,7 +1149,8 @@ export async function handleApiRequest(
       schools: sanitizeSchoolCatalog(db.schools),
       communityPosts: projectPublicCommunityPosts(db),
       teacherResources: (db.teacherResources || []).filter((r) => r.status === 'PUBLISHED').slice(0, 60),
-    }, 200, 'public, max-age=15, stale-while-revalidate=45');
+      productionMode: db.productionMode !== false,
+    }, 200, 'no-store');
   }
 
   // 2. AUTH ROUTES
@@ -1409,6 +1420,52 @@ export async function handleApiRequest(
     return json({ error: 'Phương thức vào lớp không hợp lệ.' }, 400);
   }
 
+  if (method === 'POST' && pathname === '/api/v1/auth/admin-login') {
+    if (isWorkerRateLimited(request, 'admin-login', 8, 10 * 60_000)) {
+      return json({ error: 'Bạn đã thử mật khẩu quản trị quá nhiều lần. Vui lòng thử lại sau 10 phút.' }, 429);
+    }
+    const db = await loadState(env);
+    const envPass = env.ADMIN_PASSCODE?.trim();
+    const body = await readJson<{ passcode?: string }>();
+    const submitted = typeof body.passcode === 'string' ? body.passcode.trim() : '';
+    if (!envPass && !db.adminPasscodeHash) {
+      return json(
+        {
+          error: 'Chưa thiết lập mật khẩu Quản trị viên. Vui lòng đăng nhập Gmail chính thức hoặc tạo mật khẩu quản trị lần đầu.',
+          needsAdminClaim: true,
+        },
+        401,
+      );
+    }
+    const valid = envPass
+      ? Boolean(
+          submitted &&
+            timingSafeEqual(new TextEncoder().encode(submitted), new TextEncoder().encode(envPass)),
+        )
+      : Boolean(submitted && db.adminPasscodeHash && (await verifyPasscode(submitted, db.adminPasscodeHash)));
+    if (!valid) {
+      return json({ error: 'Mật khẩu Quản trị viên không chính xác.' }, 401);
+    }
+    const adminUser: AuthUser = {
+      id: 'admin-local-ops',
+      name: 'Admin Quản trị Vận hành',
+      email: ADMIN_EMAIL,
+      role: 'ADMIN',
+      authProvider: 'LOCAL_SESSION',
+      loginChannel: 'STAFF_GMAIL',
+    };
+    appendAuditLog(db, {
+      actorEmail: adminUser.email,
+      actorRole: 'ADMIN',
+      action: 'LOGIN_SUCCESS',
+      targetLabel: 'Quản trị CMS (Mật khẩu nội bộ)',
+      detail: 'Đăng nhập quản trị chính thức bằng mật khẩu Quản trị viên.',
+    });
+    await saveState(env, db);
+    const token = await signToken(adminUser, env);
+    return json({ token, user: adminUser });
+  }
+
   if (method === 'POST' && pathname === '/api/v1/auth/admin-claim') {
     if (isWorkerRateLimited(request, 'admin-claim', 6, 15 * 60_000)) {
       return json({ error: 'Thử quá nhiều lần. Vui lòng thử lại sau 15 phút.' }, 429);
@@ -1426,9 +1483,17 @@ export async function handleApiRequest(
       return json({ error: 'Mật khẩu quản trị cần tối thiểu 6 ký tự.' }, 400);
     }
     db.adminPasscodeHash = await hashPasscode(passcode);
+    const adminUser: AuthUser = {
+      id: 'admin-local-ops',
+      name: 'Admin Quản trị Vận hành',
+      email: ADMIN_EMAIL,
+      role: 'ADMIN',
+      authProvider: 'LOCAL_SESSION',
+      loginChannel: 'STAFF_GMAIL',
+    };
     await saveState(env, db);
-    const token = await signToken(DEMO_ACCOUNTS.ADMIN, env);
-    return json({ token, user: DEMO_ACCOUNTS.ADMIN, claimed: true });
+    const token = await signToken(adminUser, env);
+    return json({ token, user: adminUser, claimed: true });
   }
 
   if (method === 'POST' && pathname === '/api/v1/auth/firebase-bridge') {
@@ -6553,9 +6618,9 @@ export async function handleApiRequest(
     if (denied) return denied;
     const db = await loadState(env);
     const b = await readJson<Record<string, unknown>>();
-    const overrides = applySiteConfigOverride(db, b, user!.email);
+    const overrides = applySiteConfigOverride(db, b, user!.email, user!.role === 'SUPER_ADMIN');
     await saveState(env, db);
-    return json({ siteConfigOverrides: overrides });
+    return json({ siteConfigOverrides: overrides, stateVersion: db.stateVersion });
   }
 
   const coursePatchMatch = pathname.match(/^\/api\/v1\/courses\/([^/]+)$/);
@@ -6567,7 +6632,128 @@ export async function handleApiRequest(
     const updated = applyCoursePatch(db, decodeURIComponent(coursePatchMatch[1]), b);
     if (!updated) return json({ error: 'Không tìm thấy khóa học cần cập nhật.' }, 404);
     await saveState(env, db);
-    return json({ course: updated });
+    return json({ course: updated, stateVersion: db.stateVersion });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/system/hydrate-from-cloud') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const payload = await readJson<Record<string, unknown>>();
+    const applied: string[] = [];
+    if (payload.siteConfigOverrides && typeof payload.siteConfigOverrides === 'object') {
+      applySiteConfigOverride(
+        db,
+        payload.siteConfigOverrides as Record<string, unknown>,
+        user!.email,
+        user!.role === 'SUPER_ADMIN',
+      );
+      applied.push('siteConfig');
+    }
+    if (Array.isArray(payload.courses) && payload.courses.length > 0) {
+      db.courses = payload.courses as DatabaseState['courses'];
+      applied.push(`courses(${payload.courses.length})`);
+    }
+    if (Array.isArray(payload.schools) && payload.schools.length > 0) {
+      db.schools = sanitizeSchoolCatalog(payload.schools as DatabaseState['schools']);
+      applied.push(`schools(${db.schools.length})`);
+    }
+    if (Array.isArray(payload.campuses) && payload.campuses.length > 0) {
+      db.campuses = payload.campuses as DatabaseState['campuses'];
+      applied.push(`campuses(${payload.campuses.length})`);
+    }
+    if (Array.isArray(payload.rooms) && payload.rooms.length > 0) {
+      db.rooms = payload.rooms as DatabaseState['rooms'];
+      applied.push(`rooms(${payload.rooms.length})`);
+    }
+    if (Array.isArray(payload.teachers) && payload.teachers.length > 0) {
+      db.teachers = payload.teachers as DatabaseState['teachers'];
+      applied.push(`teachers(${payload.teachers.length})`);
+    }
+    if (Array.isArray(payload.students) && payload.students.length > 0) {
+      db.students = payload.students as DatabaseState['students'];
+      applied.push(`students(${payload.students.length})`);
+    }
+    if (Array.isArray(payload.timetable) && payload.timetable.length > 0) {
+      db.timetable = payload.timetable as DatabaseState['timetable'];
+      applied.push(`timetable(${payload.timetable.length})`);
+    }
+    if (Array.isArray(payload.scores) && payload.scores.length > 0) {
+      db.scores = payload.scores as DatabaseState['scores'];
+      applied.push(`scores(${payload.scores.length})`);
+    }
+    if (Array.isArray(payload.attendance) && payload.attendance.length > 0) {
+      db.attendance = payload.attendance as DatabaseState['attendance'];
+      applied.push(`attendance(${payload.attendance.length})`);
+    }
+    if (Array.isArray(payload.tuition) && payload.tuition.length > 0) {
+      db.tuition = payload.tuition as DatabaseState['tuition'];
+      applied.push(`tuition(${payload.tuition.length})`);
+    }
+    if (Array.isArray(payload.expenses) && payload.expenses.length > 0) {
+      db.expenses = payload.expenses as DatabaseState['expenses'];
+      applied.push(`expenses(${payload.expenses.length})`);
+    }
+    if (Array.isArray(payload.exams) && payload.exams.length > 0) {
+      db.exams = payload.exams as DatabaseState['exams'];
+      applied.push(`exams(${payload.exams.length})`);
+    }
+    if (Array.isArray(payload.examArchives) && payload.examArchives.length > 0) {
+      db.examArchives = payload.examArchives as DatabaseState['examArchives'];
+      applied.push(`examArchives(${payload.examArchives.length})`);
+    }
+    if (Array.isArray(payload.scoreAuditLogs) && payload.scoreAuditLogs.length > 0) {
+      db.scoreAuditLogs = payload.scoreAuditLogs as DatabaseState['scoreAuditLogs'];
+      applied.push(`scoreAuditLogs(${payload.scoreAuditLogs.length})`);
+    }
+    db.productionMode = true;
+    if (applied.length > 0) {
+      appendAuditLog(db, {
+        actorEmail: user!.email,
+        actorRole: user!.role,
+        action: 'POLICY_UPDATE',
+        targetLabel: 'Đồng bộ từ Cloud Firestore',
+        detail: `Khôi phục dữ liệu thực từ Firestore: ${applied.join(', ')}.`,
+      });
+      await saveState(env, db);
+    }
+    return json({ hydrated: applied.length > 0, applied, stateVersion: db.stateVersion });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/system/go-live-clean') {
+    const denied = requireRole(['SUPER_ADMIN']);
+    if (denied) return denied;
+    const b = await readJson<{ confirmPhrase?: string; clearSampleContent?: boolean; clearSampleExams?: boolean }>();
+    if (String(b.confirmPhrase || '').trim().toUpperCase() !== 'CHUYEN CHINH THUC') {
+      return json(
+        { error: 'Vui lòng nhập chính xác cụm xác nhận "CHUYEN CHINH THUC" để dọn sạch nội dung mẫu.' },
+        400,
+      );
+    }
+    const db = await loadState(env);
+    const clearEditorial = b.clearSampleContent !== false;
+    const clearExams = Boolean(b.clearSampleExams);
+    db.productionMode = true;
+    db.productionActivatedAt = new Date().toISOString();
+    db.authPolicy = { ...getPolicy(db), allowDemoPreview: false };
+    if (clearEditorial) {
+      db.socialPosts = [];
+      db.promoBanners = [];
+      db.editorialArticles = [];
+      db.communityPosts = [];
+    }
+    if (clearExams) {
+      db.exams = [];
+    }
+    appendAuditLog(db, {
+      actorEmail: user!.email,
+      actorRole: user!.role,
+      action: 'POLICY_UPDATE',
+      targetLabel: 'Chế độ Hoạt động Chính thức (Production)',
+      detail: `Đã tắt chế độ Demo/Mockdata và dọn sạch nội dung mẫu (${clearEditorial ? 'Tin bài/Banner/Cộng đồng' : 'Giữ nguyên bài viết'}${clearExams ? ', Kho đề mẫu' : ''}).`,
+    });
+    await saveState(env, db);
+    return json({ productionMode: true, allowDemoPreview: false, stateVersion: db.stateVersion });
   }
 
   // MULTI-CAMPUS MANAGEMENT (CS1, CS2, CS3...)

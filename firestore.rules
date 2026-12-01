@@ -212,12 +212,35 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'code', 'name', 'campus', 'capacity', 'active'])
         && data.keys().hasOnly(['id', 'code', 'name', 'campus', 'capacity', 'active', 'note'])
         && isValidId(data.id)
-        && isNonEmptyString(data.code, 24)
+        && isNonEmptyString(data.code, 30)
         && isNonEmptyString(data.name, 80)
         && isNonEmptyString(data.campus, 120)
-        && data.capacity is number && data.capacity >= 1 && data.capacity <= 100
+        && data.capacity is number && data.capacity >= 1 && data.capacity <= 200
         && data.active is bool
         && isOptionalString(data, 'note', 240);
+    }
+
+    function isValidSchool(data) {
+      return data.keys().hasAll(['id', 'name', 'level', 'active'])
+        && data.keys().hasOnly(['id', 'name', 'level', 'district', 'address', 'active', 'createdAt'])
+        && isValidId(data.id)
+        && isNonEmptyString(data.name, 140)
+        && data.level in ['TIEU_HOC', 'THCS', 'THPT']
+        && isOptionalString(data, 'district', 80)
+        && isOptionalString(data, 'address', 220)
+        && data.active is bool
+        && isOptionalString(data, 'createdAt', 40);
+    }
+
+    function isValidCampus(data) {
+      return data.keys().hasAll(['code', 'shortLabel', 'name', 'active'])
+        && data.keys().hasOnly(['code', 'shortLabel', 'name', 'address', 'active'])
+        && isValidId(data.code)
+        && data.code.size() <= 24
+        && isNonEmptyString(data.shortLabel, 40)
+        && isNonEmptyString(data.name, 120)
+        && isOptionalString(data, 'address', 220)
+        && data.active is bool;
     }
 
     function isValidTeacherLeave(data) {
@@ -271,7 +294,7 @@ service cloud.firestore {
         && (!('teacherGroup' in data) || data.teacherGroup in ['SUBJECT', 'TUTOR_REVIEW'])
         && isBoundedStringList(data.subjects, 12)
         && (!('teachableGrades' in data) || isBoundedNumberList(data.teachableGrades, 12, 1, 12))
-        && (!('campuses' in data) || isBoundedStringList(data.campuses, 4))
+        && (!('campuses' in data) || isBoundedStringList(data.campuses, 6))
         && (!('multiSubjectSupport' in data) || data.multiSubjectSupport is bool)
         && isNonEmptyString(data.degree, 140)
         && data.experienceYears is number && data.experienceYears >= 0 && data.experienceYears <= 60
@@ -304,7 +327,7 @@ service cloud.firestore {
         && isNonEmptyString(data.centerClass, 60)
         && isOptionalString(data, 'groupLabel', 60)
         && (!('studentIds' in data) || isBoundedStringList(data.studentIds, 40))
-        && (!('campus' in data) || data.campus in ['CS1', 'CS2'])
+        && isOptionalString(data, 'campus', 24)
         && isNonEmptyString(data.subject, 100)
         && isNonEmptyString(data.teacherId, 128)
         && isNonEmptyString(data.teacherName, 80)
@@ -336,7 +359,7 @@ service cloud.firestore {
         && isOptionalString(data, 'qrToken', 64)
         && isOptionalString(data, 'parentLinkCode', 24)
         && isNonEmptyString(data.fullName, 120)
-        && data.grade is number && data.grade >= 3 && data.grade <= 12
+        && data.grade is number && data.grade >= 1 && data.grade <= 12
         && data.level in ['CAP_1', 'CAP_2', 'CAP_3']
         && isNonEmptyString(data.centerClass, 60)
         && (!('enrolledClasses' in data) || isBoundedStringList(data.enrolledClasses, 10))
@@ -347,7 +370,7 @@ service cloud.firestore {
         && isOptionalString(data, 'roomId', 128)
         && isOptionalString(data, 'room', 60)
         && isNonEmptyString(data.parentName, 120)
-        && isNonEmptyString(data.parentPhone, 40)
+        && data.parentPhone is string && data.parentPhone.size() <= 40
         && isOptionalString(data, 'parentSecondaryPhone', 40)
         && isOptionalString(data, 'parentZalo', 40)
         && (!('parentEmails' in data) || isBoundedStringList(data.parentEmails, 5))
@@ -376,7 +399,10 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerUid', 'studentId', 'studentName', 'centerClass', 'subject',
           'examType', 'score', 'maxScore', 'date', 'school', 'source', 'verified',
-          'aiSummary', 'strengths', 'improvements', 'imageUrl'
+          'aiSummary', 'strengths', 'improvements', 'imageUrl',
+          'inputMethod', 'verificationStatus', 'submittedByName', 'submittedByRole', 'submittedByEmail',
+          'verifiedBy', 'verifiedAt', 'archiveId', 'archiveFolderPath', 'archiveImageHash',
+          'csvRow', 'aiConfidence', 'anomalyFlags'
         ])
         && isValidId(data.id)
         && isOptionalString(data, 'ownerUid', 128)
@@ -384,8 +410,8 @@ service cloud.firestore {
         && isNonEmptyString(data.studentName, 120)
         && isNonEmptyString(data.centerClass, 60)
         && isNonEmptyString(data.subject, 80)
-        && data.examType in ['15_PHUT', '1_TIET', 'GIUA_KY', 'CUOI_KY', 'TRAC_NGHIEM_ONLINE']
-        && data.score is number && data.score >= 0 && data.score <= 10
+        && data.examType in ['MIENG', '15_PHUT', '1_TIET', 'GIUA_KY', 'CUOI_KY', 'TRAC_NGHIEM_ONLINE']
+        && data.score is number && data.score >= 0 && data.score <= 100
         && data.maxScore is number && data.maxScore > 0 && data.maxScore <= 100
         && isNonEmptyString(data.date, 30)
         && isOptionalString(data, 'school', 140)
@@ -394,7 +420,96 @@ service cloud.firestore {
         && isOptionalString(data, 'aiSummary', 600)
         && (!('strengths' in data) || isBoundedStringList(data.strengths, 10))
         && (!('improvements' in data) || isBoundedStringList(data.improvements, 10))
-        && isOptionalString(data, 'imageUrl', 300);
+        && isOptionalString(data, 'imageUrl', 300)
+        && (!('inputMethod' in data) || data.inputMethod in ['MANUAL', 'SMART_PHOTO_AI', 'BULK_MANUAL', 'BULK_PHOTO_AI'])
+        && (!('verificationStatus' in data) || data.verificationStatus in ['VERIFIED', 'PENDING_VERIFY', 'FLAGGED', 'REJECTED'])
+        && isOptionalString(data, 'submittedByName', 120)
+        && (!('submittedByRole' in data) || data.submittedByRole in ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER', 'PARENT', 'STUDENT'])
+        && isOptionalString(data, 'submittedByEmail', 160)
+        && isOptionalString(data, 'verifiedBy', 160)
+        && isOptionalString(data, 'verifiedAt', 60)
+        && isOptionalString(data, 'archiveId', 128)
+        && isOptionalString(data, 'archiveFolderPath', 240)
+        && isOptionalString(data, 'archiveImageHash', 128)
+        && isOptionalString(data, 'csvRow', 600)
+        && (!('aiConfidence' in data) || (data.aiConfidence is number && data.aiConfidence >= 0 && data.aiConfidence <= 100))
+        && (!('anomalyFlags' in data) || isBoundedStringList(data.anomalyFlags, 10));
+    }
+
+    function isValidExamArchive(data) {
+      return data.keys().hasAll([
+          'id', 'studentId', 'studentCode', 'studentName', 'centerClass', 'subject',
+          'examType', 'folderPath', 'status', 'verificationStatus', 'inputMethod',
+          'submittedByName', 'submittedByRole', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'studentId', 'studentCode', 'studentName', 'centerClass', 'subject',
+          'examType', 'folderPath', 'imageUrl', 'imageHash', 'csvContent', 'extractedScore', 'maxScore',
+          'status', 'verificationStatus', 'anomalyFlags', 'linkedScoreId', 'inputMethod',
+          'submittedByName', 'submittedByRole', 'submittedByEmail', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isOptionalString(data, 'ownerUid', 128)
+        && isNonEmptyString(data.studentId, 128)
+        && isNonEmptyString(data.studentCode, 40)
+        && isNonEmptyString(data.studentName, 120)
+        && isNonEmptyString(data.centerClass, 60)
+        && isNonEmptyString(data.subject, 80)
+        && data.examType in ['MIENG', '15_PHUT', '1_TIET', 'GIUA_KY', 'CUOI_KY', 'TRAC_NGHIEM_ONLINE']
+        && isNonEmptyString(data.folderPath, 240)
+        && isOptionalString(data, 'imageUrl', 300)
+        && isOptionalString(data, 'imageHash', 128)
+        && isOptionalString(data, 'csvContent', 1200)
+        && (!('extractedScore' in data) || (data.extractedScore is number && data.extractedScore >= 0 && data.extractedScore <= 100))
+        && (!('maxScore' in data) || (data.maxScore is number && data.maxScore > 0 && data.maxScore <= 100))
+        && data.status in ['QUEUED', 'PROCESSING', 'DONE', 'FAILED']
+        && data.verificationStatus in ['VERIFIED', 'PENDING_VERIFY', 'FLAGGED', 'REJECTED']
+        && (!('anomalyFlags' in data) || isBoundedStringList(data.anomalyFlags, 10))
+        && isOptionalString(data, 'linkedScoreId', 128)
+        && data.inputMethod in ['MANUAL', 'SMART_PHOTO_AI', 'BULK_MANUAL', 'BULK_PHOTO_AI']
+        && isNonEmptyString(data.submittedByName, 120)
+        && data.submittedByRole in ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER', 'PARENT', 'STUDENT']
+        && isOptionalString(data, 'submittedByEmail', 160)
+        && isNonEmptyString(data.createdAt, 40);
+    }
+
+    function isValidScoreAuditLog(data) {
+      return data.keys().hasAll([
+          'id', 'timestamp', 'studentId', 'studentName', 'centerClass', 'subject',
+          'examType', 'score', 'inputMethod', 'verificationStatus', 'actorName', 'actorRole'
+        ])
+        && data.keys().hasOnly([
+          'id', 'timestamp', 'studentId', 'studentName', 'centerClass', 'subject',
+          'examType', 'score', 'inputMethod', 'verificationStatus', 'actorName', 'actorRole', 'actorEmail',
+          'folderPath', 'csvSnippet', 'anomalyFlags', 'note'
+        ])
+        && isValidId(data.id)
+        && isNonEmptyString(data.timestamp, 40)
+        && isNonEmptyString(data.studentId, 128)
+        && isNonEmptyString(data.studentName, 120)
+        && isNonEmptyString(data.centerClass, 60)
+        && isNonEmptyString(data.subject, 80)
+        && data.examType in ['MIENG', '15_PHUT', '1_TIET', 'GIUA_KY', 'CUOI_KY', 'TRAC_NGHIEM_ONLINE']
+        && data.score is number && data.score >= 0 && data.score <= 100
+        && data.inputMethod in ['MANUAL', 'SMART_PHOTO_AI', 'BULK_MANUAL', 'BULK_PHOTO_AI']
+        && data.verificationStatus in ['VERIFIED', 'PENDING_VERIFY', 'FLAGGED', 'REJECTED']
+        && isNonEmptyString(data.actorName, 120)
+        && data.actorRole in ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER', 'PARENT', 'STUDENT']
+        && isOptionalString(data, 'actorEmail', 160)
+        && isOptionalString(data, 'folderPath', 240)
+        && isOptionalString(data, 'csvSnippet', 600)
+        && (!('anomalyFlags' in data) || isBoundedStringList(data.anomalyFlags, 10))
+        && isOptionalString(data, 'note', 300);
+    }
+
+    function isValidSystemMeta(data) {
+      return data.keys().hasAll(['productionMode', 'stateVersion', 'syncedAt', 'syncedBy', 'counts'])
+        && data.keys().hasOnly(['productionMode', 'stateVersion', 'syncedAt', 'syncedBy', 'counts'])
+        && data.productionMode is bool
+        && data.stateVersion is number && data.stateVersion >= 0
+        && isNonEmptyString(data.syncedAt, 60)
+        && isNonEmptyString(data.syncedBy, 160)
+        && data.counts is map;
     }
 
     function isValidAttendance(data) {
@@ -470,7 +585,7 @@ service cloud.firestore {
         && isValidId(data.id)
         && isNonEmptyString(data.title, 200)
         && data.level in ['CAP_1', 'CAP_2', 'CAP_3']
-        && data.grade is number && data.grade >= 3 && data.grade <= 12
+        && data.grade is number && data.grade >= 1 && data.grade <= 12
         && isNonEmptyString(data.subject, 80)
         && data.durationMinutes is number && data.durationMinutes >= 5 && data.durationMinutes <= 180
         && isOptionalString(data, 'curriculumStandard', 160)
@@ -701,6 +816,24 @@ service cloud.firestore {
       allow delete: if isValidId(roomId) && isManager();
     }
 
+    // 4c. Public Schools Directory (Editable by Manager / Admin / SuperAdmin)
+    match /schools/{schoolId} {
+      allow get: if isValidId(schoolId);
+      allow list: if true;
+      allow create: if isValidId(schoolId) && isValidSchool(incoming()) && isManager();
+      allow update: if isValidId(schoolId) && isValidSchool(incoming()) && isManager();
+      allow delete: if isValidId(schoolId) && isManager();
+    }
+
+    // 4d. Public Center Campuses (Editable by Manager / Admin / SuperAdmin)
+    match /campuses/{campusCode} {
+      allow get: if isValidId(campusCode);
+      allow list: if true;
+      allow create: if isValidId(campusCode) && isValidCampus(incoming()) && isManager();
+      allow update: if isValidId(campusCode) && isValidCampus(incoming()) && isManager();
+      allow delete: if isValidId(campusCode) && isManager();
+    }
+
     // 5. Public Non-PII Faculty Directory (Editable by Manager / Admin / SuperAdmin)
     match /public_teachers/{teacherId} {
       allow get: if isValidId(teacherId);
@@ -762,6 +895,24 @@ service cloud.firestore {
       );
       allow update: if isValidId(scoreId) && isValidScore(incoming()) && isStaff();
       allow delete: if isValidId(scoreId) && isAdmin();
+    }
+
+    // 8b. Smart Exam Scan Archives (Staff or Owning Student/Parent)
+    match /exam_archives/{archiveId} {
+      allow get: if isValidId(archiveId) && isVerified() && (isStaff() || existing().ownerUid == request.auth.uid);
+      allow list: if isVerified() && (isStaff() || existing().ownerUid == request.auth.uid);
+      allow create: if isValidId(archiveId) && isValidExamArchive(incoming()) && isStaff();
+      allow update: if isValidId(archiveId) && isValidExamArchive(incoming()) && isStaff();
+      allow delete: if isValidId(archiveId) && isAdmin();
+    }
+
+    // 8c. Score Submission Audit Logs (Staff Read & Create; Admin Delete)
+    match /score_audit_logs/{logId} {
+      allow get: if isValidId(logId) && isVerified() && isStaff();
+      allow list: if isVerified() && isStaff();
+      allow create: if isValidId(logId) && isValidScoreAuditLog(incoming()) && isStaff();
+      allow update: if isValidId(logId) && isValidScoreAuditLog(incoming()) && isStaff();
+      allow delete: if isValidId(logId) && isAdmin();
     }
 
     // 9. Daily Attendance Logs
@@ -899,6 +1050,15 @@ service cloud.firestore {
       allow create: if isValidId(templateId) && isValidPrintTemplate(incoming()) && isManager();
       allow update: if isValidId(templateId) && isValidPrintTemplate(incoming()) && isManager();
       allow delete: if isValidId(templateId) && isManager() && (!('isSystemDefault' in existing()) || existing().isSystemDefault == false);
+    }
+
+    // 20. Live Production System Sync Metadata (Staff Read; Admin / SuperAdmin Write)
+    match /system_meta/{metaId} {
+      allow get: if isValidId(metaId) && isVerified() && isStaff();
+      allow list: if isVerified() && isStaff();
+      allow create: if isValidId(metaId) && isValidSystemMeta(incoming()) && isAdmin();
+      allow update: if isValidId(metaId) && isValidSystemMeta(incoming()) && isAdmin();
+      allow delete: if false;
     }
   }
 }

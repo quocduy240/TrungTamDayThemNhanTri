@@ -4,13 +4,16 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   ADMIN_EMAIL,
   ADMIN_EMAIL_SECONDARY,
+  auth,
   db,
   handleFirestoreError,
   isBootstrappedAdminEmail,
@@ -18,17 +21,28 @@ import {
   OperationType,
   SUPER_ADMIN_EMAIL,
 } from './firebase';
-import { apiRequest, type BootstrapPayload } from './api';
+import { apiRequest, type BootstrapPayload, type WorkspacePayload } from './api';
 import { DEFAULT_AUTH_POLICY } from './identityPolicy';
 import { DEFAULT_LEVEL_VISIBILITY, sanitizeLevelVisibility } from './gradeLevelConfig';
 import type {
+  AttendanceRecord,
   AuthPolicy,
   AuthUser,
+  CampusInfo,
   CoursePackage,
+  ExamArchiveItem,
+  ExpenseRecord,
   NationalExam,
   RoleInviteDoc,
+  Room,
+  SchoolInfo,
+  ScoreRecord,
+  ScoreSubmissionAuditLog,
   SiteConfig,
+  Student,
+  Teacher,
   TimetableSlot,
+  TuitionRecord,
   UserProfileDoc,
   UserRole,
 } from '../types';
@@ -429,6 +443,7 @@ export async function saveSiteConfigPatch(
   patch: Partial<SiteConfig>,
   userEmail: string,
   isSuperAdmin: boolean,
+  options?: { syncFirestore?: boolean },
 ): Promise<SiteConfig> {
   const ref = doc(db, 'site_config', 'main');
   const filteredPatch: Partial<SiteConfig> = {};
@@ -447,14 +462,23 @@ export async function saveSiteConfigPatch(
   });
 
   let backendSaved = false;
+  let backendError: unknown = null;
   try {
     await apiRequest('/api/v1/site-config', {
       method: 'PATCH',
       body: JSON.stringify(nextConfig),
     });
     backendSaved = true;
-  } catch {
-    // Backend fallback may be unavailable if user isn't logged into backend session yet; continue Firestore write
+  } catch (err) {
+    backendError = err;
+  }
+
+  const shouldSyncFirestore =
+    options?.syncFirestore !== false && Boolean(auth.currentUser?.emailVerified);
+
+  if (!shouldSyncFirestore) {
+    if (backendSaved) return nextConfig;
+    throw backendError instanceof Error ? backendError : new Error('Không thể lưu cấu hình vào cơ sở dữ liệu.');
   }
 
   try {
@@ -486,7 +510,6 @@ export async function saveSiteConfigPatch(
     return nextConfig;
   } catch (error) {
     if (backendSaved) {
-      // Backend already persisted the config cleanly; avoid breaking UX when client Firestore is offline
       console.warn('Site config saved to backend; Firestore sync deferred:', error);
       return nextConfig;
     }
@@ -494,7 +517,10 @@ export async function saveSiteConfigPatch(
   }
 }
 
-export async function saveCourseToFirestore(course: CoursePackage): Promise<void> {
+export async function saveCourseToFirestore(
+  course: CoursePackage,
+  options?: { syncFirestore?: boolean },
+): Promise<void> {
   const safeCourse: CoursePackage = {
     id: clampStr(course.id, 128),
     level: course.level,
@@ -517,14 +543,23 @@ export async function saveCourseToFirestore(course: CoursePackage): Promise<void
   };
 
   let backendSaved = false;
+  let backendError: unknown = null;
   try {
     await apiRequest(`/api/v1/courses/${encodeURIComponent(safeCourse.id)}`, {
       method: 'PATCH',
       body: JSON.stringify(safeCourse),
     });
     backendSaved = true;
-  } catch {
-    // Continue to Firestore write
+  } catch (err) {
+    backendError = err;
+  }
+
+  const shouldSyncFirestore =
+    options?.syncFirestore !== false && Boolean(auth.currentUser?.emailVerified);
+
+  if (!shouldSyncFirestore) {
+    if (backendSaved) return;
+    throw backendError instanceof Error ? backendError : new Error('Không thể lưu khóa học vào cơ sở dữ liệu.');
   }
 
   try {
@@ -601,64 +636,204 @@ export async function updateUserActiveStatus(uid: string, active: boolean): Prom
   }
 }
 
-export async function syncInitialSeedToFirestore(
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
+function isValidFirestoreDocId(id: string): boolean {
+  return typeof id === 'string' && id.length > 0 && id.length <= 128 && /^[a-zA-Z0-9_-]+$/.test(id);
+}
+
+async function batchUpsertCollection(
+  colName: string,
+  items: Array<{ id: string; data: Record<string, unknown> }>,
+): Promise<number> {
+  const validItems = items.filter((item) => isValidFirestoreDocId(item.id));
+  if (validItems.length === 0) return 0;
+  const CHUNK_SIZE = 350;
+  for (let i = 0; i < validItems.length; i += CHUNK_SIZE) {
+    const chunk = validItems.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const item of chunk) {
+      batch.set(doc(db, colName, item.id), stripUndefinedDeep(item.data), { merge: true });
+    }
+    await batch.commit();
+  }
+  return validItems.length;
+}
+
+export interface CloudSyncSummary {
+  coursesSynced: number;
+  schoolsSynced: number;
+  campusesSynced: number;
+  roomsSynced: number;
+  teachersSynced: number;
+  studentsSynced: number;
+  timetableSynced: number;
+  scoresSynced: number;
+  attendanceSynced: number;
+  tuitionSynced: number;
+  expensesSynced: number;
+  examsSynced: number;
+  examArchivesSynced: number;
+  scoreAuditLogsSynced: number;
+  syncedAt: string;
+}
+
+export interface CloudLiveMeta {
+  productionMode: boolean;
+  stateVersion: number;
+  syncedAt: string;
+  syncedBy: string;
+  counts: {
+    courses: number;
+    schools: number;
+    campuses: number;
+    rooms: number;
+    teachers: number;
+    students: number;
+    timetable: number;
+    scores: number;
+    attendance: number;
+    tuition: number;
+    expenses: number;
+    exams: number;
+  };
+}
+
+export async function readCloudLiveMeta(): Promise<CloudLiveMeta | null> {
+  if (!auth.currentUser?.emailVerified) return null;
+  try {
+    const snap = await withShortTimeout(getDoc(doc(db, 'system_meta', 'live_status')), 4000);
+    if (!snap.exists()) return null;
+    return snap.data() as CloudLiveMeta;
+  } catch {
+    return null;
+  }
+}
+
+export async function syncLiveWorkspaceToFirestore(
+  workspace: WorkspacePayload | null,
   bootstrap: BootstrapPayload,
   currentConfig: SiteConfig,
   userEmail: string,
-): Promise<{
-  coursesSynced: number;
-  teachersSynced: number;
-  timetableSynced: number;
-  examsSynced: number;
-}> {
-  // 1. Seed site_config/main
+): Promise<CloudSyncSummary> {
+  const nowIso = new Date().toISOString();
+
+  // 1. Live SiteConfig
   const safeCfg = sanitizeSiteConfig({
     ...currentConfig,
     updatedBy: userEmail,
-    updatedAt: new Date().toISOString(),
+    updatedAt: nowIso,
   });
   try {
-    await setDoc(doc(db, 'site_config', 'main'), safeCfg);
+    await setDoc(doc(db, 'site_config', 'main'), stripUndefinedDeep(safeCfg as unknown as Record<string, unknown>), { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'site_config/main');
   }
 
-  // 2. Seed courses
-  for (const course of bootstrap.courses) {
-    await saveCourseToFirestore(course);
+  // 2. Courses
+  const courses = bootstrap.courses || [];
+  for (const course of courses) {
+    await saveCourseToFirestore(course, { syncFirestore: true });
   }
 
-  // 3. Seed public non-PII teachers
-  for (const teacher of bootstrap.teachers) {
-    try {
-      await setDoc(doc(db, 'public_teachers', teacher.id), {
+  // 3. Schools & Campuses
+  const schools = workspace?.schools || bootstrap.schools || [];
+  const schoolsSynced = await batchUpsertCollection(
+    'schools',
+    schools.map((sc) => ({
+      id: sc.id,
+      data: {
+        id: sc.id,
+        name: clampStr(sc.name, 140),
+        level: sc.level,
+        district: sc.district ? clampStr(sc.district, 80) : undefined,
+        address: sc.address ? clampStr(sc.address, 220) : undefined,
+        active: sc.active !== false,
+        createdAt: sc.createdAt ? clampStr(sc.createdAt, 40) : undefined,
+      },
+    })),
+  );
+
+  const campuses = workspace?.campuses || bootstrap.campuses || [];
+  const campusesSynced = await batchUpsertCollection(
+    'campuses',
+    campuses.map((cp) => ({
+      id: cp.code,
+      data: {
+        code: clampStr(cp.code, 24),
+        shortLabel: clampStr(cp.shortLabel || cp.code, 40),
+        name: clampStr(cp.name, 120),
+        address: cp.address ? clampStr(cp.address, 220) : undefined,
+        active: cp.active !== false,
+      },
+    })),
+  );
+
+  // 4. Rooms
+  const rooms = workspace?.rooms || [];
+  const roomsSynced = await batchUpsertCollection(
+    'rooms',
+    rooms.map((rm) => ({
+      id: rm.id,
+      data: {
+        id: rm.id,
+        code: clampStr(rm.code, 30),
+        name: clampStr(rm.name, 80),
+        campus: clampStr(rm.campus, 120),
+        capacity: Math.max(1, Math.min(200, Number(rm.capacity) || 20)),
+        active: rm.active !== false,
+        note: rm.note ? clampStr(rm.note, 240) : undefined,
+      },
+    })),
+  );
+
+  // 5. Public Teachers
+  const teachers = workspace?.teachers || bootstrap.teachers || [];
+  const teachersSynced = await batchUpsertCollection(
+    'public_teachers',
+    teachers.map((teacher) => ({
+      id: teacher.id,
+      data: {
         id: teacher.id,
         name: clampStr(teacher.name, 120),
         shortName: clampStr(teacher.shortName, 60),
-        ...(teacher.teacherGroup ? { teacherGroup: teacher.teacherGroup } : {}),
-        subjects: teacher.subjects.slice(0, 12).map((s) => clampStr(s, 200)),
-        ...(Array.isArray(teacher.teachableGrades)
-          ? { teachableGrades: teacher.teachableGrades.slice(0, 12) }
-          : {}),
-        ...(Array.isArray(teacher.campuses) ? { campuses: teacher.campuses.slice(0, 4) } : {}),
-        ...(typeof teacher.multiSubjectSupport === 'boolean'
-          ? { multiSubjectSupport: teacher.multiSubjectSupport }
-          : {}),
+        teacherGroup: teacher.teacherGroup,
+        subjects: (teacher.subjects || []).slice(0, 12).map((s) => clampStr(s, 200)),
+        teachableGrades: Array.isArray(teacher.teachableGrades)
+          ? teacher.teachableGrades.slice(0, 12)
+          : undefined,
+        campuses: Array.isArray(teacher.campuses) ? teacher.campuses.slice(0, 6) : undefined,
+        multiSubjectSupport:
+          typeof teacher.multiSubjectSupport === 'boolean' ? teacher.multiSubjectSupport : undefined,
         degree: clampStr(teacher.degree, 140),
         experienceYears: Number(teacher.experienceYears) || 1,
         roomDefault: clampStr(teacher.roomDefault, 60),
         status: teacher.status,
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `public_teachers/${teacher.id}`);
-    }
-  }
+      },
+    })),
+  );
 
-  // 4. Seed public_timetable
-  const slots = bootstrap.timetable || [];
-  for (const slot of slots) {
-    try {
-      await setDoc(doc(db, 'public_timetable', slot.id), {
+  // 6. Timetable
+  const slots = workspace?.timetable || bootstrap.timetable || [];
+  const timetableSynced = await batchUpsertCollection(
+    'public_timetable',
+    slots.map((slot) => ({
+      id: slot.id,
+      data: {
         id: slot.id,
         weekLabel: clampStr(slot.weekLabel, 80),
         period: slot.period,
@@ -666,29 +841,145 @@ export async function syncInitialSeedToFirestore(
         timeRange: clampStr(slot.timeRange, 40),
         day: slot.day,
         centerClass: clampStr(slot.centerClass, 60),
-        ...(slot.groupLabel ? { groupLabel: clampStr(slot.groupLabel, 60) } : {}),
-        ...(Array.isArray(slot.studentIds) && slot.studentIds.length > 0
-          ? { studentIds: slot.studentIds.slice(0, 40) }
-          : {}),
-        ...(slot.campus ? { campus: slot.campus } : {}),
+        groupLabel: slot.groupLabel ? clampStr(slot.groupLabel, 60) : undefined,
+        studentIds:
+          Array.isArray(slot.studentIds) && slot.studentIds.length > 0
+            ? slot.studentIds.slice(0, 40)
+            : undefined,
+        campus: slot.campus ? clampStr(slot.campus, 24) : undefined,
         subject: clampStr(slot.subject, 100),
         teacherId: clampStr(slot.teacherId, 128),
         teacherName: clampStr(slot.teacherName, 80),
         room: clampStr(slot.room, 60),
         slotType: slot.slotType,
         status: slot.status,
-        ...(slot.note ? { note: clampStr(slot.note, 300) } : {}),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `public_timetable/${slot.id}`);
-    }
-  }
+        note: slot.note ? clampStr(slot.note, 300) : undefined,
+      },
+    })),
+  );
 
-  // 5. Seed national GDPT 2018 exams
-  const exams = bootstrap.exams || [];
-  for (const exam of exams) {
-    try {
-      await setDoc(doc(db, 'exams', exam.id), {
+  // 7. Operational Protected Collections (Admin/SuperAdmin only)
+  const students = workspace?.students || [];
+  const studentsSynced = await batchUpsertCollection(
+    'students',
+    students.map((st) => ({
+      id: st.id,
+      data: {
+        id: st.id,
+        code: clampStr(st.code, 40),
+        fullName: clampStr(st.fullName, 120),
+        grade: Math.max(1, Math.min(12, Number(st.grade) || 6)),
+        level: st.level,
+        centerClass: clampStr(st.centerClass, 60),
+        schoolClass: clampStr(st.schoolClass || '', 40),
+        school: clampStr(st.school || 'Chưa cập nhật', 140),
+        homeroomTeacher: clampStr(st.homeroomTeacher || '', 80),
+        room: clampStr(st.room || '', 60),
+        parentName: clampStr(st.parentName || 'Phụ huynh', 120),
+        parentPhone: clampStr(st.parentPhone || '', 40),
+        parentZalo: clampStr(st.parentZalo || st.parentPhone || '', 40),
+        parentEmails: Array.isArray(st.parentEmails) ? st.parentEmails.slice(0, 5) : undefined,
+        studentEmail: st.studentEmail ? clampStr(st.studentEmail, 160) : undefined,
+        packageType: st.packageType,
+        hasBoarding: Boolean(st.hasBoarding),
+        hasShuttle: Boolean(st.hasShuttle),
+        annualPrepaid: Boolean(st.annualPrepaid),
+        enrolledSubjects: Array.isArray(st.enrolledSubjects) ? st.enrolledSubjects.slice(0, 15) : [],
+        status: st.status,
+        accessStatus: st.accessStatus || 'ACTIVE',
+      },
+    })),
+  );
+
+  const scores = workspace?.scores || [];
+  const scoresSynced = await batchUpsertCollection(
+    'scores',
+    scores.map((sc) => ({
+      id: sc.id,
+      data: {
+        id: sc.id,
+        studentId: clampStr(sc.studentId, 128),
+        studentName: clampStr(sc.studentName, 120),
+        centerClass: clampStr(sc.centerClass, 60),
+        subject: clampStr(sc.subject, 80),
+        examType: sc.examType,
+        score: Number(sc.score) || 0,
+        maxScore: Number(sc.maxScore) || 10,
+        date: clampStr(sc.date, 30),
+        school: sc.school ? clampStr(sc.school, 140) : undefined,
+        source: sc.source,
+        verified: Boolean(sc.verified),
+        aiSummary: sc.aiSummary ? clampStr(sc.aiSummary, 600) : undefined,
+        imageUrl: sc.imageUrl ? clampStr(sc.imageUrl, 300) : undefined,
+        inputMethod: sc.inputMethod,
+        verificationStatus: sc.verificationStatus,
+      },
+    })),
+  );
+
+  const attendance = workspace?.attendance || [];
+  const attendanceSynced = await batchUpsertCollection(
+    'attendance',
+    attendance.map((att) => ({
+      id: att.id,
+      data: {
+        id: att.id,
+        date: clampStr(att.date, 30),
+        studentId: clampStr(att.studentId, 128),
+        studentName: clampStr(att.studentName, 120),
+        centerClass: clampStr(att.centerClass, 60),
+        shiftLabel: clampStr(att.shiftLabel, 100),
+        status: att.status,
+        note: att.note ? clampStr(att.note, 300) : undefined,
+        parentNotified: Boolean(att.parentNotified),
+      },
+    })),
+  );
+
+  const tuition = workspace?.tuition || [];
+  const tuitionSynced = await batchUpsertCollection(
+    'tuition',
+    tuition.map((tu) => ({
+      id: tu.id,
+      data: {
+        id: tu.id,
+        studentId: clampStr(tu.studentId, 128),
+        studentName: clampStr(tu.studentName, 120),
+        centerClass: clampStr(tu.centerClass, 60),
+        parentPhone: tu.parentPhone ? clampStr(tu.parentPhone, 40) : undefined,
+        monthLabel: clampStr(tu.monthLabel, 120),
+        totalAmount: Math.max(0, Number(tu.totalAmount) || 0),
+        paidAmount: Math.max(0, Number(tu.paidAmount) || 0),
+        dueDate: clampStr(tu.dueDate, 30),
+        status: tu.status,
+        paymentMethod: tu.paymentMethod,
+        paidAt: tu.paidAt ? clampStr(tu.paidAt, 30) : undefined,
+        remindersSent: Math.max(0, Number(tu.remindersSent) || 0),
+      },
+    })),
+  );
+
+  const expenses = workspace?.expenses || [];
+  const expensesSynced = await batchUpsertCollection(
+    'expenses',
+    expenses.map((ex) => ({
+      id: ex.id,
+      data: {
+        id: ex.id,
+        date: clampStr(ex.date, 30),
+        category: ex.category,
+        description: clampStr(ex.description, 260),
+        amount: Math.max(0, Number(ex.amount) || 0),
+      },
+    })),
+  );
+
+  const exams = workspace?.exams || bootstrap.exams || [];
+  const examsSynced = await batchUpsertCollection(
+    'exams',
+    exams.map((exam) => ({
+      id: exam.id,
+      data: {
         id: exam.id,
         title: clampStr(exam.title, 200),
         level: exam.level,
@@ -698,14 +989,98 @@ export async function syncInitialSeedToFirestore(
         curriculumStandard: clampStr(exam.curriculumStandard, 160),
         difficulty: exam.difficulty,
         attemptsCount: exam.attemptsCount,
-        questions: exam.questions.slice(0, 50),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `exams/${exam.id}`);
-    }
+        questions: (exam.questions || []).slice(0, 50),
+      },
+    })),
+  );
+
+  const examArchives = workspace?.examArchives || [];
+  const examArchivesSynced = await batchUpsertCollection(
+    'exam_archives',
+    examArchives.map((ar) => ({
+      id: ar.id,
+      data: {
+        id: ar.id,
+        studentId: clampStr(ar.studentId, 128),
+        studentCode: clampStr(ar.studentCode, 40),
+        studentName: clampStr(ar.studentName, 120),
+        centerClass: clampStr(ar.centerClass, 60),
+        subject: clampStr(ar.subject, 80),
+        examType: ar.examType,
+        folderPath: clampStr(ar.folderPath, 240),
+        imageUrl: ar.imageUrl ? clampStr(ar.imageUrl, 300) : undefined,
+        imageHash: ar.imageHash ? clampStr(ar.imageHash, 128) : undefined,
+        csvContent: ar.csvContent ? clampStr(ar.csvContent, 1200) : undefined,
+        extractedScore: typeof ar.extractedScore === 'number' ? ar.extractedScore : undefined,
+        maxScore: typeof ar.maxScore === 'number' ? ar.maxScore : undefined,
+        status: ar.status,
+        verificationStatus: ar.verificationStatus,
+        anomalyFlags: Array.isArray(ar.anomalyFlags) ? ar.anomalyFlags.slice(0, 10) : [],
+        linkedScoreId: ar.linkedScoreId ? clampStr(ar.linkedScoreId, 128) : undefined,
+        inputMethod: ar.inputMethod,
+        submittedByName: clampStr(ar.submittedByName, 120),
+        submittedByRole: ar.submittedByRole,
+        submittedByEmail: ar.submittedByEmail ? clampStr(ar.submittedByEmail, 160) : undefined,
+        createdAt: clampStr(ar.createdAt, 40),
+      },
+    })),
+  );
+
+  const scoreAuditLogs = workspace?.scoreAuditLogs || [];
+  const scoreAuditLogsSynced = await batchUpsertCollection(
+    'score_audit_logs',
+    scoreAuditLogs.slice(0, 200).map((lg) => ({
+      id: lg.id,
+      data: {
+        id: lg.id,
+        timestamp: clampStr(lg.timestamp, 40),
+        studentId: clampStr(lg.studentId, 128),
+        studentName: clampStr(lg.studentName, 120),
+        centerClass: clampStr(lg.centerClass, 60),
+        subject: clampStr(lg.subject, 80),
+        examType: lg.examType,
+        score: Number(lg.score) || 0,
+        inputMethod: lg.inputMethod,
+        verificationStatus: lg.verificationStatus,
+        actorName: clampStr(lg.actorName, 120),
+        actorRole: lg.actorRole,
+        actorEmail: lg.actorEmail ? clampStr(lg.actorEmail, 160) : undefined,
+        folderPath: lg.folderPath ? clampStr(lg.folderPath, 240) : undefined,
+        csvSnippet: lg.csvSnippet ? clampStr(lg.csvSnippet, 600) : undefined,
+        anomalyFlags: Array.isArray(lg.anomalyFlags) ? lg.anomalyFlags.slice(0, 10) : undefined,
+        note: lg.note ? clampStr(lg.note, 300) : undefined,
+      },
+    })),
+  );
+
+  // 8. System live status metadata
+  const liveMeta: CloudLiveMeta = {
+    productionMode: true,
+    stateVersion: workspace?.stateVersion || 1,
+    syncedAt: nowIso,
+    syncedBy: clampStr(userEmail, 160),
+    counts: {
+      courses: courses.length,
+      schools: schoolsSynced,
+      campuses: campusesSynced,
+      rooms: roomsSynced,
+      teachers: teachersSynced,
+      students: studentsSynced,
+      timetable: timetableSynced,
+      scores: scoresSynced,
+      attendance: attendanceSynced,
+      tuition: tuitionSynced,
+      expenses: expensesSynced,
+      exams: examsSynced,
+    },
+  };
+  try {
+    await setDoc(doc(db, 'system_meta', 'live_status'), liveMeta, { merge: true });
+  } catch (error) {
+    console.warn('Could not update system_meta/live_status:', error);
   }
 
-  // 6. Ensure bootstrapped Admin invites exist if SuperAdmin triggered sync
+  // 9. Ensure bootstrapped Admin invites exist if SuperAdmin triggered sync
   if (userEmail.toLowerCase() === SUPER_ADMIN_EMAIL) {
     try {
       await upsertRoleInvite({
@@ -726,9 +1101,116 @@ export async function syncInitialSeedToFirestore(
   }
 
   return {
-    coursesSynced: bootstrap.courses.length,
-    teachersSynced: bootstrap.teachers.length,
-    timetableSynced: slots.length,
-    examsSynced: exams.length,
+    coursesSynced: courses.length,
+    schoolsSynced,
+    campusesSynced,
+    roomsSynced,
+    teachersSynced,
+    studentsSynced,
+    timetableSynced,
+    scoresSynced,
+    attendanceSynced,
+    tuitionSynced,
+    expensesSynced,
+    examsSynced,
+    examArchivesSynced,
+    scoreAuditLogsSynced,
+    syncedAt: nowIso,
   };
+}
+
+export async function readLiveDatabaseFromFirestore(): Promise<{
+  siteConfigOverrides?: Partial<SiteConfig>;
+  courses: CoursePackage[];
+  schools: SchoolInfo[];
+  campuses: CampusInfo[];
+  rooms: Room[];
+  teachers: Teacher[];
+  students: Student[];
+  timetable: TimetableSlot[];
+  scores: ScoreRecord[];
+  attendance: AttendanceRecord[];
+  tuition: TuitionRecord[];
+  expenses: ExpenseRecord[];
+  exams: NationalExam[];
+  examArchives: ExamArchiveItem[];
+  scoreAuditLogs: ScoreSubmissionAuditLog[];
+}> {
+  const safeGetCol = async <T,>(name: string): Promise<T[]> => {
+    try {
+      const snap = await withShortTimeout(getDocs(collection(db, name)), 6000);
+      return snap.docs.map((d) => d.data() as T);
+    } catch {
+      return [];
+    }
+  };
+
+  let siteConfigOverrides: Partial<SiteConfig> | undefined;
+  try {
+    const cfgSnap = await withShortTimeout(getDoc(doc(db, 'site_config', 'main')), 4000);
+    if (cfgSnap.exists()) {
+      siteConfigOverrides = cfgSnap.data() as Partial<SiteConfig>;
+    }
+  } catch {
+    // ignore
+  }
+
+  const [
+    courses,
+    schools,
+    campuses,
+    rooms,
+    teachers,
+    students,
+    timetable,
+    scores,
+    attendance,
+    tuition,
+    expenses,
+    exams,
+    examArchives,
+    scoreAuditLogs,
+  ] = await Promise.all([
+    safeGetCol<CoursePackage>('courses'),
+    safeGetCol<SchoolInfo>('schools'),
+    safeGetCol<CampusInfo>('campuses'),
+    safeGetCol<Room>('rooms'),
+    safeGetCol<Teacher>('public_teachers'),
+    safeGetCol<Student>('students'),
+    safeGetCol<TimetableSlot>('public_timetable'),
+    safeGetCol<ScoreRecord>('scores'),
+    safeGetCol<AttendanceRecord>('attendance'),
+    safeGetCol<TuitionRecord>('tuition'),
+    safeGetCol<ExpenseRecord>('expenses'),
+    safeGetCol<NationalExam>('exams'),
+    safeGetCol<ExamArchiveItem>('exam_archives'),
+    safeGetCol<ScoreSubmissionAuditLog>('score_audit_logs'),
+  ]);
+
+  return {
+    siteConfigOverrides,
+    courses,
+    schools,
+    campuses,
+    rooms,
+    teachers,
+    students,
+    timetable,
+    scores,
+    attendance,
+    tuition,
+    expenses,
+    exams,
+    examArchives,
+    scoreAuditLogs,
+  };
+}
+
+export async function syncInitialSeedToFirestore(
+  bootstrap: BootstrapPayload,
+  currentConfig: SiteConfig,
+  userEmail: string,
+  workspace: WorkspacePayload | null = null,
+): Promise<CloudSyncSummary> {
+  return syncLiveWorkspaceToFirestore(workspace, bootstrap, currentConfig, userEmail);
 }

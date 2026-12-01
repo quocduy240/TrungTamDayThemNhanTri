@@ -11,7 +11,7 @@ export const DEFAULT_AUTH_POLICY: AuthPolicy = {
   allowStudentPersonalGmail: true,
   minGradeForPersonalGmail: 8,
   requireAuthForClassroom: true,
-  allowDemoPreview: true,
+  allowDemoPreview: false,
 };
 
 /**

@@ -320,6 +320,7 @@ export interface BootstrapPayload {
   schools?: SchoolInfo[];
   communityPosts?: CommunityPost[];
   teacherResources?: TeacherResourceContribution[];
+  productionMode?: boolean;
 }
 
 export interface WorkspacePayload {

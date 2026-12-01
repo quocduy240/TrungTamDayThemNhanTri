@@ -1162,6 +1162,8 @@ export interface DatabaseState {
   auditLogs?: AccessAuditLog[];
   adminPasscodeHash?: string;
   stateVersion?: number;
+  productionMode?: boolean;
+  productionActivatedAt?: string;
 }
 
 export interface MediaUploadResult {

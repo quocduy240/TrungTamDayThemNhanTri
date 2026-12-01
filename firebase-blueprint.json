@@ -176,6 +176,9 @@
         "shortName": { "type": "string", "minLength": 2, "maxLength": 60 },
         "teacherGroup": { "type": "string", "enum": ["SUBJECT", "TUTOR_REVIEW"] },
         "subjects": { "type": "array" },
+        "teachableGrades": { "type": "array" },
+        "campuses": { "type": "array" },
+        "multiSubjectSupport": { "type": "boolean" },
         "degree": { "type": "string", "maxLength": 140 },
         "experienceYears": { "type": "number" },
         "roomDefault": { "type": "string", "maxLength": 60 },
@@ -201,6 +204,9 @@
         "timeRange": { "type": "string", "maxLength": 40 },
         "day": { "type": "string", "enum": ["T2", "T3", "T4", "T5", "T6", "T7"] },
         "centerClass": { "type": "string", "maxLength": 60 },
+        "groupLabel": { "type": "string", "maxLength": 60 },
+        "studentIds": { "type": "array" },
+        "campus": { "type": "string", "maxLength": 24 },
         "subject": { "type": "string", "maxLength": 100 },
         "teacherId": { "type": "string", "maxLength": 128 },
         "teacherName": { "type": "string", "maxLength": 80 },
@@ -268,7 +274,7 @@
         "studentName": { "type": "string", "maxLength": 120 },
         "centerClass": { "type": "string", "maxLength": 60 },
         "subject": { "type": "string", "maxLength": 80 },
-        "examType": { "type": "string", "enum": ["15_PHUT", "1_TIET", "GIUA_KY", "CUOI_KY", "TRAC_NGHIEM_ONLINE"] },
+        "examType": { "type": "string", "enum": ["MIENG", "15_PHUT", "1_TIET", "GIUA_KY", "CUOI_KY", "TRAC_NGHIEM_ONLINE"] },
         "score": { "type": "number" },
         "maxScore": { "type": "number" },
         "date": { "type": "string", "maxLength": 30 },
@@ -278,7 +284,20 @@
         "aiSummary": { "type": "string", "maxLength": 600 },
         "strengths": { "type": "array" },
         "improvements": { "type": "array" },
-        "imageUrl": { "type": "string", "maxLength": 300 }
+        "imageUrl": { "type": "string", "maxLength": 300 },
+        "inputMethod": { "type": "string", "enum": ["MANUAL", "SMART_PHOTO_AI", "BULK_MANUAL", "BULK_PHOTO_AI"] },
+        "verificationStatus": { "type": "string", "enum": ["VERIFIED", "PENDING_VERIFY", "FLAGGED", "REJECTED"] },
+        "submittedByName": { "type": "string", "maxLength": 120 },
+        "submittedByRole": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "MANAGER", "TEACHER", "PARENT", "STUDENT"] },
+        "submittedByEmail": { "type": "string", "maxLength": 160 },
+        "verifiedBy": { "type": "string", "maxLength": 160 },
+        "verifiedAt": { "type": "string", "maxLength": 60 },
+        "archiveId": { "type": "string", "maxLength": 128 },
+        "archiveFolderPath": { "type": "string", "maxLength": 240 },
+        "archiveImageHash": { "type": "string", "maxLength": 128 },
+        "csvRow": { "type": "string", "maxLength": 600 },
+        "aiConfidence": { "type": "number" },
+        "anomalyFlags": { "type": "array" }
       },
       "required": ["id", "studentId", "studentName", "centerClass", "subject", "examType", "score", "maxScore", "date", "source", "verified"]
     },
@@ -496,6 +515,103 @@
         "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["id", "name", "entityType", "presetBase", "customTitle", "orientation", "fontSize", "groupBy", "columns", "blocks"]
+    },
+    "SchoolInfo": {
+      "title": "SchoolInfo",
+      "description": "Primary, middle, or high school directory entry for student enrollment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "level": { "type": "string", "enum": ["TIEU_HOC", "THCS", "THPT"] },
+        "district": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 220 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "name", "level", "active"]
+    },
+    "CampusInfo": {
+      "title": "CampusInfo",
+      "description": "Dynamic teaching campus location managed by center operations.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 2, "maxLength": 24, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shortLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 220 },
+        "active": { "type": "boolean" }
+      },
+      "required": ["code", "shortLabel", "name", "active"]
+    },
+    "ExamArchiveItem": {
+      "title": "ExamArchiveItem",
+      "description": "Archived student exam scan metadata and structured CSV extraction.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentCode": { "type": "string", "maxLength": 40 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "centerClass": { "type": "string", "maxLength": 60 },
+        "subject": { "type": "string", "maxLength": 80 },
+        "examType": { "type": "string", "enum": ["MIENG", "15_PHUT", "1_TIET", "GIUA_KY", "CUOI_KY", "TRAC_NGHIEM_ONLINE"] },
+        "folderPath": { "type": "string", "maxLength": 240 },
+        "imageUrl": { "type": "string", "maxLength": 300 },
+        "imageHash": { "type": "string", "maxLength": 128 },
+        "csvContent": { "type": "string", "maxLength": 1200 },
+        "extractedScore": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "status": { "type": "string", "enum": ["QUEUED", "PROCESSING", "DONE", "FAILED"] },
+        "verificationStatus": { "type": "string", "enum": ["VERIFIED", "PENDING_VERIFY", "FLAGGED", "REJECTED"] },
+        "anomalyFlags": { "type": "array" },
+        "linkedScoreId": { "type": "string", "maxLength": 128 },
+        "inputMethod": { "type": "string", "enum": ["MANUAL", "SMART_PHOTO_AI", "BULK_MANUAL", "BULK_PHOTO_AI"] },
+        "submittedByName": { "type": "string", "maxLength": 120 },
+        "submittedByRole": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "MANAGER", "TEACHER", "PARENT", "STUDENT"] },
+        "submittedByEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "studentId", "studentCode", "studentName", "centerClass", "subject", "examType", "folderPath", "status", "verificationStatus", "inputMethod", "submittedByName", "submittedByRole", "createdAt"]
+    },
+    "ScoreSubmissionAuditLog": {
+      "title": "ScoreSubmissionAuditLog",
+      "description": "Audit trail of manual and AI smartphone score submissions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "timestamp": { "type": "string", "maxLength": 40 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "centerClass": { "type": "string", "maxLength": 60 },
+        "subject": { "type": "string", "maxLength": 80 },
+        "examType": { "type": "string", "enum": ["MIENG", "15_PHUT", "1_TIET", "GIUA_KY", "CUOI_KY", "TRAC_NGHIEM_ONLINE"] },
+        "score": { "type": "number" },
+        "inputMethod": { "type": "string", "enum": ["MANUAL", "SMART_PHOTO_AI", "BULK_MANUAL", "BULK_PHOTO_AI"] },
+        "verificationStatus": { "type": "string", "enum": ["VERIFIED", "PENDING_VERIFY", "FLAGGED", "REJECTED"] },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "MANAGER", "TEACHER", "PARENT", "STUDENT"] },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "folderPath": { "type": "string", "maxLength": 240 },
+        "csvSnippet": { "type": "string", "maxLength": 600 },
+        "anomalyFlags": { "type": "array" },
+        "note": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["id", "timestamp", "studentId", "studentName", "centerClass", "subject", "examType", "score", "inputMethod", "verificationStatus", "actorName", "actorRole"]
+    },
+    "SystemMeta": {
+      "title": "SystemMeta",
+      "description": "Live production sync metadata and collection counts.",
+      "type": "object",
+      "properties": {
+        "productionMode": { "type": "boolean" },
+        "stateVersion": { "type": "number" },
+        "syncedAt": { "type": "string", "maxLength": 60 },
+        "syncedBy": { "type": "string", "maxLength": 160 },
+        "counts": { "type": "object" }
+      },
+      "required": ["productionMode", "stateVersion", "syncedAt", "syncedBy", "counts"]
     }
   },
   "firestore": {
@@ -586,6 +702,26 @@
     "/print_templates/{templateId}": {
       "schema": { "$ref": "#/entities/PrintTemplate" },
       "description": "Shared center-standard print templates readable by Staff and managed by Manager, Admin, and SuperAdmin."
+    },
+    "/schools/{schoolId}": {
+      "schema": { "$ref": "#/entities/SchoolInfo" },
+      "description": "Publicly readable school directory managed by Manager, Admin, and SuperAdmin."
+    },
+    "/campuses/{campusCode}": {
+      "schema": { "$ref": "#/entities/CampusInfo" },
+      "description": "Publicly readable center campuses managed by Manager, Admin, and SuperAdmin."
+    },
+    "/exam_archives/{archiveId}": {
+      "schema": { "$ref": "#/entities/ExamArchiveItem" },
+      "description": "Protected exam scan archives readable by Staff or owning student/parent."
+    },
+    "/score_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ScoreSubmissionAuditLog" },
+      "description": "Staff-readable audit trail of manual and AI score entries."
+    },
+    "/system_meta/{metaId}": {
+      "schema": { "$ref": "#/entities/SystemMeta" },
+      "description": "Live production sync metadata readable by Staff and writable by Admin and SuperAdmin."
     }
   }
 }

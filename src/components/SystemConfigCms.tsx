@@ -50,19 +50,28 @@ import type { SnapshotDiffPreview } from '../lib/operationsEngine';
 import { ADMIN_EMAIL, ADMIN_EMAIL_SECONDARY, SUPER_ADMIN_EMAIL } from '../lib/firebase';
 import {
   deleteRoleInvite,
+  readLiveDatabaseFromFirestore,
   saveCourseToFirestore,
   saveSiteConfigPatch,
   subscribeRoleInvites,
   subscribeUsersList,
-  syncInitialSeedToFirestore,
+  syncLiveWorkspaceToFirestore,
   updateUserActiveStatus,
   updateUserProfileRole,
   upsertRoleInvite,
 } from '../lib/firestoreStore';
-import { apiRequest, formatVnd, isSuperAdminRole, roleLabel, type BootstrapPayload } from '../lib/api';
+import {
+  apiRequest,
+  formatVnd,
+  isSuperAdminRole,
+  roleLabel,
+  type BootstrapPayload,
+  type WorkspacePayload,
+} from '../lib/api';
 
 interface SystemConfigCmsProps {
   currentUser: AuthUser;
+  workspace?: WorkspacePayload | null;
   siteConfig: SiteConfig;
   authPolicy: AuthPolicy;
   levelVisibility?: EducationLevelVisibilityConfig;
@@ -86,6 +95,7 @@ interface SystemConfigCmsProps {
 
 export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
   currentUser,
+  workspace = null,
   siteConfig,
   authPolicy,
   levelVisibility,
@@ -189,6 +199,11 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
     linkedStudentId: '',
   });
   const [syncingSeed, setSyncingSeed] = useState(false);
+  const [restoringCloud, setRestoringCloud] = useState(false);
+  const [goLivePhrase, setGoLivePhrase] = useState('');
+  const [goLiveClearContent, setGoLiveClearContent] = useState(true);
+  const [goLiveClearExams, setGoLiveClearExams] = useState(false);
+  const [goLiveBusy, setGoLiveBusy] = useState(false);
 
   async function handleRunHealthCheck() {
     setHealthLoading(true);
@@ -472,14 +487,20 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
     setStatusMsg('');
     setErrorMsg('');
     try {
-      if (currentUser.authProvider === 'GOOGLE_FIREBASE') {
-        const saved = await saveSiteConfigPatch(siteConfig, form, currentUser.email, isSuperAdmin);
-        onConfigSaved(saved);
-        setStatusMsg('Đã lưu cấu hình lên Cloud Firestore và đồng bộ trực tiếp tới daythemnhantri.com.');
-      } else {
-        onConfigSaved(form);
-        setStatusMsg('Đã cập nhật bản xem trước. Đăng nhập bằng Gmail SuperAdmin/Admin để ghi cố định lên Firestore.');
-      }
+      const saved = await saveSiteConfigPatch(
+        siteConfig,
+        form,
+        currentUser.email,
+        isSuperAdmin,
+        { syncFirestore: currentUser.authProvider === 'GOOGLE_FIREBASE' },
+      );
+      onConfigSaved(saved);
+      setStatusMsg(
+        currentUser.authProvider === 'GOOGLE_FIREBASE'
+          ? 'Đã lưu cấu hình vào Cơ sở dữ liệu & Cloud Firestore và đồng bộ trực tiếp tới daythemnhantri.com.'
+          : 'Đã lưu cấu hình vào Cơ sở dữ liệu chính thức của hệ thống.',
+      );
+      await onRefreshWorkspace?.();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Không thể lưu cấu hình.');
     } finally {
@@ -492,12 +513,11 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
     setStatusMsg('');
     setErrorMsg('');
     try {
-      if (currentUser.authProvider === 'GOOGLE_FIREBASE') {
-        await saveCourseToFirestore(course);
-        setStatusMsg(`Đã cập nhật khóa học "${course.title}" trên Firestore.`);
-      } else {
-        setStatusMsg('Đăng nhập bằng Gmail quản trị để lưu thay đổi khóa học lên Firestore.');
-      }
+      await saveCourseToFirestore(course, {
+        syncFirestore: currentUser.authProvider === 'GOOGLE_FIREBASE',
+      });
+      setStatusMsg(`Đã lưu khóa học "${course.title}" vào Cơ sở dữ liệu chính thức.`);
+      await onRefreshWorkspace?.();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Không thể lưu khóa học.');
     } finally {
@@ -545,10 +565,10 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
     }
   }
 
-  async function handleSyncSeed() {
+  async function handleSyncLiveToFirestore() {
     if (currentUser.authProvider !== 'GOOGLE_FIREBASE') {
       setErrorMsg(
-        `Vui lòng đăng nhập bằng Gmail (${SUPER_ADMIN_EMAIL}, ${ADMIN_EMAIL} hoặc ${ADMIN_EMAIL_SECONDARY}) để đồng bộ Firestore.`,
+        `Vui lòng đăng nhập bằng Gmail (${SUPER_ADMIN_EMAIL}, ${ADMIN_EMAIL} hoặc ${ADMIN_EMAIL_SECONDARY}) để đồng bộ lên Cloud Firestore.`,
       );
       return;
     }
@@ -556,14 +576,71 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
     setStatusMsg('');
     setErrorMsg('');
     try {
-      const res = await syncInitialSeedToFirestore(bootstrap, form, currentUser.email);
+      const res = await syncLiveWorkspaceToFirestore(workspace, bootstrap, form, currentUser.email);
       setStatusMsg(
-        `Đã đồng bộ dữ liệu chuẩn lên Firestore (${res.coursesSynced} khóa học, ${res.teachersSynced} giáo viên, ${res.timetableSynced} ca TKB, ${res.examsSynced} bộ đề chuẩn, cấu hình daythemnhantri.com).`,
+        `Đã đồng bộ dữ liệu chính thức lên Cloud Firestore (${res.coursesSynced} khóa học, ${res.schoolsSynced} trường học, ${res.campusesSynced} cơ sở, ${res.teachersSynced} GV, ${res.studentsSynced} HS, ${res.timetableSynced} ca TKB, ${res.scoresSynced} điểm số).`,
       );
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Đồng bộ Firestore thất bại.');
+      setErrorMsg(err instanceof Error ? err.message : 'Đồng bộ Cloud Firestore thất bại.');
     } finally {
       setSyncingSeed(false);
+    }
+  }
+
+  async function handleRestoreFromFirestore() {
+    if (currentUser.authProvider !== 'GOOGLE_FIREBASE') {
+      setErrorMsg('Vui lòng đăng nhập bằng Gmail Quản trị để khôi phục dữ liệu từ Cloud Firestore.');
+      return;
+    }
+    setRestoringCloud(true);
+    setStatusMsg('');
+    setErrorMsg('');
+    try {
+      const cloudData = await readLiveDatabaseFromFirestore();
+      const res = await apiRequest<{ hydrated: boolean; applied: string[]; stateVersion?: number }>(
+        '/api/v1/system/hydrate-from-cloud',
+        {
+          method: 'POST',
+          body: JSON.stringify(cloudData),
+        },
+      );
+      if (res.hydrated) {
+        setStatusMsg(`Đã đồng bộ dữ liệu thực từ Cloud Firestore về máy chủ: ${res.applied.join(', ')}.`);
+        await onRefreshWorkspace?.();
+      } else {
+        setStatusMsg('Chưa có bản ghi mới trên Cloud Firestore để khôi phục.');
+      }
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể khôi phục từ Cloud Firestore.');
+    } finally {
+      setRestoringCloud(false);
+    }
+  }
+
+  async function handleGoLiveClean(e: React.FormEvent) {
+    e.preventDefault();
+    if (!isSuperAdmin) return;
+    setGoLiveBusy(true);
+    setStatusMsg('');
+    setErrorMsg('');
+    try {
+      await apiRequest('/api/v1/system/go-live-clean', {
+        method: 'POST',
+        body: JSON.stringify({
+          confirmPhrase: goLivePhrase,
+          clearSampleContent: goLiveClearContent,
+          clearSampleExams: goLiveClearExams,
+        }),
+      });
+      setGoLivePhrase('');
+      setStatusMsg(
+        'Đã dọn sạch nội dung mẫu, tắt chế độ Demo/Mockdata và khóa hệ thống ở Chế độ Hoạt động Chính thức.',
+      );
+      await onRefreshWorkspace?.();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể thực hiện dọn dữ liệu mẫu.');
+    } finally {
+      setGoLiveBusy(false);
     }
   }
 
@@ -923,15 +1000,24 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
                   Tên miền triển khai chính thức: <strong className="font-mono-num text-blue-900">https://{form.domain}</strong>
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   disabled={syncingSeed}
-                  onClick={handleSyncSeed}
+                  onClick={handleSyncLiveToFirestore}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-900 bg-blue-50 hover:bg-blue-100 rounded-lg cursor-pointer"
                 >
                   <Database className="w-3.5 h-3.5" />
-                  <span>{syncingSeed ? 'Đang đồng bộ...' : 'Đồng bộ dữ liệu mẫu lên Firestore'}</span>
+                  <span>{syncingSeed ? 'Đang đồng bộ...' : 'Đồng bộ Dữ liệu Chính thức lên Firestore'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={restoringCloud}
+                  onClick={handleRestoreFromFirestore}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 rounded-lg cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${restoringCloud ? 'animate-spin' : ''}`} />
+                  <span>{restoringCloud ? 'Đang nạp...' : 'Nạp từ Cloud Firestore'}</span>
                 </button>
                 {isSuperAdmin && (
                   <button
@@ -1070,6 +1156,70 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
               </div>
             </div>
           </form>
+
+          {/* Official Production Mode & Sample Content Cleanup */}
+          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-950">
+                  Chế độ Hoạt động Chính thức (Đã ngừng chế độ Mockdata / Demo)
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Mọi thao tác thêm, sửa, xóa Học sinh, Giáo viên, TKB, Điểm số, Trường học, Khóa học và Nội dung Website đều lưu trực tiếp vào Cơ sở dữ liệu &amp; tự động đồng bộ Cloud Firestore.
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-50 text-emerald-900 border border-emerald-200">
+                <Check className="w-3.5 h-3.5" />
+                <span>Hoạt động Chính thức</span>
+              </span>
+            </div>
+
+            {isSuperAdmin && (
+              <form
+                onSubmit={handleGoLiveClean}
+                className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3"
+              >
+                <p className="text-xs font-bold text-slate-900">
+                  Dọn sạch bài viết / banner mẫu còn lại (tùy chọn của SuperAdmin)
+                </p>
+                <div className="flex flex-wrap gap-4 text-xs text-slate-700">
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={goLiveClearContent}
+                      onChange={(e) => setGoLiveClearContent(e.target.checked)}
+                    />
+                    <span>Xóa bài viết Tin tức / Banner / Cộng đồng mẫu</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={goLiveClearExams}
+                      onChange={(e) => setGoLiveClearExams(e.target.checked)}
+                    />
+                    <span>Xóa luôn kho đề trắc nghiệm khởi tạo ban đầu</span>
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={goLivePhrase}
+                    onChange={(e) => setGoLivePhrase(e.target.value)}
+                    placeholder="Nhập chính xác: CHUYEN CHINH THUC"
+                    className="flex-1 min-w-[220px] h-9 px-3 text-xs font-mono-num bg-white border border-slate-300 rounded-lg"
+                  />
+                  <button
+                    type="submit"
+                    disabled={goLiveBusy || goLivePhrase.trim().toUpperCase() !== 'CHUYEN CHINH THUC'}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{goLiveBusy ? 'Đang dọn...' : 'Xác nhận dọn nội dung mẫu'}</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         </div>
       )}
 

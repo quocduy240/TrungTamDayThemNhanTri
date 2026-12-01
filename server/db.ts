@@ -18,6 +18,7 @@ import {
 import { sanitizeLevelVisibility } from '../src/lib/gradeLevelConfig.ts';
 import { sanitizeSubjectCatalog } from '../src/lib/subjectCatalog.ts';
 import { ensureDomainCollections } from '../src/lib/domainMutations.ts';
+import { DEFAULT_AUTH_POLICY } from '../src/lib/identityPolicy.ts';
 import { INITIAL_DB } from './seedData.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -55,32 +56,42 @@ function ensureDataDir(): void {
 }
 
 function normalizeDbState(parsed: DatabaseState): DatabaseState {
-  if (!Array.isArray(parsed.rooms) || parsed.rooms.length === 0) {
+  const isLegacyUnmigrated = parsed.productionMode !== true;
+  if (isLegacyUnmigrated) {
+    parsed.productionMode = true;
+    parsed.productionActivatedAt = parsed.productionActivatedAt || new Date().toISOString();
+    parsed.authPolicy = {
+      ...DEFAULT_AUTH_POLICY,
+      ...(parsed.authPolicy || {}),
+      allowDemoPreview: false,
+    };
+  }
+  if (!Array.isArray(parsed.rooms)) {
     parsed.rooms = structuredClone(INITIAL_DB.rooms);
   }
   if (!Array.isArray(parsed.teacherLeaves)) {
-    parsed.teacherLeaves = structuredClone(INITIAL_DB.teacherLeaves);
+    parsed.teacherLeaves = [];
   }
   if (!Array.isArray(parsed.families)) {
-    parsed.families = structuredClone(INITIAL_DB.families);
+    parsed.families = [];
   }
-  if (!Array.isArray(parsed.socialChannels) || parsed.socialChannels.length === 0) {
+  if (!Array.isArray(parsed.socialChannels)) {
     parsed.socialChannels = structuredClone(INITIAL_DB.socialChannels);
   }
-  if (!Array.isArray(parsed.socialPosts) || parsed.socialPosts.length === 0) {
-    parsed.socialPosts = structuredClone(INITIAL_DB.socialPosts);
+  if (!Array.isArray(parsed.socialPosts)) {
+    parsed.socialPosts = [];
   }
   if (!parsed.notificationConfig) {
     parsed.notificationConfig = structuredClone(INITIAL_DB.notificationConfig);
   }
   if (!Array.isArray(parsed.notificationPrefs)) {
-    parsed.notificationPrefs = structuredClone(INITIAL_DB.notificationPrefs);
+    parsed.notificationPrefs = [];
   }
   if (!Array.isArray(parsed.classCheckins)) {
     parsed.classCheckins = [];
   }
   if (!Array.isArray(parsed.reminderDispatchLogs)) {
-    parsed.reminderDispatchLogs = structuredClone(INITIAL_DB.reminderDispatchLogs);
+    parsed.reminderDispatchLogs = [];
   }
   parsed.printTemplates = ensureSystemPrintTemplates(parsed.printTemplates);
   if (!parsed.timetableUpdatedAt) {
@@ -101,11 +112,11 @@ function normalizeDbState(parsed: DatabaseState): DatabaseState {
   if (!Array.isArray(parsed.archivedTeachers)) {
     parsed.archivedTeachers = [];
   }
-  if (!Array.isArray(parsed.editorialArticles) || parsed.editorialArticles.length === 0) {
+  if (!Array.isArray(parsed.editorialArticles)) {
     parsed.editorialArticles = structuredClone(DEFAULT_EDITORIAL_ARTICLES);
   }
   parsed.reusableBlocks = ensureDefaultReusableBlocks(parsed.reusableBlocks);
-  if (!Array.isArray(parsed.promoBanners) || parsed.promoBanners.length === 0) {
+  if (!Array.isArray(parsed.promoBanners)) {
     parsed.promoBanners = structuredClone(DEFAULT_PROMO_BANNERS);
   }
   if (!Array.isArray(parsed.timetableSpecialBlocks)) {
@@ -131,15 +142,8 @@ function normalizeDbState(parsed: DatabaseState): DatabaseState {
       return c;
     });
   }
-  // Ensure Grade 1-2 starter exams are present if missing from legacy snapshot
-  if (Array.isArray(parsed.exams)) {
-    const existingExamIds = new Set(parsed.exams.map((e) => e.id));
-    const starterPrimaryExams = INITIAL_DB.exams.filter(
-      (e) => e.level === 'CAP_1' && !existingExamIds.has(e.id),
-    );
-    if (starterPrimaryExams.length > 0) {
-      parsed.exams = [...starterPrimaryExams, ...parsed.exams];
-    }
+  if (!Array.isArray(parsed.exams)) {
+    parsed.exams = [];
   }
   parsed.teachers = (parsed.teachers || []).map((t) => {
     const teacherGroup =
@@ -202,7 +206,11 @@ export function loadDb(): DatabaseState {
       const raw = fs.readFileSync(DB_FILE, 'utf8');
       const parsed = JSON.parse(raw) as DatabaseState;
       if (parsed && Array.isArray(parsed.students) && Array.isArray(parsed.timetable)) {
+        const needsProductionPersist = parsed.productionMode !== true;
         memoryDb = normalizeDbState(parsed);
+        if (needsProductionPersist) {
+          saveDb(memoryDb);
+        }
         return memoryDb;
       }
     } catch {
