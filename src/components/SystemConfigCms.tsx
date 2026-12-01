@@ -30,7 +30,9 @@ import type {
   CoursePackage,
   DataHealthReport,
   EducationLevelVisibilityConfig,
+  FamilyProfile,
   FrontendMode,
+  GmailAccessBackupSnapshot,
   NationalExam,
   RoleInviteDoc,
   SiteConfig,
@@ -40,6 +42,7 @@ import type {
   UserRole,
 } from '../types';
 import { LevelVisibilityControl } from './LevelVisibilityControl';
+import { GmailAccessProvisioningPanel } from './GmailAccessProvisioningPanel';
 import { DEFAULT_LEVEL_VISIBILITY } from '../lib/gradeLevelConfig';
 import type { SnapshotDiffPreview } from '../lib/operationsEngine';
 import { ADMIN_EMAIL, ADMIN_EMAIL_SECONDARY, SUPER_ADMIN_EMAIL } from '../lib/firebase';
@@ -62,6 +65,8 @@ interface SystemConfigCmsProps {
   authPolicy: AuthPolicy;
   levelVisibility?: EducationLevelVisibilityConfig;
   workspaceStudents?: Student[];
+  workspaceFamilies?: FamilyProfile[];
+  gmailAccessBackups?: GmailAccessBackupSnapshot[];
   workspaceTimetable?: TimetableSlot[];
   workspaceExams?: NationalExam[];
   auditLogs: AccessAuditLog[];
@@ -82,6 +87,8 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
   authPolicy,
   levelVisibility,
   workspaceStudents = [],
+  workspaceFamilies = [],
+  gmailAccessBackups = [],
   workspaceTimetable = [],
   workspaceExams = [],
   auditLogs,
@@ -1052,6 +1059,15 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
       {/* TAB 3: IDENTITY POLICY MATRIX, SCOPED RBAC & AUDIT LOGS */}
       {subTab === 'rbac' && (
         <div className="space-y-6">
+          <GmailAccessProvisioningPanel
+            students={workspaceStudents || []}
+            families={workspaceFamilies || []}
+            backups={gmailAccessBackups || []}
+            onRefresh={async () => {
+              await onRefreshWorkspace?.();
+            }}
+          />
+
           <div className="grid md:grid-cols-2 gap-4">
             <div className="p-5 bg-white border border-slate-200 rounded-xl space-y-1.5">
               <p className="text-xs font-bold text-red-700 uppercase tracking-wider">SuperAdmin Hệ thống (Gốc)</p>

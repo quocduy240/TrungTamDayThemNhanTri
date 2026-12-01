@@ -159,7 +159,15 @@ export interface CoursePackage {
   imageUrl: string;
 }
 
-export type CampusCode = 'CS1' | 'CS2';
+export type CampusCode = string;
+
+export interface CampusInfo {
+  code: CampusCode;
+  shortLabel: string;
+  name: string;
+  address?: string;
+  active: boolean;
+}
 
 export interface Room {
   id: string;
@@ -171,6 +179,20 @@ export interface Room {
   note?: string;
 }
 
+export interface TeacherTeachingRule {
+  id: string;
+  /** Mã cơ sở áp dụng quy tắc (VD: CS1, CS2, CS3...) */
+  campus: CampusCode;
+  /** Môn học áp dụng tại cơ sở này */
+  subject: string;
+  /** Các khối lớp (1..12) GV dạy môn này tại cơ sở này. Rỗng = mọi khối (1–12). */
+  grades: number[];
+  /** Checklist ID phòng học được phép/ưu tiên cho (Cơ sở + Môn). Rỗng = mọi phòng thuộc cơ sở này. */
+  allowedRoomIds: string[];
+  /** STRICT = bắt buộc chỉ xếp các phòng đã chọn; PREFERRED = ưu tiên các phòng đã chọn */
+  roomConstraintMode?: 'STRICT' | 'PREFERRED';
+}
+
 export interface Teacher {
   id: string;
   name: string;
@@ -179,8 +201,12 @@ export interface Teacher {
   subjects: string[];
   /** Các khối lớp GV có thể giảng dạy (1..12). Rỗng/undefined = dạy linh hoạt mọi khối. */
   teachableGrades?: number[];
-  /** Các cơ sở GV có thể nhận lớp (CS1, CS2). Mặc định hỗ trợ cả CS1 & CS2, dạy linh hoạt mọi phòng. */
+  /** Các cơ sở GV có thể nhận lớp (CS1, CS2, CS3...). Mặc định hỗ trợ các cơ sở đang mở. */
   campuses?: CampusCode[];
+  /** Checklist phòng học tổng quát GV được phép/ưu tiên đứng lớp (ID phòng). Rỗng = mọi phòng thuộc cơ sở đã chọn. */
+  allowedRoomIds?: string[];
+  /** Ma trận năng lực 4 chiều: (Cơ sở × Môn học) → (Khối lớp + Checklist phòng học) */
+  teachingMatrix?: TeacherTeachingRule[];
   /** Tùy chọn chuyên môn "Hỗ trợ nhiều môn" cho GV Trả bài, kiểm tra soạn bài, bổ túc. */
   multiSubjectSupport?: boolean;
   degree: string;
@@ -192,6 +218,12 @@ export interface Teacher {
   availability?: string[];
   scheduleAlertEnabled?: boolean;
   scheduleAlertSound?: boolean;
+  /** Kênh nhận tự động thông báo khi Admin thay đổi TKB liên quan đến lịch dạy */
+  scheduleAlertChannels?: {
+    web: boolean;
+    zalo: boolean;
+    email: boolean;
+  };
   lastTimetableAckAt?: string;
   profileUpdatedAt?: string;
   profileUpdatedBy?: string;
@@ -267,6 +299,7 @@ export interface FamilyProfile {
   id: string;
   parentName: string;
   parentPhone: string;
+  parentZalo?: string;
   parentEmails?: string[];
   siblingDiscountPercent: number;
   defaultBillingCycle: BillingCycle;
@@ -298,6 +331,7 @@ export interface Student {
   parentSecondaryPhone?: string;
   parentZalo: string;
   parentEmails?: string[];
+  studentPhone?: string;
   studentEmail?: string;
   allowPersonalGmailOverride?: boolean;
   accessPin?: string;
@@ -841,8 +875,147 @@ export interface AutoBackupEntry {
   checksumSha256?: string;
 }
 
+export type PedagogicalNoteType = 'PRAISE' | 'CRITIQUE' | 'REMEDIAL';
+
+export interface StudentPedagogicalNote {
+  id: string;
+  studentId: string;
+  studentCode: string;
+  studentName: string;
+  centerClass: string;
+  grade: number;
+  subject: string;
+  type: PedagogicalNoteType;
+  /** Mức độ ưu tiên hỗ trợ bổ túc */
+  priority?: 'NORMAL' | 'HIGH';
+  /** Nội dung khen thưởng / phê bình / nhận xét chi tiết */
+  content: string;
+  /** Kiến thức còn yếu cần GV Trả kiểm bài tập trung kèm ở buổi tự học gần nhất */
+  weakTopic?: string;
+  /** Hướng dẫn kèm bù cụ thể từ GV Bộ môn */
+  remedialPlan?: string;
+  authorTeacherId?: string;
+  authorName: string;
+  authorRole: UserRole;
+  createdAt: string;
+  /** Trạng thái đã được GV Trả kiểm bài hỗ trợ bổ túc xong */
+  resolvedByTutor?: boolean;
+  resolvedByName?: string;
+  resolvedAt?: string;
+  tutorFollowupNote?: string;
+}
+
+export type TeacherResourceCategory =
+  | 'EXAM_PAPER'
+  | 'WORKSHEET'
+  | 'LECTURE_SLIDE'
+  | 'REMEDIAL_GUIDE'
+  | 'OTHER';
+
+export interface TeacherResourceContribution {
+  id: string;
+  title: string;
+  category: TeacherResourceCategory;
+  subject: string;
+  grade?: number;
+  centerClass?: string;
+  description?: string;
+  sourceType: 'GOOGLE_DRIVE' | 'UPLOAD' | 'LINK';
+  fileUrl: string;
+  driveFileId?: string;
+  mimeType?: string;
+  contributorTeacherId?: string;
+  contributorName: string;
+  contributorEmail?: string;
+  status: 'PUBLISHED' | 'PENDING';
+  createdAt: string;
+}
+
+export type CommunityModerationStatus = 'PUBLISHED' | 'PENDING' | 'REJECTED';
+
+export interface CommunityComment {
+  id: string;
+  postId: string;
+  authorName: string;
+  authorRole: UserRole | 'GUEST';
+  authorEmail?: string;
+  authorClassLabel?: string;
+  content: string;
+  status: CommunityModerationStatus;
+  flaggedTerms?: string[];
+  moderationReason?: string;
+  moderatedBy?: string;
+  moderatedAt?: string;
+  createdAt: string;
+}
+
+export interface CommunityPost {
+  id: string;
+  authorTeacherId?: string;
+  authorName: string;
+  authorRole: UserRole;
+  authorGroupLabel?: string;
+  centerClass: string;
+  groupLabel?: string;
+  subject?: string;
+  title: string;
+  content: string;
+  moodTag: 'PROUD' | 'ENCOURAGE' | 'ACTIVITY' | 'MILESTONE';
+  imageUrls: string[];
+  likesCount: number;
+  likedByKeys?: string[];
+  sharesCount: number;
+  status: CommunityModerationStatus;
+  flaggedTerms?: string[];
+  moderationReason?: string;
+  moderatedBy?: string;
+  moderatedAt?: string;
+  comments: CommunityComment[];
+  createdAt: string;
+}
+
+export interface CommunityModerationConfig {
+  autoApproveTeacherPosts: boolean;
+  autoApproveStudentComments: boolean;
+  autoApproveParentComments: boolean;
+  blockExternalLinksInComments: boolean;
+  minPostLength: number;
+  customBlockedKeywords: string[];
+  customAllowedPhrases: string[];
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export interface GmailAccessBackupEntry {
+  studentId: string;
+  studentCode: string;
+  fullName: string;
+  grade: number;
+  centerClass: string;
+  studentPhone?: string;
+  studentEmail?: string;
+  parentName: string;
+  parentPhone: string;
+  parentZalo: string;
+  parentEmails: string[];
+  accessStatus?: StudentAccessStatus;
+  allowPersonalGmailOverride?: boolean;
+}
+
+export interface GmailAccessBackupSnapshot {
+  id: string;
+  label: string;
+  createdAt: string;
+  createdBy: string;
+  totalStudents: number;
+  totalLinkedGmails: number;
+  entries: GmailAccessBackupEntry[];
+}
+
 export interface DatabaseState {
   courses: CoursePackage[];
+  siteConfigOverrides?: Partial<SiteConfig>;
+  campuses?: CampusInfo[];
   rooms: Room[];
   teachers: Teacher[];
   teacherLeaves: TeacherLeave[];
@@ -871,6 +1044,11 @@ export interface DatabaseState {
   printTemplates?: PrintTemplate[];
   progressReports?: ProgressReport[];
   homeworkAssignments?: HomeworkAssignment[];
+  pedagogicalNotes?: StudentPedagogicalNote[];
+  teacherResources?: TeacherResourceContribution[];
+  communityPosts?: CommunityPost[];
+  communityModerationConfig?: CommunityModerationConfig;
+  gmailAccessBackups?: GmailAccessBackupSnapshot[];
   reconciledTxRefs?: string[];
   timetableUpdatedAt?: string;
   timetableVersion?: number;

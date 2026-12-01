@@ -19,12 +19,12 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type { CampusCode, PrintTemplate, SiteConfig, Teacher, TeacherGroup } from '../types';
+import type { CampusCode, PrintTemplate, SiteConfig, Teacher, TeacherGroup, TeacherTeachingRule } from '../types';
 import { apiRequest, type WorkspacePayload } from '../lib/api';
 import {
   ALL_GRADES,
-  CAMPUS_OPTIONS,
   formatTeachableGrades,
+  getCampusCatalog,
   MULTI_SUBJECT_SUPPORT_LABEL,
   resolveCampusFromRoom,
   teacherSupportsMultiSubject,
@@ -41,6 +41,7 @@ import { CustomPrintTemplateStudio } from './CustomPrintTemplateStudio';
 import { InlineErrorAlert } from './ContextualReloginBanner';
 import { SafeDeleteConfirmModal } from './SafeDeleteConfirmModal';
 import { SubjectChecklistPicker } from './SubjectChecklistPicker';
+import { TeacherCapabilityMatrixEditor } from './TeacherCapabilityMatrixEditor';
 import type { CrossNavIntent, QuickDrawerTarget } from './EntityQuickDrawer';
 
 interface TeachersDirectoryModuleProps {
@@ -111,6 +112,8 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
   });
   const [quickAdding, setQuickAdding] = useState(false);
 
+  const campusCatalog = useMemo(() => getCampusCatalog(workspace.campuses), [workspace.campuses]);
+
   const [newTeacher, setNewTeacher] = useState({
     name: '',
     shortName: '',
@@ -118,6 +121,8 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
     subjects: ['Toán'] as string[],
     teachableGrades: [] as number[],
     campuses: ['CS1', 'CS2'] as CampusCode[],
+    allowedRoomIds: [] as string[],
+    teachingMatrix: [] as TeacherTeachingRule[],
     multiSubjectSupport: false,
     degree: 'Cử nhân Sư phạm',
     experienceYears: 4,
@@ -133,14 +138,6 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
         ? prev.teachableGrades.filter((g) => g !== grade)
         : [...prev.teachableGrades, grade].sort((a, b) => a - b),
     }));
-  };
-
-  const toggleNewTeacherCampus = (campus: CampusCode) => {
-    setNewTeacher((prev) => {
-      const exists = prev.campuses.includes(campus);
-      const next = exists ? prev.campuses.filter((c) => c !== campus) : [...prev.campuses, campus];
-      return { ...prev, campuses: next.length > 0 ? next : [campus] };
-    });
   };
 
   const mergedTemplates = useMemo(
@@ -222,6 +219,8 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
           subjects: parsedSubjects,
           teachableGrades: newTeacher.teachableGrades,
           campuses: newTeacher.campuses,
+          allowedRoomIds: newTeacher.allowedRoomIds,
+          teachingMatrix: newTeacher.teachingMatrix,
           multiSubjectSupport:
             newTeacher.teacherGroup === 'TUTOR_REVIEW' ? true : newTeacher.multiSubjectSupport,
           degree: newTeacher.degree,
@@ -238,7 +237,9 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
         teacherGroup: newTeacher.teacherGroup,
         subjects: newTeacher.teacherGroup === 'SUBJECT' ? ['Toán'] : [],
         teachableGrades: [],
-        campuses: ['CS1', 'CS2'],
+        campuses: campusCatalog.map((c) => c.code),
+        allowedRoomIds: [],
+        teachingMatrix: [],
         multiSubjectSupport: newTeacher.teacherGroup === 'TUTOR_REVIEW',
         degree: 'Cử nhân Sư phạm',
         experienceYears: 4,
@@ -555,11 +556,11 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
             </div>
           </div>
 
-          {/* Multi-grade, Multi-campus (CS1/CS2) & Multi-subject Tutor Specialization */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+          {/* Multi-grade & Multi-subject Tutor Specialization */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-2 border-t border-slate-100">
+            <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-800">Khối lớp có thể giảng dạy</span>
+                <span className="text-xs font-bold text-slate-800">Khối lớp giảng dạy tổng quát</span>
                 <div className="flex flex-wrap items-center gap-1">
                   <button
                     type="button"
@@ -619,37 +620,7 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
-              <div className="text-xs font-bold text-slate-800">Cơ sở nhận lớp (CS1 / CS2)</div>
-              <div className="space-y-1.5">
-                {CAMPUS_OPTIONS.map((c) => {
-                  const checked = newTeacher.campuses.includes(c.code);
-                  return (
-                    <label
-                      key={c.code}
-                      className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
-                        checked
-                          ? 'bg-white border-[#1E3A8A] text-[#1E3A8A]'
-                          : 'bg-white/60 border-slate-200 text-slate-600'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleNewTeacherCampus(c.code)}
-                        className="rounded border-slate-300 text-[#1E3A8A]"
-                      />
-                      <span>{c.label}</span>
-                    </label>
-                  );
-                })}
-              </div>
-              <div className="text-[11px] text-slate-500">
-                Giáo viên được phép xếp linh hoạt mọi phòng trống tại các cơ sở đã chọn.
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+            <div className="lg:col-span-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
               <div className="text-xs font-bold text-slate-800">Chuyên môn Hỗ trợ Trả bài &amp; Kiểm tra</div>
               <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-emerald-200 bg-emerald-50/60 cursor-pointer">
                 <input
@@ -669,6 +640,23 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
               </label>
             </div>
           </div>
+
+          {/* 4D Capability Matrix: Multi-Campus (CS1/CS2/CS3+) × Subject × Grades × Room Checklist */}
+          <TeacherCapabilityMatrixEditor
+            teacherGroup={newTeacher.teacherGroup}
+            subjects={newTeacher.subjects}
+            subjectCatalog={subjectOptions}
+            campuses={newTeacher.campuses}
+            teachableGrades={newTeacher.teachableGrades}
+            allowedRoomIds={newTeacher.allowedRoomIds}
+            teachingMatrix={newTeacher.teachingMatrix}
+            allCampuses={workspace.campuses}
+            rooms={workspace.rooms}
+            onChangeCampuses={(next) => setNewTeacher((p) => ({ ...p, campuses: next }))}
+            onChangeGrades={(next) => setNewTeacher((p) => ({ ...p, teachableGrades: next }))}
+            onChangeAllowedRoomIds={(next) => setNewTeacher((p) => ({ ...p, allowedRoomIds: next }))}
+            onChangeTeachingMatrix={(next) => setNewTeacher((p) => ({ ...p, teachingMatrix: next }))}
+          />
           <div className="flex justify-end gap-2">
             <button
               type="button"

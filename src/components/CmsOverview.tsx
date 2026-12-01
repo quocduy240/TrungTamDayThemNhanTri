@@ -8,8 +8,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { AlertTriangle, ArrowRight, Calendar, FileCheck2, GraduationCap, Wallet } from 'lucide-react';
-import { formatVnd, type WorkspacePayload } from '../lib/api';
+import { AlertTriangle, ArrowRight, BookOpenCheck, Calendar, FileCheck2, GraduationCap, MessageSquareHeart, Wallet } from 'lucide-react';
+import { canManageFinance, formatVnd, type WorkspacePayload } from '../lib/api';
 import { isNumericAcademicScore } from '../lib/gdpt2018ScoreEngine';
 import { computeRetentionRadar } from '../lib/lifecycleEngine';
 import { QuickClassBanner } from './QuickClassHub';
@@ -47,7 +47,12 @@ export const CmsOverview: React.FC<CmsOverviewProps> = ({
     return { activeStudents, avgScore, totalCollected, totalDebt, overdueCount, peMakeupCount };
   }, [workspace, numericScores]);
 
+  const canSeeFinance = canManageFinance(workspace.user.role);
   const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(workspace.user.role);
+  const openRemedialNotes = useMemo(
+    () => (workspace.pedagogicalNotes || []).filter((n) => n.type === 'REMEDIAL' && !n.resolvedByTutor),
+    [workspace.pedagogicalNotes],
+  );
   const retentionRisks = useMemo(() => {
     if (!isStaff) return [];
     return computeRetentionRadar({
@@ -185,34 +190,66 @@ export const CmsOverview: React.FC<CmsOverviewProps> = ({
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Học phí đã thu tháng 11</span>
-            <Wallet className="w-4 h-4 text-blue-900" />
-          </div>
-          <p className="font-mono-num text-2xl font-bold text-slate-950 mt-2">
-            {formatVnd(stats.totalCollected)}
-          </p>
-          <p className="text-xs text-slate-600 mt-1">VietQR · MoMo · ZaloPay</p>
-        </div>
+        {canSeeFinance ? (
+          <>
+            <div className="bg-white border border-slate-200 rounded-xl p-5">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span>Học phí đã thu tháng 11</span>
+                <Wallet className="w-4 h-4 text-blue-900" />
+              </div>
+              <p className="font-mono-num text-2xl font-bold text-slate-950 mt-2">
+                {formatVnd(stats.totalCollected)}
+              </p>
+              <p className="text-xs text-slate-600 mt-1">VietQR · MoMo · ZaloPay</p>
+            </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Công nợ cần đối soát</span>
-            <Calendar className="w-4 h-4 text-red-700" />
-          </div>
-          <p className="font-mono-num text-2xl font-bold text-red-700 mt-2">
-            {formatVnd(stats.totalDebt)}
-          </p>
-          <p className="text-xs text-slate-600 mt-1">
-            {stats.overdueCount} phiếu quá hạn cần nhắc Zalo
-          </p>
-        </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-5">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span>Công nợ cần đối soát</span>
+                <Calendar className="w-4 h-4 text-red-700" />
+              </div>
+              <p className="font-mono-num text-2xl font-bold text-red-700 mt-2">
+                {formatVnd(stats.totalDebt)}
+              </p>
+              <p className="text-xs text-slate-600 mt-1">
+                {stats.overdueCount} phiếu quá hạn cần nhắc Zalo
+              </p>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="bg-white border border-slate-200 rounded-xl p-5">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span>Lịch giảng dạy / Trả bài tuần</span>
+                <Calendar className="w-4 h-4 text-blue-900" />
+              </div>
+              <p className="font-mono-num text-2xl font-bold text-slate-950 mt-2">
+                {workspace.timetable.length} ca
+              </p>
+              <p className="text-xs text-slate-600 mt-1">
+                Đã đồng bộ trực tiếp với TKB trung tâm
+              </p>
+            </div>
+
+            <div className="bg-white border border-amber-200 rounded-xl p-5">
+              <div className="flex items-center justify-between text-xs text-amber-800 font-semibold">
+                <span>Học sinh cần bổ túc kiến thức</span>
+                <BookOpenCheck className="w-4 h-4 text-amber-700" />
+              </div>
+              <p className="font-mono-num text-2xl font-bold text-amber-900 mt-2">
+                {openRemedialNotes.length} em
+              </p>
+              <p className="text-xs text-amber-800/80 mt-1">
+                Đồng bộ sang GV Trả kiểm bài hỗ trợ ngay
+              </p>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Charts Row */}
       <div className="grid lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5">
+        <div className={`${canSeeFinance ? 'lg:col-span-7' : 'lg:col-span-7'} bg-white border border-slate-200 rounded-xl p-5`}>
           <div className="flex items-center justify-between mb-4">
             <div>
               <h2 className="text-base font-bold text-slate-950">Biểu đồ điểm trung bình theo môn học</h2>
@@ -240,33 +277,97 @@ export const CmsOverview: React.FC<CmsOverviewProps> = ({
           </div>
         </div>
 
-        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="text-base font-bold text-slate-950">Đối soát học phí (Triệu VNĐ)</h2>
-              <p className="text-xs text-slate-500">Tình hình thu học phí &amp; công nợ tháng hiện tại</p>
+        {canSeeFinance ? (
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-950">Đối soát học phí (Triệu VNĐ)</h2>
+                <p className="text-xs text-slate-500">Tình hình thu học phí &amp; công nợ tháng hiện tại</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('tuition')}
+                className="text-xs font-semibold text-blue-900 hover:underline inline-flex items-center gap-1 cursor-pointer"
+              >
+                <span>Chi tiết</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('tuition')}
-              className="text-xs font-semibold text-blue-900 hover:underline inline-flex items-center gap-1 cursor-pointer"
-            >
-              <span>Chi tiết</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={financeChartData} margin={{ top: 10, right: 12, left: -16, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                  <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#475569' }} />
+                  <YAxis tick={{ fontSize: 12, fill: '#475569' }} />
+                  <Tooltip />
+                  <Bar dataKey="amount" name="Triệu VNĐ" fill="#B91C1C" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
           </div>
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={financeChartData} margin={{ top: 10, right: 12, left: -16, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#475569' }} />
-                <YAxis tick={{ fontSize: 12, fill: '#475569' }} />
-                <Tooltip />
-                <Bar dataKey="amount" name="Triệu VNĐ" fill="#B91C1C" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+        ) : (
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-base font-bold text-slate-950 flex items-center gap-2">
+                  <MessageSquareHeart className="w-4 h-4 text-blue-900" />
+                  <span>Phối hợp Chuyên môn &amp; Bổ túc</span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('teacher-portal')}
+                  className="text-xs font-semibold text-blue-900 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Mở Không gian GV</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-600 mb-3">
+                Danh sách học sinh vừa được GV Bộ môn đề xuất bổ túc kiến thức cho giờ Trả kiểm bài gần nhất:
+              </p>
+              {openRemedialNotes.length === 0 ? (
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-xs text-emerald-900">
+                  Hiện chưa có học sinh nào cần bổ túc khẩn cấp. Thầy cô có thể khen thưởng hoặc ghi nhận xét trực tiếp trong mục <strong>Hồ sơ &amp; TKB Giáo viên</strong>.
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                  {openRemedialNotes.slice(0, 5).map((note) => (
+                    <div key={note.id} className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-950">
+                          {note.studentName} · {note.centerClass}
+                        </span>
+                        <span className="text-[11px] font-semibold text-amber-800">{note.subject}</span>
+                      </div>
+                      {note.weakTopic && (
+                        <p className="text-[11px] font-semibold text-rose-800 mt-0.5">
+                          Cần củng cố: {note.weakTopic}
+                        </p>
+                      )}
+                      <p className="text-slate-700 mt-0.5 line-clamp-2">{note.content}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('teacher-portal')}
+                className="px-3 py-2 text-xs font-semibold bg-blue-900 text-white rounded-lg hover:bg-blue-800 cursor-pointer"
+              >
+                Lịch rảnh / Xin nghỉ / Tài liệu
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('students')}
+                className="px-3 py-2 text-xs font-semibold bg-slate-100 text-slate-800 rounded-lg hover:bg-slate-200 cursor-pointer"
+              >
+                Danh sách lớp &amp; Điểm danh
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Retention Radar: Early Churn Warning for Staff */}

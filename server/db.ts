@@ -17,6 +17,7 @@ import {
 } from '../src/lib/contentStudioEngine.ts';
 import { sanitizeLevelVisibility } from '../src/lib/gradeLevelConfig.ts';
 import { sanitizeSubjectCatalog } from '../src/lib/subjectCatalog.ts';
+import { ensureDomainCollections } from '../src/lib/domainMutations.ts';
 import { INITIAL_DB } from './seedData.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -189,6 +190,7 @@ function normalizeDbState(parsed: DatabaseState): DatabaseState {
     homeroomTeacherId: st.homeroomTeacherId || teacherByKey.get(normalizeLookupKey(st.homeroomTeacher)),
     roomId: st.roomId || roomByKey.get(normalizeLookupKey(st.room)),
   }));
+  ensureDomainCollections(parsed);
   return parsed;
 }
 

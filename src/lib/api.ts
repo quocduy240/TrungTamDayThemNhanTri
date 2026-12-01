@@ -6,7 +6,10 @@ import type {
   AttendanceRecord,
   AuthPolicy,
   AuthUser,
+  CampusInfo,
   ClassCheckInRecord,
+  CommunityModerationConfig,
+  CommunityPost,
   CoursePackage,
   EditorialArticle,
   EducationLevelVisibilityConfig,
@@ -14,6 +17,7 @@ import type {
   FamilyProfile,
   FanpagePost,
   FeedbackTicket,
+  GmailAccessBackupSnapshot,
   HomeworkAssignment,
   MediaUploadResult,
   NationalExam,
@@ -25,11 +29,14 @@ import type {
   ReusableContentBlock,
   Room,
   ScoreRecord,
+  SiteConfig,
   SocialActivityPost,
   SocialChannelConfig,
   Student,
+  StudentPedagogicalNote,
   Teacher,
   TeacherLeave,
+  TeacherResourceContribution,
   TimetableChangeEvent,
   TimetableSlot,
   TimetableSpecialBlock,
@@ -305,10 +312,15 @@ export interface BootstrapPayload {
   authPolicy?: AuthPolicy;
   levelVisibility?: EducationLevelVisibilityConfig;
   subjectCatalog?: string[];
+  siteConfigOverrides?: Partial<SiteConfig>;
+  campuses?: CampusInfo[];
+  communityPosts?: CommunityPost[];
+  teacherResources?: TeacherResourceContribution[];
 }
 
 export interface WorkspacePayload {
   user: AuthUser;
+  campuses?: CampusInfo[];
   rooms: Room[];
   teachers: Teacher[];
   teacherLeaves: TeacherLeave[];
@@ -337,6 +349,11 @@ export interface WorkspacePayload {
   printTemplates?: PrintTemplate[];
   progressReports?: ProgressReport[];
   homeworkAssignments?: HomeworkAssignment[];
+  pedagogicalNotes?: StudentPedagogicalNote[];
+  teacherResources?: TeacherResourceContribution[];
+  communityPosts?: CommunityPost[];
+  communityModerationConfig?: CommunityModerationConfig;
+  gmailAccessBackups?: GmailAccessBackupSnapshot[];
   timetableUpdatedAt?: string;
   timetableVersion?: number;
   timetableChanges?: TimetableChangeEvent[];

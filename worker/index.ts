@@ -110,6 +110,34 @@ import {
   sanitizeShiftKeys as sanitizeSpecialShiftKeys,
 } from '../src/lib/timetableSpecialBlocks.ts';
 import {
+  addCommunityComment,
+  applyCoursePatch,
+  applyGmailBulkMerge,
+  applySiteConfigOverride,
+  applyTeacherCapabilityPatch,
+  createCampus,
+  createCommunityPost,
+  createGmailAccessBackup,
+  createPedagogicalNote,
+  createTeacherResource,
+  deleteCampus,
+  deleteCommunityPost,
+  deletePedagogicalNote,
+  deleteTeacherResource,
+  ensureDomainCollections,
+  likeCommunityPost,
+  moderateCommunityComment,
+  moderateCommunityPost,
+  projectCommunityPostsForViewer,
+  projectPublicCommunityPosts,
+  quickToggleGmailAccess,
+  resolvePedagogicalNote,
+  restoreGmailAccessBackup,
+  updateCampus,
+  updateCommunityModerationConfig,
+  type BulkMergeOperationInput,
+} from '../src/lib/domainMutations.ts';
+import {
   auditDatabaseHealth,
   cascadeSyncRoomUpdate,
   cascadeSyncStudentUpdate,
@@ -621,6 +649,7 @@ function normalizeWorkerState(parsed: DatabaseState): DatabaseState {
     parsed.promoBanners = structuredClone(DEFAULT_PROMO_BANNERS);
   }
   parsed.levelVisibility = sanitizeLevelVisibility(parsed.levelVisibility);
+  ensureDomainCollections(parsed);
   parsed.subjectCatalog = sanitizeSubjectCatalog(parsed.subjectCatalog, [
     ...(parsed.teachers || []).flatMap((t) => (t.teacherGroup === 'SUBJECT' ? t.subjects || [] : [])),
     ...(parsed.timetable || []).filter((s) => s.slotType === 'MAIN').map((s) => s.subject),
@@ -1088,6 +1117,10 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       promoBanners: (db.promoBanners || []).filter((b) => b.active),
       timetableSpecialBlocks: (db.timetableSpecialBlocks || []).filter((b) => b.active),
       notificationLeadMinutes: db.notificationConfig?.leadMinutes || 10,
+      siteConfigOverrides: db.siteConfigOverrides || undefined,
+      campuses: db.campuses || [],
+      communityPosts: projectPublicCommunityPosts(db),
+      teacherResources: (db.teacherResources || []).filter((r) => r.status === 'PUBLISHED').slice(0, 60),
     }, 200, 'public, max-age=15, stale-while-revalidate=45');
   }
 
@@ -1752,6 +1785,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
 
     return json({
       user,
+      campuses: db.campuses || [],
       rooms: db.rooms,
       teachers,
       teacherLeaves,
@@ -1809,6 +1843,13 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         : (db.homeworkAssignments || []).filter((hw) =>
             scopedStudents.some((st) => studentBelongsToClass(st, hw.centerClass)),
           ),
+      pedagogicalNotes: isStaff
+        ? (db.pedagogicalNotes || [])
+        : (db.pedagogicalNotes || []).filter((n) => allowedIds.has(n.studentId)),
+      teacherResources: db.teacherResources || [],
+      communityPosts: projectCommunityPostsForViewer(db, user!),
+      communityModerationConfig: isManagerUser ? db.communityModerationConfig : undefined,
+      gmailAccessBackups: isAdminUser ? (db.gmailAccessBackups || []) : [],
       timetableUpdatedAt: db.timetableUpdatedAt || new Date().toISOString(),
       timetableVersion: db.timetableVersion || 1,
       stateVersion: db.stateVersion || 1,
@@ -2032,7 +2073,18 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       room: String(b.room || 'Phòng 2'),
       parentName: String(b.parentName || 'Phụ huynh'),
       parentPhone: normalizePhoneVN(String(b.parentPhone || '')) || String(b.parentPhone || '0918000000'),
-      parentZalo: normalizePhoneVN(String(b.parentPhone || '')) || String(b.parentPhone || '0918000000'),
+      parentZalo:
+        normalizePhoneVN(String(b.parentZalo || b.parentPhone || '')) ||
+        String(b.parentZalo || b.parentPhone || '0918000000'),
+      parentEmails: sanitizeEmailList(b.parentEmails),
+      studentPhone:
+        typeof b.studentPhone === 'string' && b.studentPhone.trim()
+          ? normalizePhoneVN(b.studentPhone) || b.studentPhone.trim().slice(0, 20)
+          : undefined,
+      studentEmail:
+        typeof b.studentEmail === 'string' && b.studentEmail.trim().includes('@')
+          ? b.studentEmail.trim().toLowerCase().slice(0, 160)
+          : undefined,
       accessPin: generateAccessPin(),
       accessStatus: 'ACTIVE',
       packageType: grade <= 5 ? 'TUTORING' : grade <= 9 ? 'ALL_IN_ONE' : 'PER_SUBJECT',
@@ -2393,6 +2445,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       status: b.status === 'ON_LEAVE' ? 'ON_LEAVE' : 'ACTIVE',
       availability: Array.isArray(b.availability) && b.availability.length > 0 ? b.availability.map(String) : [...ALL_SHIFT_KEYS],
     };
+    applyTeacherCapabilityPatch(teacher, b, db);
     db.teachers.push(teacher);
     if (group === 'SUBJECT') {
       db.subjectCatalog = sanitizeSubjectCatalog(db.subjectCatalog, teacher.subjects);
@@ -2542,6 +2595,14 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     if (!teacher) return json({ error: 'Không tìm thấy hồ sơ giáo viên.' }, 404);
     if (typeof b.scheduleAlertEnabled === 'boolean') teacher.scheduleAlertEnabled = b.scheduleAlertEnabled;
     if (typeof b.scheduleAlertSound === 'boolean') teacher.scheduleAlertSound = b.scheduleAlertSound;
+    if (b.scheduleAlertChannels && typeof b.scheduleAlertChannels === 'object') {
+      const ch = b.scheduleAlertChannels as Record<string, unknown>;
+      teacher.scheduleAlertChannels = {
+        web: typeof ch.web === 'boolean' ? ch.web : (teacher.scheduleAlertChannels?.web ?? true),
+        zalo: typeof ch.zalo === 'boolean' ? ch.zalo : (teacher.scheduleAlertChannels?.zalo ?? true),
+        email: typeof ch.email === 'boolean' ? ch.email : (teacher.scheduleAlertChannels?.email ?? true),
+      };
+    }
     await saveState(env, db);
     return json({ teacher });
   }
@@ -2622,6 +2683,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     if (Array.isArray(b.availability)) {
       teacher.availability = b.availability.map(String).filter((k) => ALL_SHIFT_KEYS.includes(k));
     }
+    applyTeacherCapabilityPatch(teacher, b, db);
     if (teacher.teacherGroup === 'SUBJECT' && Array.isArray(teacher.subjects) && teacher.subjects.length > 0) {
       db.subjectCatalog = sanitizeSubjectCatalog(db.subjectCatalog, teacher.subjects);
     }
@@ -6458,6 +6520,264 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     db.timetableVersion = (db.timetableVersion || 1) + 1;
     await saveState(env, db);
     return json({ block, blocks: db.timetableSpecialBlocks });
+  }
+
+  // SITE CONFIG & COURSE DUAL-WRITE
+  if (method === 'PATCH' && pathname === '/api/v1/site-config') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const overrides = applySiteConfigOverride(db, b, user!.email);
+    await saveState(env, db);
+    return json({ siteConfigOverrides: overrides });
+  }
+
+  const coursePatchMatch = pathname.match(/^\/api\/v1\/courses\/([^/]+)$/);
+  if (method === 'PATCH' && coursePatchMatch) {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const updated = applyCoursePatch(db, decodeURIComponent(coursePatchMatch[1]), b);
+    if (!updated) return json({ error: 'Không tìm thấy khóa học cần cập nhật.' }, 404);
+    await saveState(env, db);
+    return json({ course: updated });
+  }
+
+  // MULTI-CAMPUS MANAGEMENT (CS1, CS2, CS3...)
+  if (method === 'POST' && pathname === '/api/v1/campuses') {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const result = createCampus(db, b, user!);
+    if (result.error) return json({ error: result.error }, 400);
+    await saveState(env, db);
+    return json({ campus: result.campus, campuses: result.campuses }, 201);
+  }
+
+  const campusCodeMatch = pathname.match(/^\/api\/v1\/campuses\/([^/]+)$/);
+  if (method === 'PATCH' && campusCodeMatch) {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const result = updateCampus(db, decodeURIComponent(campusCodeMatch[1]), b, user!);
+    if (result.error) return json({ error: result.error }, 400);
+    await saveState(env, db);
+    return json({ campus: result.campus, campuses: result.campuses });
+  }
+
+  if (method === 'DELETE' && campusCodeMatch) {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const result = deleteCampus(db, decodeURIComponent(campusCodeMatch[1]), user!);
+    if (result.error) return json({ error: result.error }, 400);
+    await saveState(env, db);
+    return json({ deleted: true, campuses: result.campuses });
+  }
+
+  // PEDAGOGICAL FEEDBACK & REMEDIAL HAND-OFF
+  if (method === 'POST' && pathname === '/api/v1/pedagogical-notes') {
+    const denied = requireRole(['MANAGER', 'TEACHER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const result = createPedagogicalNote(db, b, user!);
+    if (result.error) return json({ error: result.error }, 400);
+    await saveState(env, db);
+    return json({ note: result.note, pedagogicalNotes: db.pedagogicalNotes }, 201);
+  }
+
+  const pedResolveMatch = pathname.match(/^\/api\/v1\/pedagogical-notes\/([^/]+)\/resolve$/);
+  if (method === 'PATCH' && pedResolveMatch) {
+    const denied = requireRole(['MANAGER', 'TEACHER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const result = resolvePedagogicalNote(db, pedResolveMatch[1], String(b.tutorFollowupNote || ''), user!);
+    if (result.error) return json({ error: result.error }, 404);
+    await saveState(env, db);
+    return json({ note: result.note, pedagogicalNotes: db.pedagogicalNotes });
+  }
+
+  const pedDeleteMatch = pathname.match(/^\/api\/v1\/pedagogical-notes\/([^/]+)$/);
+  if (method === 'DELETE' && pedDeleteMatch) {
+    const denied = requireRole(['MANAGER', 'TEACHER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const result = deletePedagogicalNote(db, pedDeleteMatch[1], user!);
+    if (result.error) return json({ error: result.error }, result.status || 400);
+    await saveState(env, db);
+    return json({ deleted: true, pedagogicalNotes: db.pedagogicalNotes });
+  }
+
+  // TEACHER RESOURCES & GOOGLE DRIVE CONTRIBUTIONS
+  if (method === 'POST' && pathname === '/api/v1/teacher-resources') {
+    const denied = requireRole(['MANAGER', 'TEACHER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const result = createTeacherResource(db, b, user!);
+    if (result.error) return json({ error: result.error }, 400);
+    await saveState(env, db);
+    return json({ resource: result.resource, teacherResources: db.teacherResources }, 201);
+  }
+
+  const resDeleteMatch = pathname.match(/^\/api\/v1\/teacher-resources\/([^/]+)$/);
+  if (method === 'DELETE' && resDeleteMatch) {
+    const denied = requireRole(['MANAGER', 'TEACHER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const result = deleteTeacherResource(db, resDeleteMatch[1], user!);
+    if (result.error) return json({ error: result.error }, result.status || 400);
+    await saveState(env, db);
+    return json({ deleted: true, teacherResources: db.teacherResources });
+  }
+
+  // MINI SOCIAL NETWORK & MODERATION
+  if (method === 'POST' && pathname === '/api/v1/community/posts') {
+    const denied = requireRole(['MANAGER', 'TEACHER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const result = createCommunityPost(db, b, user!);
+    if (result.error) return json({ error: result.error }, 400);
+    await saveState(env, db);
+    return json(
+      {
+        post: result.post,
+        moderationReason: result.moderationReason,
+        communityPosts: projectCommunityPostsForViewer(db, user!),
+      },
+      201,
+    );
+  }
+
+  const commLikeMatch = pathname.match(/^\/api\/v1\/community\/posts\/([^/]+)\/like$/);
+  if (method === 'POST' && commLikeMatch) {
+    const db = await loadState(env);
+    const actorKey = user ? `u:${user.id}` : `ip:${request.headers.get('cf-connecting-ip') || 'anon'}`;
+    const result = likeCommunityPost(db, commLikeMatch[1], actorKey);
+    if (result.error) return json({ error: result.error }, 404);
+    await saveState(env, db);
+    return json(result);
+  }
+
+  const commCommentMatch = pathname.match(/^\/api\/v1\/community\/posts\/([^/]+)\/comments$/);
+  if (method === 'POST' && commCommentMatch) {
+    const denied = requireRole();
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const result = addCommunityComment(db, commCommentMatch[1], b, user!);
+    if (result.error) return json({ error: result.error }, 400);
+    await saveState(env, db);
+    return json(
+      {
+        comment: result.comment,
+        moderationReason: result.moderationReason,
+        communityPosts: projectCommunityPostsForViewer(db, user!),
+      },
+      201,
+    );
+  }
+
+  const commPostModMatch = pathname.match(/^\/api\/v1\/community\/posts\/([^/]+)\/moderate$/);
+  if (method === 'PATCH' && commPostModMatch) {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const result = moderateCommunityPost(
+      db,
+      commPostModMatch[1],
+      String(b.status || 'PUBLISHED').toUpperCase() as 'PUBLISHED' | 'PENDING' | 'REJECTED',
+      typeof b.reason === 'string' ? b.reason : undefined,
+      user!,
+    );
+    if (result.error) return json({ error: result.error }, 400);
+    await saveState(env, db);
+    return json({ post: result.post, communityPosts: db.communityPosts });
+  }
+
+  const commCmtModMatch = pathname.match(/^\/api\/v1\/community\/posts\/([^/]+)\/comments\/([^/]+)\/moderate$/);
+  if (method === 'PATCH' && commCmtModMatch) {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const action = String(b.action || 'PUBLISHED').toUpperCase() as 'PUBLISHED' | 'REJECTED' | 'DELETE';
+    const result = moderateCommunityComment(db, commCmtModMatch[1], commCmtModMatch[2], action, user!);
+    if (result.error) return json({ error: result.error }, 404);
+    await saveState(env, db);
+    return json({ post: result.post, communityPosts: db.communityPosts });
+  }
+
+  const commDeleteMatch = pathname.match(/^\/api\/v1\/community\/posts\/([^/]+)$/);
+  if (method === 'DELETE' && commDeleteMatch) {
+    const denied = requireRole(['MANAGER', 'TEACHER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const result = deleteCommunityPost(db, commDeleteMatch[1], user!);
+    if (result.error) return json({ error: result.error }, result.status || 400);
+    await saveState(env, db);
+    return json({ deleted: true, communityPosts: projectCommunityPostsForViewer(db, user!) });
+  }
+
+  if (method === 'PATCH' && pathname === '/api/v1/community/moderation-config') {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const config = updateCommunityModerationConfig(db, b, user!);
+    await saveState(env, db);
+    return json({ config });
+  }
+
+  // GMAIL PROVISIONING & BACKUPS
+  if (method === 'POST' && pathname === '/api/v1/access/gmail-quick-toggle') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const result = quickToggleGmailAccess(db, b, user!);
+    if (result.error) return json({ error: result.error }, 404);
+    await saveState(env, db);
+    return json({ student: result.student });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/access/gmail-bulk-merge') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<BulkMergeOperationInput>();
+    const summary = applyGmailBulkMerge(db, b, user!);
+    await saveState(env, db);
+    return json({ ...summary, gmailAccessBackups: db.gmailAccessBackups });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/access/gmail-backups') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const snapshot = createGmailAccessBackup(db, String(b.label || ''), user!);
+    await saveState(env, db);
+    return json({ snapshot, gmailAccessBackups: db.gmailAccessBackups }, 201);
+  }
+
+  const gbakRestoreMatch = pathname.match(/^\/api\/v1\/access\/gmail-backups\/([^/]+)\/restore$/);
+  if (method === 'POST' && gbakRestoreMatch) {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const result = restoreGmailAccessBackup(db, gbakRestoreMatch[1], user!);
+    if (result.error) return json({ error: result.error }, 404);
+    await saveState(env, db);
+    return json({ restoredCount: result.restoredCount, snapshot: result.snapshot });
   }
 
   return json({ error: 'Không tìm thấy endpoint API.' }, 404);

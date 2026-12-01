@@ -1,0 +1,1164 @@
+import type {
+  AuthUser,
+  CampusInfo,
+  CommunityComment,
+  CommunityModerationConfig,
+  CommunityModerationStatus,
+  CommunityPost,
+  CoursePackage,
+  DatabaseState,
+  GmailAccessBackupEntry,
+  GmailAccessBackupSnapshot,
+  PedagogicalNoteType,
+  SiteConfig,
+  Student,
+  StudentPedagogicalNote,
+  Teacher,
+  TeacherResourceCategory,
+  TeacherResourceContribution,
+} from '../types.ts';
+import {
+  DEFAULT_COMMUNITY_MODERATION_CONFIG,
+  evaluateCommunityModeration,
+  sanitizeCommunityModerationConfig,
+} from './communityModeration.ts';
+import { sanitizeSafeUrl } from './contentStudioEngine.ts';
+import { generateSmartStudentCode, buildDeterministicQrToken } from './smartCodeAndQr.ts';
+import {
+  DEFAULT_CAMPUSES,
+  getCampusCatalog,
+  normalizeCampusCode,
+  resolveCampusFromRoom,
+  sanitizeCampuses,
+  sanitizeTeachableGrades,
+  sanitizeTeacherRoomIds,
+  sanitizeTeachingMatrix,
+  syncTeacherDerivedCapabilities,
+} from './timetableEngine.ts';
+
+export const SEED_COMMUNITY_POSTS: CommunityPost[] = [
+  {
+    id: 'cpost-welcome-1',
+    authorName: 'Ban Học Vụ & Thầy Cô Nhân Trí',
+    authorRole: 'ADMIN',
+    authorGroupLabel: 'Quản trị & Ban Chuyên môn',
+    centerClass: 'Toàn Trung Tâm',
+    subject: 'Hoạt động lớp học',
+    title: 'Chào mừng Góc Lớp Học Nhân Trí — Nơi thầy cô & học sinh lan tỏa năng lượng học tập mỗi ngày!',
+    content:
+      'Thầy cô Bộ môn và Giáo viên Trả kiểm bài sẽ thường xuyên cập nhật hình ảnh buổi học tích cực, tuyên dương các nhóm tiến bộ vượt bậc và gửi lời động viên tới các em học sinh. Các em và Quý phụ huynh hãy bình luận gửi lời chúc và đặt mục tiêu tuần mới cùng lớp nhé!',
+    moodTag: 'PROUD',
+    imageUrls: ['/assets/aistudio/IMG_9559_62d21d91.webp', '/assets/aistudio/IMG_9562_82e248a8.webp'],
+    likesCount: 28,
+    likedByKeys: [],
+    sharesCount: 9,
+    status: 'PUBLISHED',
+    comments: [
+      {
+        id: 'ccmt-welcome-1',
+        postId: 'cpost-welcome-1',
+        authorName: 'Phụ huynh lớp 7A1',
+        authorRole: 'PARENT',
+        authorClassLabel: 'Lớp 7A1',
+        content: 'Cảm ơn quý thầy cô Trung tâm Nhân Trí luôn tận tâm kèm sát các con từng bài tập!',
+        status: 'PUBLISHED',
+        createdAt: '2026-11-28T08:30:00.000Z',
+      },
+      {
+        id: 'ccmt-welcome-2',
+        postId: 'cpost-welcome-1',
+        authorName: 'Học sinh khối 9',
+        authorRole: 'STUDENT',
+        authorClassLabel: 'Lớp 9A1',
+        content: 'Tuần này em hứa hoàn thành 100% bài tập Toán & Anh văn trước giờ trả bài ạ!',
+        status: 'PUBLISHED',
+        createdAt: '2026-11-28T10:15:00.000Z',
+      },
+    ],
+    createdAt: '2026-11-28T07:00:00.000Z',
+  },
+  {
+    id: 'cpost-welcome-2',
+    authorName: 'Tổ Giáo viên Trả kiểm bài Nhân Trí',
+    authorRole: 'TEACHER',
+    authorGroupLabel: 'GV Trả kiểm bài',
+    centerClass: 'Khối THCS & THPT',
+    groupLabel: 'Nhóm Tự học & Phụ đạo',
+    subject: 'Trả bài & Soạn bài',
+    title: 'Không khí giờ tự học & trả bài sôi nổi tại Cơ sở 1 — Mỗi nhóm 6–7 em được kèm sát từng dạng bài',
+    content:
+      'Các nhóm trả bài tuần này đều giữ kỷ luật rất tốt, chủ động hỏi ngay các phần còn vướng môn Toán, Lý, Hóa và Tiếng Anh. Thầy cô rất tự hào về tinh thần vượt khó của các em trước kỳ kiểm tra giữa kỳ!',
+    moodTag: 'ENCOURAGE',
+    imageUrls: ['/assets/aistudio/IMG_9565_0c342f59.webp'],
+    likesCount: 19,
+    likedByKeys: [],
+    sharesCount: 5,
+    status: 'PUBLISHED',
+    comments: [],
+    createdAt: '2026-11-29T11:20:00.000Z',
+  },
+];
+
+export function ensureDomainCollections(db: DatabaseState): void {
+  if (!Array.isArray(db.campuses) || db.campuses.length === 0) {
+    db.campuses = structuredClone(DEFAULT_CAMPUSES);
+  }
+  if (!Array.isArray(db.pedagogicalNotes)) db.pedagogicalNotes = [];
+  if (!Array.isArray(db.teacherResources)) db.teacherResources = [];
+  if (!Array.isArray(db.communityPosts) || db.communityPosts.length === 0) {
+    db.communityPosts = structuredClone(SEED_COMMUNITY_POSTS);
+  }
+  if (!db.communityModerationConfig) {
+    db.communityModerationConfig = { ...DEFAULT_COMMUNITY_MODERATION_CONFIG };
+  } else {
+    db.communityModerationConfig = sanitizeCommunityModerationConfig(db.communityModerationConfig);
+  }
+  if (!Array.isArray(db.gmailAccessBackups)) db.gmailAccessBackups = [];
+}
+
+function cleanEmail(input: unknown): string {
+  const s = String(input || '').trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) ? s.slice(0, 160) : '';
+}
+
+function cleanEmailList(input: unknown): string[] {
+  const arr = Array.isArray(input)
+    ? input
+    : typeof input === 'string'
+      ? input.split(/[\s,;|]+/)
+      : [];
+  return Array.from(new Set(arr.map((e) => cleanEmail(e)).filter(Boolean))).slice(0, 10);
+}
+
+function cleanPhone(input: unknown): string {
+  const digits = String(input || '').replace(/[^\d+]/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('+84')) return `0${digits.slice(3)}`.slice(0, 12);
+  if (digits.startsWith('84') && digits.length >= 10) return `0${digits.slice(2)}`.slice(0, 12);
+  return digits.slice(0, 12);
+}
+
+export function applySiteConfigOverride(
+  db: DatabaseState,
+  patch: Record<string, unknown>,
+  actorEmail: string,
+): Partial<SiteConfig> {
+  const allowedKeys: (keyof SiteConfig)[] = [
+    'domain', 'centerName', 'shortName', 'slogan', 'philosophy',
+    'seoTitle', 'seoDescription', 'hotlineZalo', 'zaloUrl', 'facebookUrl', 'contactEmail',
+    'campus1', 'campus2', 'announcementBanner', 'showAnnouncement',
+    'defaultFrontendMode',
+    'heroTitleTeacherStudent', 'heroSubtitleTeacherStudent',
+    'heroTitleParent', 'heroSubtitleParent',
+    'heroTitleCustomer', 'heroSubtitleCustomer',
+    'heroImageUrl', 'heroCaption',
+    'annualDiscountPercent', 'bankName', 'bankAccount', 'bankOwner', 'momoPhone',
+    'enableAiAdvisor', 'enableOnlineExams', 'enableOnlinePayment', 'authPolicy', 'levelVisibility',
+  ];
+
+  const nextOverrides: Record<string, unknown> = { ...(db.siteConfigOverrides || {}) };
+  for (const k of allowedKeys) {
+    if (patch[k] !== undefined) {
+      if (k === 'zaloUrl' || k === 'facebookUrl' || k === 'heroImageUrl') {
+        const safe = sanitizeSafeUrl(String(patch[k] || ''), true);
+        if (safe !== null) nextOverrides[k] = safe;
+      } else {
+        nextOverrides[k] = patch[k];
+      }
+    }
+  }
+  nextOverrides.updatedBy = actorEmail;
+  nextOverrides.updatedAt = new Date().toISOString();
+  db.siteConfigOverrides = nextOverrides as Partial<SiteConfig>;
+  return db.siteConfigOverrides;
+}
+
+export function applyCoursePatch(
+  db: DatabaseState,
+  courseId: string,
+  body: Record<string, unknown>,
+): CoursePackage | null {
+  const idx = db.courses.findIndex((c) => c.id === courseId);
+  if (idx < 0) return null;
+  const cur = db.courses[idx];
+  const updated: CoursePackage = {
+    ...cur,
+    title: typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 180) : cur.title,
+    titleEn: typeof body.titleEn === 'string' && body.titleEn.trim() ? body.titleEn.trim().slice(0, 180) : cur.titleEn,
+    grades: typeof body.grades === 'string' && body.grades.trim() ? body.grades.trim().slice(0, 80) : cur.grades,
+    monthlyPrice:
+      typeof body.monthlyPrice === 'number' && Number.isFinite(body.monthlyPrice)
+        ? Math.max(0, Math.min(50000000, body.monthlyPrice))
+        : cur.monthlyPrice,
+    annualDiscountPercent:
+      typeof body.annualDiscountPercent === 'number' && Number.isFinite(body.annualDiscountPercent)
+        ? Math.max(0, Math.min(50, body.annualDiscountPercent))
+        : cur.annualDiscountPercent,
+    boardingAddonPrice:
+      typeof body.boardingAddonPrice === 'number' && Number.isFinite(body.boardingAddonPrice)
+        ? Math.max(0, body.boardingAddonPrice)
+        : cur.boardingAddonPrice,
+    shuttleAddonPrice:
+      typeof body.shuttleAddonPrice === 'number' && Number.isFinite(body.shuttleAddonPrice)
+        ? Math.max(0, body.shuttleAddonPrice)
+        : cur.shuttleAddonPrice,
+    subjects: Array.isArray(body.subjects)
+      ? body.subjects.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 15)
+      : cur.subjects,
+    highlights: Array.isArray(body.highlights)
+      ? body.highlights.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 10)
+      : cur.highlights,
+    highlightsEn: Array.isArray(body.highlightsEn)
+      ? body.highlightsEn.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 10)
+      : cur.highlightsEn,
+    imageUrl:
+      typeof body.imageUrl === 'string' && body.imageUrl.trim()
+        ? (sanitizeSafeUrl(body.imageUrl, true) || cur.imageUrl)
+        : cur.imageUrl,
+  };
+  db.courses[idx] = updated;
+  return updated;
+}
+
+// =========================================================================
+// PEDAGOGICAL FEEDBACK & REMEDIAL HAND-OFF (Subject Teacher -> Tutor Review -> Admin)
+// =========================================================================
+export function createPedagogicalNote(
+  db: DatabaseState,
+  body: Record<string, unknown>,
+  user: AuthUser,
+): { note?: StudentPedagogicalNote; error?: string } {
+  ensureDomainCollections(db);
+  const studentId = String(body.studentId || '').trim();
+  const student = db.students.find((s) => s.id === studentId);
+  if (!student) return { error: 'Không tìm thấy học sinh để ghi nhận xét.' };
+
+  const type = String(body.type || 'REMEDIAL').toUpperCase() as PedagogicalNoteType;
+  if (!['PRAISE', 'CRITIQUE', 'REMEDIAL'].includes(type)) {
+    return { error: 'Loại nhận xét không hợp lệ (PRAISE / CRITIQUE / REMEDIAL).' };
+  }
+
+  const content = String(body.content || '').trim().slice(0, 1200);
+  if (content.length < 4) {
+    return { error: 'Vui lòng nhập nội dung nhận xét tối thiểu 4 ký tự.' };
+  }
+
+  const subject = String(body.subject || 'Chung').trim().slice(0, 80);
+  const weakTopic = typeof body.weakTopic === 'string' ? body.weakTopic.trim().slice(0, 240) : undefined;
+  const remedialPlan = typeof body.remedialPlan === 'string' ? body.remedialPlan.trim().slice(0, 500) : undefined;
+  const priority = body.priority === 'HIGH' ? 'HIGH' : 'NORMAL';
+
+  const note: StudentPedagogicalNote = {
+    id: `ped-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    studentId: student.id,
+    studentCode: student.code,
+    studentName: student.fullName,
+    centerClass: student.centerClass,
+    grade: student.grade,
+    subject,
+    type,
+    priority,
+    content,
+    weakTopic: weakTopic || undefined,
+    remedialPlan: remedialPlan || undefined,
+    authorTeacherId: user.linkedTeacherId,
+    authorName: user.name,
+    authorRole: user.role,
+    createdAt: new Date().toISOString(),
+    resolvedByTutor: type === 'REMEDIAL' ? false : undefined,
+  };
+
+  db.pedagogicalNotes!.unshift(note);
+  if (db.pedagogicalNotes!.length > 500) {
+    db.pedagogicalNotes = db.pedagogicalNotes!.slice(0, 500);
+  }
+
+  // Auto-notify Tutor Review teachers & Manager/Admin when a REMEDIAL or HIGH-priority critique is logged!
+  if (type === 'REMEDIAL' || (type === 'CRITIQUE' && priority === 'HIGH')) {
+    const titlePrefix = type === 'REMEDIAL' ? 'Đề xuất bổ túc kiến thức' : 'Cần quan tâm học sinh';
+    const detail = `${user.name} (${subject}) → ${student.fullName} (${student.centerClass}): ${
+      weakTopic ? `[Lỗ hổng: ${weakTopic}] ` : ''
+    }${content.slice(0, 140)}`;
+
+    db.notifications.unshift(
+      {
+        id: `notif-ped-t-${Date.now()}`,
+        title: `${titlePrefix} · ${student.centerClass}`,
+        body: `${detail}${remedialPlan ? ` · Hướng kèm: ${remedialPlan.slice(0, 120)}` : ''}`,
+        channel: 'APP',
+        targetRole: 'TEACHER',
+        createdAt: new Date().toISOString(),
+        read: false,
+      },
+      {
+        id: `notif-ped-a-${Date.now() + 1}`,
+        title: `${titlePrefix} · ${student.fullName}`,
+        body: detail,
+        channel: 'APP',
+        targetRole: 'ADMIN',
+        createdAt: new Date().toISOString(),
+        read: false,
+      },
+    );
+  }
+
+  return { note };
+}
+
+export function resolvePedagogicalNote(
+  db: DatabaseState,
+  noteId: string,
+  tutorFollowupNote: string,
+  user: AuthUser,
+): { note?: StudentPedagogicalNote; error?: string } {
+  ensureDomainCollections(db);
+  const note = db.pedagogicalNotes!.find((n) => n.id === noteId);
+  if (!note) return { error: 'Không tìm thấy phiếu nhận xét / đề xuất bổ túc.' };
+
+  note.resolvedByTutor = true;
+  note.resolvedByName = user.name;
+  note.resolvedAt = new Date().toISOString();
+  note.tutorFollowupNote = String(tutorFollowupNote || '').trim().slice(0, 500) || 'Đã hỗ trợ ôn tập & kiểm bài xong.';
+  return { note };
+}
+
+export function deletePedagogicalNote(
+  db: DatabaseState,
+  noteId: string,
+  user: AuthUser,
+): { deleted?: boolean; error?: string; status?: number } {
+  ensureDomainCollections(db);
+  const idx = db.pedagogicalNotes!.findIndex((n) => n.id === noteId);
+  if (idx < 0) return { error: 'Không tìm thấy ghi nhận cần xóa.', status: 404 };
+  const target = db.pedagogicalNotes![idx];
+  const isMgr = user.role === 'SUPER_ADMIN' || user.role === 'ADMIN' || user.role === 'MANAGER';
+  if (!isMgr && target.authorTeacherId !== user.linkedTeacherId && target.authorName !== user.name) {
+    return { error: 'Bạn chỉ có thể xóa nhận xét do chính mình tạo.', status: 403 };
+  }
+  db.pedagogicalNotes!.splice(idx, 1);
+  return { deleted: true };
+}
+
+// =========================================================================
+// TEACHER LIBRARY & GOOGLE DRIVE RESOURCE CONTRIBUTIONS
+// =========================================================================
+export function createTeacherResource(
+  db: DatabaseState,
+  body: Record<string, unknown>,
+  user: AuthUser,
+): { resource?: TeacherResourceContribution; error?: string } {
+  ensureDomainCollections(db);
+  const title = String(body.title || '').trim().slice(0, 180);
+  if (title.length < 3) return { error: 'Vui lòng nhập tiêu đề tài liệu tối thiểu 3 ký tự.' };
+
+  const rawUrl = String(body.fileUrl || '').trim();
+  const safeUrl = sanitizeSafeUrl(rawUrl, true);
+  if (!safeUrl) {
+    return { error: 'Đường dẫn tài liệu / Google Drive không hợp lệ (chỉ chấp nhận https:// hoặc file tải lên hợp lệ).' };
+  }
+
+  const categoryRaw = String(body.category || 'WORKSHEET').toUpperCase() as TeacherResourceCategory;
+  const category: TeacherResourceCategory = [
+    'EXAM_PAPER',
+    'WORKSHEET',
+    'LECTURE_SLIDE',
+    'REMEDIAL_GUIDE',
+    'OTHER',
+  ].includes(categoryRaw)
+    ? categoryRaw
+    : 'WORKSHEET';
+
+  const sourceTypeRaw = String(body.sourceType || 'LINK').toUpperCase();
+  const sourceType: TeacherResourceContribution['sourceType'] =
+    sourceTypeRaw === 'GOOGLE_DRIVE' || sourceTypeRaw === 'UPLOAD' ? sourceTypeRaw : 'LINK';
+
+  const gradeNum = Number(body.grade);
+  const resource: TeacherResourceContribution = {
+    id: `tres-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    title,
+    category,
+    subject: String(body.subject || 'Toán').trim().slice(0, 80),
+    grade: Number.isFinite(gradeNum) && gradeNum >= 1 && gradeNum <= 12 ? gradeNum : undefined,
+    centerClass: typeof body.centerClass === 'string' && body.centerClass.trim() ? body.centerClass.trim().slice(0, 50) : undefined,
+    description: typeof body.description === 'string' ? body.description.trim().slice(0, 500) : undefined,
+    sourceType,
+    fileUrl: safeUrl,
+    driveFileId: typeof body.driveFileId === 'string' ? body.driveFileId.trim().slice(0, 120) : undefined,
+    mimeType: typeof body.mimeType === 'string' ? body.mimeType.trim().slice(0, 120) : undefined,
+    contributorTeacherId: user.linkedTeacherId,
+    contributorName: user.name,
+    contributorEmail: user.email,
+    status: 'PUBLISHED',
+    createdAt: new Date().toISOString(),
+  };
+
+  db.teacherResources!.unshift(resource);
+  if (db.teacherResources!.length > 300) {
+    db.teacherResources = db.teacherResources!.slice(0, 300);
+  }
+
+  db.notifications.unshift({
+    id: `notif-res-${Date.now()}`,
+    title: `Tài liệu mới vào Thư viện (${resource.subject})`,
+    body: `${user.name} vừa đóng góp "${resource.title}" (${sourceType === 'GOOGLE_DRIVE' ? 'Google Drive' : 'Tài liệu trung tâm'}).`,
+    channel: 'APP',
+    targetRole: 'ADMIN',
+    createdAt: new Date().toISOString(),
+    read: false,
+  });
+
+  return { resource };
+}
+
+export function deleteTeacherResource(
+  db: DatabaseState,
+  resourceId: string,
+  user: AuthUser,
+): { deleted?: boolean; error?: string; status?: number } {
+  ensureDomainCollections(db);
+  const idx = db.teacherResources!.findIndex((r) => r.id === resourceId);
+  if (idx < 0) return { error: 'Không tìm thấy tài liệu cần xóa.', status: 404 };
+  const target = db.teacherResources![idx];
+  const isMgr = user.role === 'SUPER_ADMIN' || user.role === 'ADMIN' || user.role === 'MANAGER';
+  if (!isMgr && target.contributorTeacherId !== user.linkedTeacherId && target.contributorEmail !== user.email) {
+    return { error: 'Bạn chỉ có thể gỡ tài liệu do chính mình đóng góp.', status: 403 };
+  }
+  db.teacherResources!.splice(idx, 1);
+  return { deleted: true };
+}
+
+// =========================================================================
+// MINI SOCIAL NETWORK ("Góc Lớp Học Nhân Trí") + SMART MODERATION
+// =========================================================================
+export function projectPublicCommunityPosts(db: DatabaseState): CommunityPost[] {
+  ensureDomainCollections(db);
+  return db.communityPosts!
+    .filter((p) => p.status === 'PUBLISHED')
+    .slice(0, 40)
+    .map((p) => ({
+      ...p,
+      likedByKeys: undefined,
+      comments: (p.comments || [])
+        .filter((c) => c.status === 'PUBLISHED')
+        .map((c) => ({ ...c, authorEmail: undefined })),
+    }));
+}
+
+export function projectCommunityPostsForViewer(db: DatabaseState, user: AuthUser): CommunityPost[] {
+  ensureDomainCollections(db);
+  const isMod = user.role === 'SUPER_ADMIN' || user.role === 'ADMIN' || user.role === 'MANAGER';
+  if (isMod) {
+    return db.communityPosts!.slice(0, 80);
+  }
+  return db.communityPosts!
+    .filter(
+      (p) =>
+        p.status === 'PUBLISHED' ||
+        (user.linkedTeacherId && p.authorTeacherId === user.linkedTeacherId) ||
+        p.authorName === user.name,
+    )
+    .slice(0, 50)
+    .map((p) => ({
+      ...p,
+      comments: (p.comments || []).filter(
+        (c) =>
+          c.status === 'PUBLISHED' ||
+          (user.email && c.authorEmail === user.email) ||
+          c.authorName === user.name,
+      ),
+    }));
+}
+
+export function createCommunityPost(
+  db: DatabaseState,
+  body: Record<string, unknown>,
+  user: AuthUser,
+): { post?: CommunityPost; moderationReason?: string; error?: string } {
+  ensureDomainCollections(db);
+  const title = String(body.title || '').trim().slice(0, 180);
+  const content = String(body.content || '').trim().slice(0, 2500);
+  const cfg = sanitizeCommunityModerationConfig(db.communityModerationConfig);
+
+  if (content.length < cfg.minPostLength) {
+    return { error: `Nội dung bài viết cần tối thiểu ${cfg.minPostLength} ký tự.` };
+  }
+
+  const rawImages = Array.isArray(body.imageUrls) ? body.imageUrls : [];
+  const imageUrls = rawImages
+    .map((u) => sanitizeSafeUrl(String(u || ''), true))
+    .filter((u): u is string => Boolean(u))
+    .slice(0, 6);
+
+  const evalResult = evaluateCommunityModeration({
+    text: `${title} ${content}`,
+    authorRole: user.role,
+    targetType: 'POST',
+    config: cfg,
+  });
+
+  const teacher = user.linkedTeacherId
+    ? db.teachers.find((t) => t.id === user.linkedTeacherId)
+    : undefined;
+  const authorGroupLabel =
+    user.role === 'TEACHER'
+      ? teacher?.teacherGroup === 'TUTOR_REVIEW'
+        ? 'GV Trả kiểm bài'
+        : 'GV Bộ môn'
+      : user.role === 'MANAGER'
+        ? 'Ban Học vụ'
+        : 'Quản trị Trung tâm';
+
+  const moodRaw = String(body.moodTag || 'ENCOURAGE').toUpperCase();
+  const moodTag: CommunityPost['moodTag'] =
+    moodRaw === 'PROUD' || moodRaw === 'ACTIVITY' || moodRaw === 'MILESTONE' ? moodRaw : 'ENCOURAGE';
+
+  const post: CommunityPost = {
+    id: `cpost-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    authorTeacherId: user.linkedTeacherId,
+    authorName: user.name,
+    authorRole: user.role,
+    authorGroupLabel,
+    centerClass: String(body.centerClass || 'Toàn Trung Tâm').trim().slice(0, 60),
+    groupLabel: typeof body.groupLabel === 'string' && body.groupLabel.trim() ? body.groupLabel.trim().slice(0, 60) : undefined,
+    subject: typeof body.subject === 'string' && body.subject.trim() ? body.subject.trim().slice(0, 80) : undefined,
+    title: title || `Cập nhật lớp ${String(body.centerClass || 'Nhân Trí')}`,
+    content,
+    moodTag,
+    imageUrls,
+    likesCount: 0,
+    likedByKeys: [],
+    sharesCount: 0,
+    status: evalResult.decision,
+    flaggedTerms: evalResult.flaggedTerms.length > 0 ? evalResult.flaggedTerms : undefined,
+    moderationReason: evalResult.reason,
+    comments: [],
+    createdAt: new Date().toISOString(),
+  };
+
+  db.communityPosts!.unshift(post);
+  if (db.communityPosts!.length > 200) {
+    db.communityPosts = db.communityPosts!.slice(0, 200);
+  }
+
+  if (evalResult.decision === 'PENDING') {
+    db.notifications.unshift({
+      id: `notif-cmod-${Date.now()}`,
+      title: 'Bài viết Góc Lớp Học cần duyệt',
+      body: `${user.name} (${post.centerClass}): ${evalResult.reason}`,
+      channel: 'APP',
+      targetRole: 'ADMIN',
+      createdAt: new Date().toISOString(),
+      read: false,
+    });
+  }
+
+  return { post, moderationReason: evalResult.reason };
+}
+
+export function likeCommunityPost(
+  db: DatabaseState,
+  postId: string,
+  actorKey: string,
+): { likesCount?: number; liked?: boolean; error?: string } {
+  ensureDomainCollections(db);
+  const post = db.communityPosts!.find((p) => p.id === postId);
+  if (!post) return { error: 'Không tìm thấy bài viết.' };
+  if (!Array.isArray(post.likedByKeys)) post.likedByKeys = [];
+  const exists = post.likedByKeys.includes(actorKey);
+  if (exists) {
+    post.likedByKeys = post.likedByKeys.filter((k) => k !== actorKey);
+    post.likesCount = Math.max(0, (post.likesCount || 0) - 1);
+  } else {
+    post.likedByKeys.push(actorKey);
+    post.likesCount = (post.likesCount || 0) + 1;
+  }
+  return { likesCount: post.likesCount, liked: !exists };
+}
+
+export function addCommunityComment(
+  db: DatabaseState,
+  postId: string,
+  body: Record<string, unknown>,
+  user: AuthUser,
+): { comment?: CommunityComment; moderationReason?: string; error?: string } {
+  ensureDomainCollections(db);
+  const post = db.communityPosts!.find((p) => p.id === postId);
+  if (!post) return { error: 'Không tìm thấy bài viết để bình luận.' };
+
+  const content = String(body.content || '').trim().slice(0, 800);
+  if (content.length < 2) return { error: 'Vui lòng nhập nội dung bình luận.' };
+
+  const cfg = sanitizeCommunityModerationConfig(db.communityModerationConfig);
+  const evalResult = evaluateCommunityModeration({
+    text: content,
+    authorRole: user.role,
+    targetType: 'COMMENT',
+    config: cfg,
+  });
+
+  const linkedStudent = user.linkedStudentId
+    ? db.students.find((s) => s.id === user.linkedStudentId)
+    : undefined;
+
+  const comment: CommunityComment = {
+    id: `ccmt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    postId,
+    authorName: user.name,
+    authorRole: user.role,
+    authorEmail: user.email,
+    authorClassLabel: linkedStudent?.centerClass || (typeof body.authorClassLabel === 'string' ? body.authorClassLabel.slice(0, 40) : undefined),
+    content,
+    status: evalResult.decision,
+    flaggedTerms: evalResult.flaggedTerms.length > 0 ? evalResult.flaggedTerms : undefined,
+    moderationReason: evalResult.reason,
+    createdAt: new Date().toISOString(),
+  };
+
+  if (!Array.isArray(post.comments)) post.comments = [];
+  post.comments.push(comment);
+
+  if (evalResult.decision === 'PENDING') {
+    db.notifications.unshift({
+      id: `notif-ccmt-${Date.now()}`,
+      title: 'Bình luận Góc Lớp Học cần duyệt',
+      body: `${user.name} bình luận trong "${post.title.slice(0, 50)}": ${evalResult.reason}`,
+      channel: 'APP',
+      targetRole: 'ADMIN',
+      createdAt: new Date().toISOString(),
+      read: false,
+    });
+  }
+
+  return { comment, moderationReason: evalResult.reason };
+}
+
+export function moderateCommunityPost(
+  db: DatabaseState,
+  postId: string,
+  status: CommunityModerationStatus,
+  reason: string | undefined,
+  user: AuthUser,
+): { post?: CommunityPost; error?: string } {
+  ensureDomainCollections(db);
+  const post = db.communityPosts!.find((p) => p.id === postId);
+  if (!post) return { error: 'Không tìm thấy bài viết.' };
+  if (!['PUBLISHED', 'PENDING', 'REJECTED'].includes(status)) {
+    return { error: 'Trạng thái duyệt không hợp lệ.' };
+  }
+  post.status = status;
+  post.moderatedBy = user.email;
+  post.moderatedAt = new Date().toISOString();
+  if (reason) post.moderationReason = reason.slice(0, 240);
+  return { post };
+}
+
+export function moderateCommunityComment(
+  db: DatabaseState,
+  postId: string,
+  commentId: string,
+  action: 'PUBLISHED' | 'REJECTED' | 'DELETE',
+  user: AuthUser,
+): { post?: CommunityPost; error?: string } {
+  ensureDomainCollections(db);
+  const post = db.communityPosts!.find((p) => p.id === postId);
+  if (!post) return { error: 'Không tìm thấy bài viết.' };
+  const idx = (post.comments || []).findIndex((c) => c.id === commentId);
+  if (idx < 0) return { error: 'Không tìm thấy bình luận.' };
+
+  if (action === 'DELETE') {
+    post.comments.splice(idx, 1);
+  } else {
+    post.comments[idx].status = action;
+    post.comments[idx].moderatedBy = user.email;
+    post.comments[idx].moderatedAt = new Date().toISOString();
+  }
+  return { post };
+}
+
+export function deleteCommunityPost(
+  db: DatabaseState,
+  postId: string,
+  user: AuthUser,
+): { deleted?: boolean; error?: string; status?: number } {
+  ensureDomainCollections(db);
+  const idx = db.communityPosts!.findIndex((p) => p.id === postId);
+  if (idx < 0) return { error: 'Không tìm thấy bài viết.', status: 404 };
+  const post = db.communityPosts![idx];
+  const isMod = user.role === 'SUPER_ADMIN' || user.role === 'ADMIN' || user.role === 'MANAGER';
+  if (!isMod && post.authorTeacherId !== user.linkedTeacherId && post.authorName !== user.name) {
+    return { error: 'Bạn không có quyền xóa bài viết này.', status: 403 };
+  }
+  db.communityPosts!.splice(idx, 1);
+  return { deleted: true };
+}
+
+export function updateCommunityModerationConfig(
+  db: DatabaseState,
+  body: Record<string, unknown>,
+  user: AuthUser,
+): CommunityModerationConfig {
+  ensureDomainCollections(db);
+  const merged = sanitizeCommunityModerationConfig({
+    ...db.communityModerationConfig,
+    ...(body as Partial<CommunityModerationConfig>),
+    updatedBy: user.email,
+    updatedAt: new Date().toISOString(),
+  });
+  db.communityModerationConfig = merged;
+  return merged;
+}
+
+// =========================================================================
+// GMAIL BULK PROVISIONING, GRADE-GROUPED QUICK TOGGLE & PERIODIC BACKUPS
+// =========================================================================
+export function quickToggleGmailAccess(
+  db: DatabaseState,
+  body: Record<string, unknown>,
+  user: AuthUser,
+): { student?: Student; error?: string } {
+  ensureDomainCollections(db);
+  const studentId = String(body.studentId || '').trim();
+  const student = db.students.find((s) => s.id === studentId);
+  if (!student) return { error: 'Không tìm thấy học sinh.' };
+
+  if (typeof body.studentEmail === 'string') {
+    student.studentEmail = cleanEmail(body.studentEmail) || undefined;
+  }
+  if (typeof body.studentPhone === 'string') {
+    student.studentPhone = cleanPhone(body.studentPhone) || undefined;
+  }
+  if (body.parentEmails !== undefined) {
+    student.parentEmails = cleanEmailList(body.parentEmails);
+  }
+  if (typeof body.parentZalo === 'string' && body.parentZalo.trim()) {
+    student.parentZalo = cleanPhone(body.parentZalo) || student.parentZalo;
+  }
+  if (typeof body.allowPersonalGmailOverride === 'boolean') {
+    student.allowPersonalGmailOverride = body.allowPersonalGmailOverride;
+  }
+  if (body.accessStatus === 'ACTIVE' || body.accessStatus === 'PENDING_VERIFY' || body.accessStatus === 'LOCKED') {
+    student.accessStatus = body.accessStatus;
+  }
+
+  // Sync family record if linked
+  if (student.familyId) {
+    const fam = db.families.find((f) => f.id === student.familyId);
+    if (fam && student.parentEmails && student.parentEmails.length > 0) {
+      fam.parentEmails = Array.from(new Set([...(fam.parentEmails || []), ...student.parentEmails]));
+    }
+  }
+
+  if (!Array.isArray(db.auditLogs)) db.auditLogs = [];
+  db.auditLogs.unshift({
+    id: `aud-${Date.now()}`,
+    createdAt: new Date().toISOString(),
+    actorEmail: user.email,
+    actorRole: user.role,
+    action: 'ACCESS_UPDATE',
+    targetLabel: `${student.fullName} (${student.centerClass})`,
+    detail: `Cấp quyền nhanh Gmail: HS=${student.studentEmail || '—'}, PH=${(student.parentEmails || []).join(', ') || '—'}, Trạng thái=${student.accessStatus || 'ACTIVE'}.`,
+  });
+
+  return { student };
+}
+
+export interface BulkMergeOperationInput {
+  updates: {
+    studentId: string;
+    patch: Partial<{
+      centerClass: string;
+      studentPhone: string;
+      studentEmail: string;
+      parentName: string;
+      parentPhone: string;
+      parentZalo: string;
+      parentEmails: string[];
+    }>;
+  }[];
+  creates: {
+    fullName: string;
+    centerClass?: string;
+    grade?: number;
+    studentPhone?: string;
+    studentEmail?: string;
+    parentName?: string;
+    parentPhone?: string;
+    parentZalo?: string;
+    parentEmails?: string[];
+    familyId?: string;
+  }[];
+}
+
+export function applyGmailBulkMerge(
+  db: DatabaseState,
+  input: BulkMergeOperationInput,
+  user: AuthUser,
+): { updatedCount: number; createdCount: number; autoBackupId: string } {
+  ensureDomainCollections(db);
+
+  // Automatic safety backup before bulk merge!
+  const safetySnap = createGmailAccessBackup(
+    db,
+    `Auto-Backup trước đồng bộ Gmail (${new Date().toLocaleDateString('vi-VN')})`,
+    user,
+  );
+
+  let updatedCount = 0;
+  let createdCount = 0;
+
+  for (const op of (input.updates || []).slice(0, 400)) {
+    const st = db.students.find((s) => s.id === op.studentId);
+    if (!st || !op.patch) continue;
+    let touched = false;
+
+    if (typeof op.patch.centerClass === 'string' && op.patch.centerClass.trim()) {
+      st.centerClass = op.patch.centerClass.trim().slice(0, 50);
+      touched = true;
+    }
+    if (typeof op.patch.studentPhone === 'string' && op.patch.studentPhone.trim()) {
+      st.studentPhone = cleanPhone(op.patch.studentPhone) || st.studentPhone;
+      touched = true;
+    }
+    if (typeof op.patch.studentEmail === 'string') {
+      const em = cleanEmail(op.patch.studentEmail);
+      if (em) {
+        st.studentEmail = em;
+        st.allowPersonalGmailOverride = true;
+        touched = true;
+      }
+    }
+    if (typeof op.patch.parentName === 'string' && op.patch.parentName.trim()) {
+      st.parentName = op.patch.parentName.trim().slice(0, 120);
+      touched = true;
+    }
+    if (typeof op.patch.parentPhone === 'string' && op.patch.parentPhone.trim()) {
+      const ph = cleanPhone(op.patch.parentPhone);
+      if (ph) {
+        st.parentPhone = ph;
+        if (!st.parentZalo) st.parentZalo = ph;
+        touched = true;
+      }
+    }
+    if (typeof op.patch.parentZalo === 'string' && op.patch.parentZalo.trim()) {
+      const zl = cleanPhone(op.patch.parentZalo);
+      if (zl) {
+        st.parentZalo = zl;
+        touched = true;
+      }
+    }
+    if (Array.isArray(op.patch.parentEmails)) {
+      const mergedEmails = Array.from(
+        new Set([...(st.parentEmails || []), ...cleanEmailList(op.patch.parentEmails)]),
+      );
+      if (mergedEmails.length > 0) {
+        st.parentEmails = mergedEmails;
+        touched = true;
+      }
+    }
+
+    if (touched) {
+      if (!st.accessStatus) st.accessStatus = 'ACTIVE';
+      updatedCount += 1;
+    }
+  }
+
+  for (const row of (input.creates || []).slice(0, 200)) {
+    const fullName = String(row.fullName || '').trim();
+    if (fullName.length < 2) continue;
+    const centerClass = String(row.centerClass || `Lớp ${row.grade || 7}A1`).trim();
+    const matchG = Number((centerClass.match(/(\d{1,2})/) || [])[1]);
+    const grade = Math.min(12, Math.max(1, Number(row.grade) || (Number.isFinite(matchG) ? matchG : 7)));
+    const existingCodes = db.students.map((s) => s.code);
+    const code = generateSmartStudentCode(centerClass, existingCodes, { fallbackGrade: grade });
+    const id = `st-${Date.now()}-${createdCount}-${Math.random().toString(36).slice(2, 5)}`;
+    const parentPhone = cleanPhone(row.parentPhone) || '';
+    const parentZalo = cleanPhone(row.parentZalo) || parentPhone;
+    const studentEmail = cleanEmail(row.studentEmail) || undefined;
+    const parentEmails = cleanEmailList(row.parentEmails);
+
+    const student: Student = {
+      id,
+      code,
+      qrToken: buildDeterministicQrToken(id, code),
+      familyId: row.familyId,
+      fullName,
+      grade,
+      level: grade <= 5 ? 'CAP_1' : grade <= 9 ? 'CAP_2' : 'CAP_3',
+      centerClass,
+      schoolClass: `${grade}A1`,
+      school: 'Trung Tâm Nhân Trí',
+      homeroomTeacher: 'Cô Nghi',
+      room: 'Phòng 2',
+      parentName: String(row.parentName || 'Phụ huynh').trim(),
+      parentPhone,
+      parentZalo,
+      parentEmails,
+      studentPhone: cleanPhone(row.studentPhone) || undefined,
+      studentEmail,
+      allowPersonalGmailOverride: Boolean(studentEmail),
+      accessStatus: 'ACTIVE',
+      packageType: grade <= 5 ? 'TUTORING' : grade <= 9 ? 'ALL_IN_ONE' : 'PER_SUBJECT',
+      hasBoarding: false,
+      hasShuttle: false,
+      annualPrepaid: false,
+      enrolledSubjects: ['Toán', 'Ngữ Văn', 'Tiếng Anh'],
+      status: 'ACTIVE',
+    };
+    db.students.unshift(student);
+    createdCount += 1;
+  }
+
+  if (!Array.isArray(db.auditLogs)) db.auditLogs = [];
+  db.auditLogs.unshift({
+    id: `aud-gmail-bulk-${Date.now()}`,
+    createdAt: new Date().toISOString(),
+    actorEmail: user.email,
+    actorRole: user.role,
+    action: 'ACCESS_UPDATE',
+    targetLabel: 'Đồng bộ cấp quyền Gmail hàng loạt',
+    detail: `Cập nhật ${updatedCount} hồ sơ cũ (giữ nguyên dữ liệu gốc chưa chọn ghi đè), tạo mới ${createdCount} hồ sơ. Đã tự tạo bản sao lưu ${safetySnap.id}.`,
+  });
+
+  return { updatedCount, createdCount, autoBackupId: safetySnap.id };
+}
+
+export function createGmailAccessBackup(
+  db: DatabaseState,
+  label: string,
+  user: AuthUser,
+): GmailAccessBackupSnapshot {
+  ensureDomainCollections(db);
+  const entries: GmailAccessBackupEntry[] = db.students.map((s) => ({
+    studentId: s.id,
+    studentCode: s.code,
+    fullName: s.fullName,
+    grade: s.grade,
+    centerClass: s.centerClass,
+    studentPhone: s.studentPhone,
+    studentEmail: s.studentEmail,
+    parentName: s.parentName,
+    parentPhone: s.parentPhone,
+    parentZalo: s.parentZalo,
+    parentEmails: [...(s.parentEmails || [])],
+    accessStatus: s.accessStatus,
+    allowPersonalGmailOverride: s.allowPersonalGmailOverride,
+  }));
+
+  const totalLinkedGmails = entries.reduce(
+    (sum, e) => sum + (e.studentEmail ? 1 : 0) + (e.parentEmails?.length || 0),
+    0,
+  );
+
+  const snapshot: GmailAccessBackupSnapshot = {
+    id: `gbak-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    label: String(label || '').trim().slice(0, 140) || `Sao lưu phân quyền Gmail (${new Date().toLocaleString('vi-VN')})`,
+    createdAt: new Date().toISOString(),
+    createdBy: user.email,
+    totalStudents: entries.length,
+    totalLinkedGmails,
+    entries,
+  };
+
+  db.gmailAccessBackups!.unshift(snapshot);
+  if (db.gmailAccessBackups!.length > 25) {
+    db.gmailAccessBackups = db.gmailAccessBackups!.slice(0, 25);
+  }
+  return snapshot;
+}
+
+export function restoreGmailAccessBackup(
+  db: DatabaseState,
+  backupId: string,
+  user: AuthUser,
+): { restoredCount?: number; snapshot?: GmailAccessBackupSnapshot; error?: string } {
+  ensureDomainCollections(db);
+  const snapshot = db.gmailAccessBackups!.find((b) => b.id === backupId);
+  if (!snapshot) return { error: 'Không tìm thấy bản sao lưu phân quyền cần khôi phục.' };
+
+  let restoredCount = 0;
+  for (const entry of snapshot.entries) {
+    const st = db.students.find((s) => s.id === entry.studentId || s.code === entry.studentCode);
+    if (!st) continue;
+    st.studentPhone = entry.studentPhone;
+    st.studentEmail = entry.studentEmail;
+    st.parentName = entry.parentName;
+    st.parentPhone = entry.parentPhone;
+    st.parentZalo = entry.parentZalo;
+    st.parentEmails = [...(entry.parentEmails || [])];
+    st.accessStatus = entry.accessStatus || 'ACTIVE';
+    st.allowPersonalGmailOverride = entry.allowPersonalGmailOverride;
+    restoredCount += 1;
+  }
+
+  if (!Array.isArray(db.auditLogs)) db.auditLogs = [];
+  db.auditLogs.unshift({
+    id: `aud-gbak-restore-${Date.now()}`,
+    createdAt: new Date().toISOString(),
+    actorEmail: user.email,
+    actorRole: user.role,
+    action: 'ACCESS_UPDATE',
+    targetLabel: `Khôi phục Backup ${snapshot.label}`,
+    detail: `Đã khôi phục thông tin Gmail & phân quyền cho ${restoredCount} học sinh từ bản sao lưu ${snapshot.id}.`,
+  });
+
+  return { restoredCount, snapshot };
+}
+
+// ============================================================
+// 5. MULTI-CAMPUS MANAGEMENT (CS1, CS2, CS3...) & 4D TEACHER MATRIX SYNC
+// ============================================================
+
+export function createCampus(
+  db: DatabaseState,
+  body: Record<string, unknown>,
+  user: AuthUser,
+): { campus?: CampusInfo; campuses?: CampusInfo[]; error?: string } {
+  ensureDomainCollections(db);
+  const existing = getCampusCatalog(db.campuses, true);
+  let code = normalizeCampusCode(body.code);
+  if (!code) {
+    let nextNum = existing.length + 1;
+    while (existing.some((c) => c.code === `CS${nextNum}`)) nextNum++;
+    code = `CS${nextNum}`;
+  }
+  if (existing.some((c) => c.code === code)) {
+    return { error: `Mã cơ sở ${code} đã tồn tại trong hệ thống.` };
+  }
+  const name = String(body.name || '').trim().slice(0, 80) || `Cơ sở ${code.replace(/^CS/i, '')}`;
+  const address = String(body.address || '').trim().slice(0, 160) || undefined;
+  const campus: CampusInfo = {
+    code,
+    shortLabel: String(body.shortLabel || code).trim().slice(0, 16) || code,
+    name,
+    address,
+    active: body.active !== false,
+  };
+  db.campuses = [...existing, campus];
+  if (!Array.isArray(db.auditLogs)) db.auditLogs = [];
+  db.auditLogs.unshift({
+    id: `aud-campus-add-${Date.now()}`,
+    createdAt: new Date().toISOString(),
+    actorEmail: user.email,
+    actorRole: user.role,
+    action: 'CAMPUS_CREATE',
+    targetLabel: `${campus.name} (${campus.code})`,
+    detail: `Thêm cơ sở mới ${campus.name} (${campus.code})${campus.address ? ` · ${campus.address}` : ''}.`,
+  });
+  return { campus, campuses: db.campuses };
+}
+
+export function updateCampus(
+  db: DatabaseState,
+  codeParam: string,
+  body: Record<string, unknown>,
+  user: AuthUser,
+): { campus?: CampusInfo; campuses?: CampusInfo[]; error?: string } {
+  ensureDomainCollections(db);
+  const targetCode = normalizeCampusCode(codeParam);
+  const list = getCampusCatalog(db.campuses, true);
+  const idx = list.findIndex((c) => c.code === targetCode);
+  if (idx < 0) {
+    return { error: `Không tìm thấy cơ sở ${codeParam}.` };
+  }
+  const prev = list[idx];
+  const updated: CampusInfo = {
+    ...prev,
+    name: typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : prev.name,
+    shortLabel:
+      typeof body.shortLabel === 'string' && body.shortLabel.trim()
+        ? body.shortLabel.trim().slice(0, 16)
+        : prev.shortLabel,
+    address:
+      typeof body.address === 'string' ? body.address.trim().slice(0, 160) || undefined : prev.address,
+    active: typeof body.active === 'boolean' ? body.active : prev.active,
+  };
+  if (updated.active === false && list.filter((c) => c.active && c.code !== targetCode).length === 0) {
+    return { error: 'Hệ thống cần giữ ít nhất 1 cơ sở đang hoạt động.' };
+  }
+  list[idx] = updated;
+  db.campuses = list;
+
+  // Update room campus labels if renamed
+  if (prev.name !== updated.name || prev.address !== updated.address) {
+    const formatted = updated.address ? `${updated.name} (${updated.address})` : updated.name;
+    for (const r of db.rooms) {
+      if (resolveCampusFromRoom(r, undefined, list) === updated.code) {
+        r.campus = formatted;
+      }
+    }
+  }
+
+  if (!Array.isArray(db.auditLogs)) db.auditLogs = [];
+  db.auditLogs.unshift({
+    id: `aud-campus-upd-${Date.now()}`,
+    createdAt: new Date().toISOString(),
+    actorEmail: user.email,
+    actorRole: user.role,
+    action: 'CAMPUS_UPDATE',
+    targetLabel: `${updated.name} (${updated.code})`,
+    detail: `Cập nhật cơ sở ${updated.code}: ${updated.name} (${updated.active ? 'Đang mở' : 'Tạm ngưng'}).`,
+  });
+  return { campus: updated, campuses: db.campuses };
+}
+
+export function deleteCampus(
+  db: DatabaseState,
+  codeParam: string,
+  user: AuthUser,
+): { deleted?: boolean; campuses?: CampusInfo[]; error?: string } {
+  ensureDomainCollections(db);
+  const targetCode = normalizeCampusCode(codeParam);
+  const list = getCampusCatalog(db.campuses, true);
+  if (targetCode === 'CS1') {
+    return { error: 'Không thể xóa Cơ sở 1 (cơ sở gốc của hệ thống).' };
+  }
+  const existing = list.find((c) => c.code === targetCode);
+  if (!existing) {
+    return { error: `Không tìm thấy cơ sở ${codeParam}.` };
+  }
+  const roomsInCampus = db.rooms.filter((r) => resolveCampusFromRoom(r, undefined, list) === targetCode);
+  if (roomsInCampus.length > 0) {
+    return {
+      error: `Cơ sở ${existing.name} (${targetCode}) vẫn còn ${roomsInCampus.length} phòng học. Vui lòng chuyển hoặc xóa các phòng đó trước.`,
+    };
+  }
+  db.campuses = list.filter((c) => c.code !== targetCode);
+  if (!Array.isArray(db.auditLogs)) db.auditLogs = [];
+  db.auditLogs.unshift({
+    id: `aud-campus-del-${Date.now()}`,
+    createdAt: new Date().toISOString(),
+    actorEmail: user.email,
+    actorRole: user.role,
+    action: 'CAMPUS_DELETE',
+    targetLabel: `${existing.name} (${targetCode})`,
+    detail: `Đã xóa cơ sở ${existing.name} (${targetCode}).`,
+  });
+  return { deleted: true, campuses: db.campuses };
+}
+
+export function applyTeacherCapabilityPatch(
+  teacher: Teacher,
+  body: Record<string, unknown>,
+  db: DatabaseState,
+): void {
+  ensureDomainCollections(db);
+  if (body.teachableGrades !== undefined) {
+    teacher.teachableGrades = sanitizeTeachableGrades(body.teachableGrades);
+  }
+  if (body.campuses !== undefined) {
+    teacher.campuses = sanitizeCampuses(body.campuses, db.campuses);
+  }
+  if (body.allowedRoomIds !== undefined) {
+    teacher.allowedRoomIds = sanitizeTeacherRoomIds(body.allowedRoomIds, db.rooms);
+  }
+  if (body.teachingMatrix !== undefined) {
+    teacher.teachingMatrix = sanitizeTeachingMatrix(body.teachingMatrix, db.rooms, db.campuses);
+  }
+  const synced = syncTeacherDerivedCapabilities(teacher, db.rooms, db.campuses);
+  teacher.subjects = synced.subjects;
+  teacher.campuses = synced.campuses;
+  teacher.teachableGrades = synced.teachableGrades;
+  teacher.allowedRoomIds = synced.allowedRoomIds;
+  teacher.teachingMatrix = synced.teachingMatrix;
+}
+

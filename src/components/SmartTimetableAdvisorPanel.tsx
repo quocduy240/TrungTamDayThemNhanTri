@@ -21,7 +21,9 @@ import {
   analyzeShiftStaffing,
   dayLabel,
   DAYS,
+  formatCampusLabel,
   formatTeachableGrades,
+  getCampusCatalog,
   MULTI_SUBJECT_SUPPORT_LABEL,
   planParallelTutorGroups,
   resolveCampusFromRoom,
@@ -72,6 +74,11 @@ export const SmartTimetableAdvisorPanel: React.FC<SmartTimetableAdvisorPanelProp
   const [savingBatch, setSavingBatch] = useState(false);
   const [batchFeedback, setBatchFeedback] = useState('');
   const [batchError, setBatchError] = useState('');
+
+  const campusCatalog = useMemo(
+    () => getCampusCatalog(workspace.campuses, true),
+    [workspace.campuses],
+  );
 
   // Precompute staffing for all 36 weekly shifts
   const weeklyMatrix = useMemo(() => {
@@ -146,11 +153,16 @@ export const SmartTimetableAdvisorPanel: React.FC<SmartTimetableAdvisorPanelProp
   };
 
   const quickPickRoomForTeacher = (teacher: Teacher) => {
-    const allFree = [...activeStaffing.freeRoomsCs1, ...activeStaffing.freeRoomsCs2];
-    const allowedCampuses = teacher.campuses && teacher.campuses.length > 0 ? teacher.campuses : (['CS1', 'CS2'] as CampusCode[]);
+    const allFree = Object.values(activeStaffing.freeRoomsByCampus).flat();
+    const allowedRoomIds = new Set(teacher.allowedRoomIds || []);
+    const allowedCampuses =
+      teacher.campuses && teacher.campuses.length > 0
+        ? teacher.campuses
+        : campusCatalog.map((c) => c.code);
     const preferred =
+      (allowedRoomIds.size > 0 ? allFree.find((r) => allowedRoomIds.has(r.id)) : undefined) ||
       allFree.find((r) => r.name === teacher.roomDefault) ||
-      allFree.find((r) => allowedCampuses.includes(resolveCampusFromRoom(r))) ||
+      allFree.find((r) => allowedCampuses.includes(resolveCampusFromRoom(r, undefined, workspace.campuses))) ||
       allFree[0];
     return preferred;
   };
@@ -163,10 +175,12 @@ export const SmartTimetableAdvisorPanel: React.FC<SmartTimetableAdvisorPanelProp
           <div>
             <div className="flex items-center gap-2 text-amber-300 text-xs font-bold uppercase tracking-wider">
               <Sparkles className="w-4 h-4" />
-              <span>Trợ lý Điều phối Xếp lịch Thông minh · Đa khối · Đa phòng (CS1 &amp; CS2) · Chia nhóm nhỏ</span>
+              <span>
+                Trợ lý Điều phối Xếp lịch Thông minh · Đa khối · Đa cơ sở ({campusCatalog.map((c) => c.code).join(', ')}) · Checklist phòng
+              </span>
             </div>
             <p className="text-xs sm:text-sm text-slate-200 mt-1.5 leading-relaxed">
-              Hiểu đồng thời lịch <strong>rảnh/bận</strong> từng giáo viên, GV Bộ môn dạy <strong>nhiều khối lớp &amp; nhiều phòng tại CS1/CS2</strong>, và GV Trả bài <strong>“{MULTI_SUBJECT_SUPPORT_LABEL}”</strong> kèm nhiều nhóm nhỏ song song từ cùng 1 lớp học.
+              Hiểu đồng thời lịch <strong>rảnh/bận</strong> từng giáo viên, ma trận <strong>Cơ sở × Môn × Khối × Checklist phòng</strong> của GV Bộ môn, và GV Trả bài <strong>“{MULTI_SUBJECT_SUPPORT_LABEL}”</strong> kèm nhiều nhóm nhỏ song song từ cùng 1 lớp học.
             </p>
           </div>
           <button
@@ -219,7 +233,10 @@ export const SmartTimetableAdvisorPanel: React.FC<SmartTimetableAdvisorPanelProp
                     const snap = weeklyMatrix.get(key)!;
                     const isSelected =
                       selectedDay === d.code && selectedPeriod === row.period && selectedShift === row.shift;
-                    const totalFreeRooms = snap.freeRoomsCs1.length + snap.freeRoomsCs2.length;
+                    const totalFreeRooms = Object.values(snap.freeRoomsByCampus).reduce(
+                      (sum, arr) => sum + arr.length,
+                      0,
+                    );
                     const totalScheduled = snap.subjectSlots.length + snap.tutorGroupSlots.length;
                     const canSplit = snap.freeTutorTeachers.length >= 2 && totalFreeRooms >= 2;
 
@@ -251,13 +268,17 @@ export const SmartTimetableAdvisorPanel: React.FC<SmartTimetableAdvisorPanelProp
                             </span>
                           </div>
                           <div
-                            className={`text-[10px] font-mono-num flex items-center justify-between ${
+                            className={`text-[10px] font-mono-num flex items-center justify-between gap-1 ${
                               isSelected ? 'text-blue-100' : 'text-slate-600'
                             }`}
                           >
-                            <span>CS1:{snap.freeRoomsCs1.length} · CS2:{snap.freeRoomsCs2.length}</span>
+                            <span className="truncate">
+                              {campusCatalog
+                                .map((c) => `${c.code}:${(snap.freeRoomsByCampus[c.code] || []).length}`)
+                                .join(' · ')}
+                            </span>
                             {totalScheduled > 0 && (
-                              <span className={isSelected ? 'text-white font-bold' : 'text-slate-800 font-semibold'}>
+                              <span className={isSelected ? 'text-white font-bold shrink-0' : 'text-slate-800 font-semibold shrink-0'}>
                                 {totalScheduled} ca
                               </span>
                             )}
@@ -424,22 +445,19 @@ export const SmartTimetableAdvisorPanel: React.FC<SmartTimetableAdvisorPanelProp
                 Phòng trống theo Cơ sở
               </div>
               <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs space-y-2">
-                <div>
-                  <span className="font-bold text-blue-900">Cơ sở 1 (CS1): </span>
-                  <span className="text-slate-700">
-                    {activeStaffing.freeRoomsCs1.length > 0
-                      ? activeStaffing.freeRoomsCs1.map((r) => r.name).join(', ')
-                      : 'Đã kín phòng'}
-                  </span>
-                </div>
-                <div>
-                  <span className="font-bold text-indigo-900">Cơ sở 2 (CS2): </span>
-                  <span className="text-slate-700">
-                    {activeStaffing.freeRoomsCs2.length > 0
-                      ? activeStaffing.freeRoomsCs2.map((r) => r.name).join(', ')
-                      : 'Đã kín phòng'}
-                  </span>
-                </div>
+                {campusCatalog.map((camp) => {
+                  const freeRooms = activeStaffing.freeRoomsByCampus[camp.code] || [];
+                  return (
+                    <div key={camp.code}>
+                      <span className="font-bold text-blue-900">
+                        {formatCampusLabel(camp)} ({camp.code}):{' '}
+                      </span>
+                      <span className="text-slate-700">
+                        {freeRooms.length > 0 ? freeRooms.map((r) => r.name).join(', ') : 'Đã kín phòng'}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -502,9 +520,12 @@ export const SmartTimetableAdvisorPanel: React.FC<SmartTimetableAdvisorPanelProp
                 onChange={(e) => setSplitCampus(e.target.value as CampusCode | 'ANY')}
                 className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white"
               >
-                <option value="ANY">Linh hoạt cả CS1 &amp; CS2</option>
-                <option value="CS1">Ưu tiên Cơ sở 1 (CS1)</option>
-                <option value="CS2">Ưu tiên Cơ sở 2 (CS2)</option>
+                <option value="ANY">Linh hoạt tất cả cơ sở</option>
+                {campusCatalog.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    Ưu tiên {formatCampusLabel(c)} ({c.code})
+                  </option>
+                ))}
               </select>
             </div>
             <div className="col-span-2">

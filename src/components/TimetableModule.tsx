@@ -60,8 +60,11 @@ import {
   dayLabel,
   evaluateMoveOrSwap,
   evaluateSlotConstraints,
+  evaluateTeacherCapabilityMatch,
   findTeacherLeave,
+  formatCampusLabel,
   formatTeachableGrades,
+  getCampusCatalog,
   getTimeRangeForShift,
   isMainTimetableSlot,
   isReviewTimetableSlot,
@@ -98,6 +101,7 @@ import { SmartTimetableAdvisorPanel } from './SmartTimetableAdvisorPanel';
 import { TimetableSpecialBlockStudio } from './TimetableSpecialBlockStudio';
 import { UniversalSmartImportModal } from './UniversalSmartImportModal';
 import { TimetablePdfDispatchModal } from './TimetablePdfDispatchModal';
+import { CampusManagerPanel } from './CampusManagerPanel';
 import { TimetableAutoSchedulerModal } from './TimetableAutoSchedulerModal';
 import { SubjectChecklistPicker } from './SubjectChecklistPicker';
 import { ReviewTimetableBoard } from './ReviewTimetableBoard';
@@ -380,6 +384,11 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
   );
   const [copiedZalo, setCopiedZalo] = useState(false);
 
+  const campusCatalog = useMemo(
+    () => getCampusCatalog(workspace.campuses, true),
+    [workspace.campuses],
+  );
+
   const engineCtx = useMemo(
     () => ({
       timetable: workspace.timetable,
@@ -387,8 +396,16 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
       rooms: workspace.rooms,
       students: workspace.students,
       leaves: workspace.teacherLeaves,
+      campuses: workspace.campuses,
     }),
-    [workspace.timetable, workspace.teachers, workspace.rooms, workspace.students, workspace.teacherLeaves],
+    [
+      workspace.timetable,
+      workspace.teachers,
+      workspace.rooms,
+      workspace.students,
+      workspace.teacherLeaves,
+      workspace.campuses,
+    ],
   );
 
   const pendingLeavesCount = useMemo(
@@ -1682,9 +1699,12 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                 onChange={(e) => setCampusFilter(e.target.value as 'ALL' | CampusCode)}
                 className="h-8 px-2.5 border border-slate-300 rounded-lg text-slate-900 bg-white"
               >
-                <option value="ALL">Cả 2 cơ sở (CS1 &amp; CS2)</option>
-                <option value="CS1">Cơ sở 1 (CS1)</option>
-                <option value="CS2">Cơ sở 2 (CS2)</option>
+                <option value="ALL">Tất cả cơ sở ({campusCatalog.map((c) => c.code).join(', ')})</option>
+                {campusCatalog.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {formatCampusLabel(c)} ({c.code})
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -2140,7 +2160,13 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
       {/* TAB 2: DYNAMIC ROOMS CONFIGURATION (SUPER_ADMIN / ADMIN / MANAGER)    */}
       {/* ===================================================================== */}
       {activeTab === 'ROOMS' && canEdit && (
-        <div className="grid lg:grid-cols-12 gap-6">
+        <div className="space-y-6">
+          <CampusManagerPanel
+            campuses={workspace.campuses}
+            rooms={workspace.rooms}
+            onRefresh={onRefresh}
+          />
+          <div className="grid lg:grid-cols-12 gap-6">
           <form
             onSubmit={handleSaveRoom}
             className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-5 space-y-4 h-fit"
@@ -2214,8 +2240,20 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                 onChange={(e) => setRoomDraft({ ...roomDraft, campus: e.target.value })}
                 className="w-full h-9 px-3 text-xs border border-slate-300 rounded-lg bg-white"
               >
-                <option value="Cơ sở 1 (35 Lý Thường Kiệt)">Cơ sở 1 (35 Lý Thường Kiệt)</option>
-                <option value="Cơ sở 2 (Nhân Trí 2)">Cơ sở 2 (Nhân Trí 2)</option>
+                {getCampusCatalog(workspace.campuses).map((c) => {
+                  const fullLabel = c.address ? `${c.name} (${c.address})` : `${c.name} (${c.code})`;
+                  return (
+                    <option key={c.code} value={fullLabel}>
+                      {fullLabel} [{c.code}]{!c.active ? ' · Tạm ngưng' : ''}
+                    </option>
+                  );
+                })}
+                {roomDraft.campus &&
+                  !getCampusCatalog(workspace.campuses).some(
+                    (c) => (c.address ? `${c.name} (${c.address})` : `${c.name} (${c.code})`) === roomDraft.campus,
+                  ) && (
+                    <option value={roomDraft.campus}>{roomDraft.campus}</option>
+                  )}
               </select>
             </div>
 
@@ -2325,6 +2363,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                 </tbody>
               </table>
             </div>
+          </div>
           </div>
         </div>
       )}
@@ -3454,7 +3493,9 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
               </div>
 
               <div>
-                <label className="block font-medium text-slate-700 mb-1">Phòng học (Mọi phòng CS1 &amp; CS2)</label>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Phòng học ({campusCatalog.map((c) => c.code).join(', ')})
+                </label>
                 <select
                   value={slotDraft.roomId || slotDraft.room}
                   onChange={(e) => {
@@ -3467,12 +3508,58 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                   }}
                   className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white"
                 >
-                  {workspace.rooms.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name} · {resolveCampusFromRoom(r)} ({r.code}){!r.active ? ' · Tạm ngưng' : ''}
-                    </option>
-                  ))}
+                  {campusCatalog.map((camp) => {
+                    const campRooms = workspace.rooms.filter(
+                      (r) => resolveCampusFromRoom(r, undefined, workspace.campuses) === camp.code,
+                    );
+                    if (campRooms.length === 0) return null;
+                    return (
+                      <optgroup key={camp.code} label={`${formatCampusLabel(camp)} (${camp.code})`}>
+                        {campRooms.map((r) => {
+                          let tag = '';
+                          if (selectedSlotTeacher) {
+                            const hasMatrixOrChecklist =
+                              (selectedSlotTeacher.teachingMatrix && selectedSlotTeacher.teachingMatrix.length > 0) ||
+                              (selectedSlotTeacher.allowedRoomIds && selectedSlotTeacher.allowedRoomIds.length > 0);
+                            if (hasMatrixOrChecklist) {
+                              const match = evaluateTeacherCapabilityMatch(
+                                selectedSlotTeacher,
+                                {
+                                  campus: camp.code,
+                                  subject: slotDraft.subject,
+                                  centerClass: slotDraft.centerClass,
+                                  room: r,
+                                  roomId: r.id,
+                                  roomName: r.name,
+                                  slotType: slotDraft.slotType,
+                                },
+                                workspace.rooms,
+                                workspace.campuses,
+                              );
+                              tag = match.roomHardBlocked
+                                ? ' · ✕ Ngoài checklist (Chặn cứng)'
+                                : match.roomOk
+                                  ? ' · ✓ Khớp checklist GV'
+                                  : ' · ⚠ Ngoài checklist GV';
+                            }
+                          }
+                          return (
+                            <option key={r.id} value={r.id}>
+                              {r.name} ({r.code}){tag}{!r.active ? ' · Tạm ngưng' : ''}
+                            </option>
+                          );
+                        })}
+                      </optgroup>
+                    );
+                  })}
                 </select>
+                {selectedSlotTeacher &&
+                  ((selectedSlotTeacher.teachingMatrix && selectedSlotTeacher.teachingMatrix.length > 0) ||
+                    (selectedSlotTeacher.allowedRoomIds && selectedSlotTeacher.allowedRoomIds.length > 0)) && (
+                    <p className="text-[10px] text-blue-800 mt-1">
+                      Đang đối chiếu checklist phòng &amp; ma trận năng lực của <strong>{selectedSlotTeacher.shortName}</strong>.
+                    </p>
+                  )}
               </div>
 
               <div className="sm:col-span-2">

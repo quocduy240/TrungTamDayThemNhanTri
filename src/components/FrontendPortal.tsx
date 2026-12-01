@@ -98,6 +98,12 @@ const QuickClassLookupModal = lazy(() =>
 const ZpdFrontendManualModal = lazy(() =>
   import('./ZpdFrontendManualModal').then((m) => ({ default: m.ZpdFrontendManualModal })),
 );
+const CommunitySocialFeed = lazy(() =>
+  import('./CommunitySocialFeed').then((m) => ({ default: m.CommunitySocialFeed })),
+);
+const GoogleDrivePickerModal = lazy(() =>
+  import('./GoogleDrivePickerModal').then((m) => ({ default: m.GoogleDrivePickerModal })),
+);
 
 interface FrontendPortalProps {
   bootstrap: BootstrapPayload;
@@ -239,6 +245,9 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
     fileName: string;
     html: string;
   } | null>(null);
+  const [teacherDrivePickerOpen, setTeacherDrivePickerOpen] = useState(false);
+  const [teacherDriveFeedback, setTeacherDriveFeedback] = useState('');
+  const [teacherDriveSaving, setTeacherDriveSaving] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const canInlineEdit = isAdminOrSuper(currentUser?.role);
@@ -1089,6 +1098,46 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                       onJumpToAttendance={onJumpToAttendance}
                       onOpenNotificationPrefs={onOpenNotificationPrefs}
                     />
+                  </div>
+                </section>
+              )}
+
+              {currentUser?.role === 'TEACHER' && (
+                <section className="bg-blue-950 text-white border-b border-blue-900">
+                  <div className="max-w-7xl mx-auto px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-amber-300 uppercase tracking-wider">
+                        Không gian nhanh của Giáo viên · {currentUser.name}
+                      </p>
+                      <p className="text-xs text-blue-100 mt-0.5">
+                        Cập nhật lịch rảnh/bận, xem lớp phụ trách, ghi nhận xét bổ túc hoặc gửi tài liệu trực tiếp từ Google Drive vào kho thư viện.
+                      </p>
+                      {teacherDriveFeedback && (
+                        <p className="text-xs text-emerald-300 font-semibold mt-1">{teacherDriveFeedback}</p>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={teacherDriveSaving}
+                        onClick={() => {
+                          setTeacherDriveFeedback('');
+                          setTeacherDrivePickerOpen(true);
+                        }}
+                        className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>{teacherDriveSaving ? 'Đang gửi...' : 'Gửi tài liệu từ Google Drive'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenCms('teacher-portal')}
+                        className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <LayoutDashboard className="w-3.5 h-3.5" />
+                        <span>Mở Hồ sơ, Lịch rảnh &amp; TKB</span>
+                      </button>
+                    </div>
                   </div>
                 </section>
               )}
@@ -2882,6 +2931,75 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
 
           {fanpageFeedSection}
         </main>
+      )}
+
+      {/* Mini Social Network: Góc Lớp Học Nhân Trí */}
+      <section id="goc-lop-hoc" className="bg-slate-50 border-t border-slate-200 py-10">
+        <div className="max-w-7xl mx-auto px-6">
+          <Suspense
+            fallback={
+              <div className="bg-white border border-slate-200 rounded-xl p-6 text-xs text-slate-500">
+                Đang tải Góc Lớp Học Nhân Trí...
+              </div>
+            }
+          >
+            <CommunitySocialFeed
+              posts={workspace?.communityPosts || bootstrap.communityPosts || []}
+              currentUser={currentUser}
+              classOptions={Array.from(
+                new Set(
+                  (workspace?.timetable || bootstrap.timetable || [])
+                    .map((s) => s.centerClass)
+                    .filter(Boolean),
+                ),
+              )}
+              siteConfig={siteConfig}
+              onRefresh={async () => {
+                if (onRefreshWorkspace) await onRefreshWorkspace();
+              }}
+              onRequireLogin={() => onOpenRoleModal()}
+            />
+          </Suspense>
+        </div>
+      </section>
+
+      {teacherDrivePickerOpen && (
+        <Suspense fallback={null}>
+          <GoogleDrivePickerModal
+            open={teacherDrivePickerOpen}
+            mode="ALL"
+            title="Chọn tài liệu / đề kiểm tra từ Google Drive gửi vào Thư viện Trung tâm"
+            onSelectDriveItem={async (item) => {
+              setTeacherDrivePickerOpen(false);
+              setTeacherDriveSaving(true);
+              setTeacherDriveFeedback('');
+              try {
+                await apiRequest('/api/v1/teacher-resources', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    title: item.name,
+                    subject: 'Chung',
+                    category: 'WORKSHEET',
+                    description: 'Gửi nhanh từ Google Drive cá nhân trên Cổng Giáo viên.',
+                    fileUrl: item.webViewLink || `https://drive.google.com/file/d/${item.id}/view`,
+                    driveFileId: item.id,
+                    mimeType: item.mimeType,
+                    sourceType: 'GOOGLE_DRIVE',
+                  }),
+                });
+                setTeacherDriveFeedback(`Đã gửi tài liệu "${item.name}" từ Google Drive vào Kho thư viện Trung tâm.`);
+                if (onRefreshWorkspace) await onRefreshWorkspace();
+              } catch (err: unknown) {
+                setTeacherDriveFeedback(
+                  err instanceof Error ? err.message : 'Không thể gửi tài liệu từ Google Drive.',
+                );
+              } finally {
+                setTeacherDriveSaving(false);
+              }
+            }}
+            onClose={() => setTeacherDrivePickerOpen(false)}
+          />
+        </Suspense>
       )}
 
       {/* Unified Clean Footer */}

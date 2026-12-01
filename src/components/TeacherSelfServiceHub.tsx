@@ -4,6 +4,7 @@ import {
   Bell,
   BellOff,
   BellRing,
+  BookOpen,
   Calendar,
   CalendarOff,
   Check,
@@ -11,26 +12,36 @@ import {
   Clock,
   Copy,
   Download,
+  FileCode2,
+  FileSpreadsheet,
   FileText,
   Image as ImageIcon,
+  Lightbulb,
   Mail,
+  MessageSquareHeart,
   RefreshCw,
   Save,
   Send,
   Share2,
   Trash2,
   UserCheck,
+  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import type {
   AuthUser,
+  CommunityPost,
   DayOfWeek,
+  NationalExam,
   SessionPeriod,
   ShiftCode,
   SiteConfig,
+  Student,
+  StudentPedagogicalNote,
   Teacher,
   TeacherLeave,
+  TeacherResourceContribution,
   TimetableChangeEvent,
   TimetableSlot,
   TimetableSpecialBlock,
@@ -53,15 +64,32 @@ import {
   playGentleScheduleChime,
   renderTeacherSchedulePngDataUrl,
 } from '../lib/teacherSelfService';
+import { neutralizeSpreadsheetCell } from '../lib/securityGuards';
 import { BrandedPrintModal } from './BrandedPrintModal';
+import { TeacherPedagogicalPanel } from './TeacherPedagogicalPanel';
+import { TeacherLibraryPanel, TeacherProposalsPanel } from './TeacherLibraryAndProposalsPanel';
+import { CommunitySocialFeed } from './CommunitySocialFeed';
 
-type SubTab = 'schedule' | 'profile' | 'availability' | 'leaves';
+type SubTab =
+  | 'schedule'
+  | 'classes'
+  | 'library'
+  | 'community'
+  | 'proposals'
+  | 'profile'
+  | 'availability'
+  | 'leaves';
 
 interface TeacherSelfServiceHubProps {
   currentUser: AuthUser;
   teachers: Teacher[];
   timetable: TimetableSlot[];
   teacherLeaves: TeacherLeave[];
+  students?: Student[];
+  exams?: NationalExam[];
+  pedagogicalNotes?: StudentPedagogicalNote[];
+  teacherResources?: TeacherResourceContribution[];
+  communityPosts?: CommunityPost[];
   timetableUpdatedAt?: string;
   timetableVersion?: number;
   timetableChanges?: TimetableChangeEvent[];
@@ -103,6 +131,11 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
   teachers,
   timetable,
   teacherLeaves,
+  students = [],
+  exams = [],
+  pedagogicalNotes = [],
+  teacherResources = [],
+  communityPosts = [],
   timetableUpdatedAt,
   timetableVersion,
   timetableChanges = [],
@@ -461,6 +494,171 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
       setBanner({
         type: 'error',
         text: err instanceof Error ? err.message : 'Không xuất được ảnh Thời khóa biểu.',
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleDownloadExcel() {
+    if (!activeTeacher) return;
+    setBusyAction('excel');
+    try {
+      const XLSX = await import('xlsx');
+      const rows = activeSlots.map((sl, idx) => ({
+        'STT': idx + 1,
+        'Thứ': neutralizeSpreadsheetCell(sl.day),
+        'Buổi': neutralizeSpreadsheetCell(
+          sl.period === 'SANG' ? 'Sáng' : sl.period === 'CHIEU' ? 'Chiều' : 'Tối',
+        ),
+        'Ca': neutralizeSpreadsheetCell(sl.shift === 'CA_1' ? 'Ca 1' : 'Ca 2'),
+        'Khung giờ': neutralizeSpreadsheetCell(sl.timeRange),
+        'Lớp Trung tâm': neutralizeSpreadsheetCell(sl.centerClass),
+        'Nhóm': neutralizeSpreadsheetCell(sl.groupLabel || 'Cả lớp'),
+        'Môn học / Hoạt động': neutralizeSpreadsheetCell(sl.subject),
+        'Loại lịch': neutralizeSpreadsheetCell(SLOT_TYPE_LABELS[sl.slotType] || sl.slotType),
+        'Phòng': neutralizeSpreadsheetCell(sl.room),
+        'Cơ sở': neutralizeSpreadsheetCell(sl.campus || 'CS1'),
+        'Ghi chú': neutralizeSpreadsheetCell(sl.note || ''),
+      }));
+      const ws = XLSX.utils.json_to_sheet(
+        rows.length > 0
+          ? rows
+          : [{ 'Thông báo': `Hiện chưa có lịch lên lớp cho ${activeTeacher.name}` }],
+      );
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'TKB_CaNhan');
+      XLSX.writeFile(
+        wb,
+        `TKB-${activeTeacher.shortName.replace(/\s+/g, '-')}-GoogleSheets-NhanTri.xlsx`,
+      );
+      setBanner({
+        type: 'success',
+        text: 'Đã tải file Excel (.xlsx) chuẩn Google Drive / Google Sheets! Thầy cô có thể mở trực tiếp trên Google Drive hoặc Microsoft Excel.',
+      });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Không xuất được file Excel.',
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  function handleDownloadResponsiveHtml() {
+    if (!activeTeacher) return;
+    const escapeHtml = (s: string) =>
+      String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const rowsHtml = activeSlots
+      .map(
+        (sl) => `
+          <tr>
+            <td data-label="Thứ / Ca"><strong>${escapeHtml(sl.day)}</strong> · ${escapeHtml(
+              sl.period === 'SANG' ? 'Sáng' : sl.period === 'CHIEU' ? 'Chiều' : 'Tối',
+            )} (${escapeHtml(sl.timeRange)})</td>
+            <td data-label="Lớp">${escapeHtml(sl.centerClass)}${
+              sl.groupLabel ? ` <span class="tag">${escapeHtml(sl.groupLabel)}</span>` : ''
+            }</td>
+            <td data-label="Môn học">${escapeHtml(sl.subject)}</td>
+            <td data-label="Phòng">${escapeHtml(sl.room)} · ${escapeHtml(sl.campus || 'CS1')}</td>
+          </tr>`,
+      )
+      .join('');
+
+    const html = `<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Thời khóa biểu cá nhân — ${escapeHtml(activeTeacher.name)}</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:16px}
+    .card{max-width:860px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden}
+    .hdr{background:#1e3a8a;color:#fff;padding:20px 24px}
+    .hdr h1{margin:0;font-size:20px}
+    .hdr p{margin:6px 0 0;font-size:13px;opacity:.9}
+    .body{padding:20px 24px}
+    table{width:100%;border-collapse:collapse;font-size:13px}
+    th,td{padding:10px 12px;border-bottom:1px solid #e2e8f0;text-align:left}
+    th{background:#f1f5f9;font-weight:700;color:#334155}
+    .tag{display:inline-block;padding:2px 6px;border-radius:6px;background:#dbeafe;color:#1e3a8a;font-size:11px;font-weight:700}
+    .ftr{padding:14px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b}
+    @media (max-width:640px){
+      table,thead,tbody,tr,td{display:block;width:100%}
+      thead{display:none}
+      tr{margin-bottom:12px;border:1px solid #e2e8f0;border-radius:12px;padding:10px}
+      td{border:none;padding:4px 0;display:flex;justify-content:space-between;gap:12px}
+      td::before{content:attr(data-label);font-weight:700;color:#64748b}
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="hdr">
+      <h1>THỜI KHÓA BIỂU CÁ NHÂN — ${escapeHtml(activeTeacher.name.toUpperCase())}</h1>
+      <p>${escapeHtml(siteConfig?.centerName || 'Trung Tâm Dạy Thêm Học Thêm Nhân Trí')} · Cập nhật: ${escapeHtml(
+        formatVnDateTime(timetableUpdatedAt),
+      )} · ${activeSlots.length} ca/tuần</p>
+    </div>
+    <div class="body">
+      <table>
+        <thead><tr><th>Thứ &amp; Ca</th><th>Lớp / Nhóm</th><th>Môn học</th><th>Phòng học</th></tr></thead>
+        <tbody>${rowsHtml || '<tr><td colspan="4">Chưa có ca dạy nào trong tuần.</td></tr>'}</tbody>
+      </table>
+    </div>
+    <div class="ftr">
+      Liên hệ Quản lý: ${escapeHtml(siteConfig?.hotlineZalo || '0947 376 444 (Cô Tâm)')} · ${escapeHtml(
+        siteConfig?.contactEmail || 'trungtamnhantri.lxag@gmail.com',
+      )}
+    </div>
+  </div>
+</body>
+</html>`;
+
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `TKB-Responsive-${activeTeacher.shortName.replace(/\s+/g, '-')}-NhanTri.html`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setBanner({
+      type: 'success',
+      text: 'Đã tải file HTML Responsive đa thiết bị! Thầy cô có thể đính kèm vào Email hoặc mở trực tiếp trên điện thoại / máy tính mọi lúc.',
+    });
+  }
+
+  async function handleToggleAlertChannel(channel: 'web' | 'zalo' | 'email', checked: boolean) {
+    if (!activeTeacher) return;
+    const prev = activeTeacher.scheduleAlertChannels || { web: true, zalo: true, email: true };
+    const nextChannels = { ...prev, [channel]: checked };
+    setBusyAction('channels');
+    try {
+      await apiRequest('/api/v1/teachers/me/alert-prefs', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          teacherId: activeTeacher.id,
+          scheduleAlertEnabled: nextChannels.web || nextChannels.zalo || nextChannels.email,
+          scheduleAlertChannels: nextChannels,
+        }),
+      });
+      await onRefresh();
+      setBanner({
+        type: 'success',
+        text: 'Đã lưu tùy chọn tự động gửi thông báo khi Admin thay đổi Thời khóa biểu.',
+      });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Không cập nhật được kênh thông báo.',
       });
     } finally {
       setBusyAction(null);
@@ -952,10 +1150,19 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
       {/* Navigation Tabs */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-200">
         {[
-          { id: 'schedule' as const, label: 'Lịch lên lớp của tôi', icon: Calendar, count: activeSlots.length },
+          { id: 'schedule' as const, label: 'Lịch TKB của tôi', icon: Calendar, count: activeSlots.length },
+          {
+            id: 'classes' as const,
+            label: 'Lớp & Phản hồi HS',
+            icon: Users,
+            count: pedagogicalNotes.filter((n) => n.type === 'REMEDIAL' && !n.resolvedByTutor).length || undefined,
+          },
+          { id: 'library' as const, label: 'Thư viện & Drive', icon: BookOpen, count: teacherResources.length || undefined },
+          { id: 'community' as const, label: 'Góc Lớp Học (MXH)', icon: MessageSquareHeart, count: communityPosts.length || undefined },
+          { id: 'proposals' as const, label: 'Đề xuất & Liên hệ Admin', icon: Lightbulb },
           { id: 'profile' as const, label: 'Hồ sơ cá nhân', icon: UserCheck, count: profileDiffs.length > 0 ? profileDiffs.length : undefined },
-          { id: 'availability' as const, label: 'Ca rảnh / Ca bận tuần', icon: Clock, count: busyConflictSlots.length > 0 ? busyConflictSlots.length : undefined },
-          { id: 'leaves' as const, label: 'Đơn xin nghỉ ca', icon: CalendarOff, count: myLeaves.filter((l) => l.status === 'PENDING').length || undefined },
+          { id: 'availability' as const, label: 'Ca rảnh / Bận tuần', icon: Clock, count: busyConflictSlots.length > 0 ? busyConflictSlots.length : undefined },
+          { id: 'leaves' as const, label: 'Xin nghỉ ca', icon: CalendarOff, count: myLeaves.filter((l) => l.status === 'PENDING').length || undefined },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = subTab === tab.id;
@@ -964,7 +1171,7 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setSubTab(tab.id)}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-t-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap min-h-[44px] border-b-2 ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-t-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap min-h-[44px] border-b-2 ${
                 active
                   ? 'border-blue-900 text-blue-950 bg-white'
                   : 'border-transparent text-slate-600 hover:text-slate-950 hover:bg-slate-100/70'
@@ -980,53 +1187,103 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
         })}
       </div>
 
-      {/* TAB 1: PERSONAL SCHEDULE + EXPORT/SHARE */}
+      {/* TAB 1: PERSONAL SCHEDULE + EXPORT/SHARE + AUTO-CHANGE NOTIFY CHANNELS */}
       {subTab === 'schedule' && (
         <div className="space-y-4">
-          {/* Action bar: Download PNG, Print PDF, Share Zalo, Send Email */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-bold text-slate-950">
-                Xuất &amp; chia sẻ lịch cá nhân về điện thoại
-              </h3>
-              <p className="text-xs text-slate-600 mt-0.5">
-                Tải ảnh sắc nét lưu trong thư viện ảnh, in PDF khổ A4 có Logo Nhân Trí hoặc gửi nhanh sang Zalo, Email riêng.
-              </p>
+          {/* Action bar: PDF, Excel Google Drive, Responsive HTML, PNG, Share Zalo, Send Email */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3.5">
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-950">
+                  Xuất &amp; chia sẻ Thời khóa biểu cá nhân đa định dạng
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Tải PDF A4, Excel (.xlsx chuẩn Google Drive), file HTML Responsive đính kèm Email, ảnh PNG hoặc chia sẻ nhanh Zalo.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleOpenPdfPrint}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap min-h-[40px]"
+                >
+                  <FileText className="w-4 h-4" />
+                  <span>Tải / In PDF</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction === 'excel'}
+                  onClick={handleDownloadExcel}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap min-h-[40px]"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>Excel (Google Drive)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadResponsiveHtml}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 text-xs font-semibold cursor-pointer whitespace-nowrap min-h-[40px]"
+                >
+                  <FileCode2 className="w-4 h-4 text-indigo-700" />
+                  <span>HTML Đính kèm Email</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction === 'png'}
+                  onClick={handleDownloadPng}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 text-xs font-semibold cursor-pointer whitespace-nowrap min-h-[40px]"
+                >
+                  <ImageIcon className="w-4 h-4 text-blue-900" />
+                  <span>Ảnh PNG</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleShareZalo}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-blue-50 text-blue-900 border border-blue-200 text-xs font-semibold cursor-pointer whitespace-nowrap min-h-[40px]"
+                >
+                  <Share2 className="w-4 h-4" />
+                  <span>Zalo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSendEmail}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-semibold cursor-pointer whitespace-nowrap min-h-[40px]"
+                >
+                  <Mail className="w-4 h-4 text-amber-700" />
+                  <span>Gửi Email</span>
+                </button>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={busyAction === 'png'}
-                onClick={handleDownloadPng}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap min-h-[44px]"
-              >
-                <ImageIcon className="w-4 h-4" />
-                <span>{busyAction === 'png' ? 'Đang tạo ảnh...' : 'Tải ảnh PNG'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleOpenPdfPrint}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 text-xs font-semibold cursor-pointer whitespace-nowrap min-h-[44px]"
-              >
-                <FileText className="w-4 h-4 text-blue-900" />
-                <span>In / Lưu PDF</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleShareZalo}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-blue-50 text-blue-900 border border-blue-200 text-xs font-semibold cursor-pointer whitespace-nowrap min-h-[44px]"
-              >
-                <Share2 className="w-4 h-4" />
-                <span>Chia sẻ Zalo</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleSendEmail}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-semibold cursor-pointer whitespace-nowrap min-h-[44px]"
-              >
-                <Mail className="w-4 h-4 text-amber-700" />
-                <span>Gửi Email riêng</span>
-              </button>
+
+            {/* Auto-Notify Checkboxes on Admin Timetable Updates */}
+            <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                <BellRing className="w-4 h-4 text-amber-600" />
+                <span>Tự động gửi thông báo + link đối chiếu khi Admin đổi TKB của tôi:</span>
+              </span>
+              <div className="flex flex-wrap items-center gap-4">
+                {(
+                  [
+                    { key: 'web' as const, label: 'Thông báo Web & Chuông' },
+                    { key: 'zalo' as const, label: 'Gửi qua Zalo cá nhân' },
+                    { key: 'email' as const, label: 'Gửi qua Email (kèm TKB mới nhất)' },
+                  ]
+                ).map((ch) => {
+                  const checked = activeTeacher.scheduleAlertChannels?.[ch.key] ?? true;
+                  return (
+                    <label key={ch.key} className="inline-flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        disabled={busyAction === 'channels'}
+                        checked={checked}
+                        onChange={(e) => handleToggleAlertChannel(ch.key, e.target.checked)}
+                        className="rounded border-slate-300 text-blue-900"
+                      />
+                      <span>{ch.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
@@ -1779,6 +2036,48 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {subTab === 'classes' && (
+        <TeacherPedagogicalPanel
+          currentUser={currentUser}
+          activeTeacher={activeTeacher}
+          students={students}
+          timetable={timetable}
+          pedagogicalNotes={pedagogicalNotes}
+          onRefresh={onRefresh}
+          onBanner={setBanner}
+        />
+      )}
+
+      {subTab === 'library' && (
+        <TeacherLibraryPanel
+          currentUser={currentUser}
+          activeTeacher={activeTeacher}
+          resources={teacherResources}
+          exams={exams}
+          onRefresh={onRefresh}
+          onBanner={setBanner}
+        />
+      )}
+
+      {subTab === 'community' && (
+        <CommunitySocialFeed
+          posts={communityPosts}
+          currentUser={currentUser}
+          classOptions={Array.from(new Set(activeSlots.map((s) => s.centerClass).filter(Boolean)))}
+          siteConfig={siteConfig}
+          onRefresh={onRefresh}
+        />
+      )}
+
+      {subTab === 'proposals' && (
+        <TeacherProposalsPanel
+          currentUser={currentUser}
+          siteConfig={siteConfig}
+          onRefresh={onRefresh}
+          onBanner={setBanner}
+        />
       )}
 
       {/* Branded A4 PDF Modal */}

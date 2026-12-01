@@ -24,6 +24,8 @@ import {
 import { apiRequest } from '../lib/api';
 import type {
   AuthUser,
+  CommunityModerationConfig,
+  CommunityPost,
   EditorialArticle,
   NotificationSystemConfig,
   PromoBanner,
@@ -37,11 +39,14 @@ import type {
 } from '../types';
 import { RichArticleBlocksStudio } from './RichArticleBlocksStudio';
 import { PromoBannerStudio } from './PromoBannerStudio';
+import { CommunityModerationAdminPanel, CommunitySocialFeed } from './CommunitySocialFeed';
 
 interface SocialNotificationCmsProps {
   user: AuthUser;
   channels: SocialChannelConfig[];
   posts: SocialActivityPost[];
+  communityPosts?: CommunityPost[];
+  communityModerationConfig?: CommunityModerationConfig;
   editorialArticles?: EditorialArticle[];
   reusableBlocks?: ReusableContentBlock[];
   promoBanners?: PromoBanner[];
@@ -62,6 +67,8 @@ export const SocialNotificationCms: React.FC<SocialNotificationCmsProps> = ({
   user,
   channels,
   posts,
+  communityPosts = [],
+  communityModerationConfig,
   editorialArticles = [],
   reusableBlocks = [],
   promoBanners = [],
@@ -71,7 +78,7 @@ export const SocialNotificationCms: React.FC<SocialNotificationCmsProps> = ({
   onRefresh,
 }) => {
   const isAdmin = user.role === 'SUPER_ADMIN' || user.role === 'ADMIN';
-  const [subTab, setSubTab] = useState<'ARTICLES' | 'BANNERS' | 'SOCIAL' | 'REMINDERS'>('ARTICLES');
+  const [subTab, setSubTab] = useState<'ARTICLES' | 'BANNERS' | 'COMMUNITY' | 'SOCIAL' | 'REMINDERS'>('ARTICLES');
 
   // Channel editing state
   const [editingChannels, setEditingChannels] = useState<Record<string, SocialChannelConfig>>(() =>
@@ -332,6 +339,17 @@ export const SocialNotificationCms: React.FC<SocialNotificationCmsProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setSubTab('COMMUNITY')}
+            className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap ${
+              subTab === 'COMMUNITY'
+                ? 'bg-[#1E3A8A] text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-blue-50'
+            }`}
+          >
+            Góc Lớp Học &amp; Kiểm duyệt ({communityPosts.length})
+          </button>
+          <button
+            type="button"
             onClick={() => setSubTab('SOCIAL')}
             className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap ${
               subTab === 'SOCIAL'
@@ -377,6 +395,20 @@ export const SocialNotificationCms: React.FC<SocialNotificationCmsProps> = ({
         />
       ) : subTab === 'BANNERS' ? (
         <PromoBannerStudio banners={promoBanners} onRefresh={onRefresh} />
+      ) : subTab === 'COMMUNITY' ? (
+        <div className="space-y-6">
+          <CommunityModerationAdminPanel
+            posts={communityPosts}
+            config={communityModerationConfig}
+            onRefresh={onRefresh}
+          />
+          <CommunitySocialFeed
+            posts={communityPosts}
+            currentUser={user}
+            classOptions={Array.from(new Set(timetable.map((s) => s.centerClass).filter(Boolean)))}
+            onRefresh={onRefresh}
+          />
+        </div>
       ) : subTab === 'SOCIAL' ? (
         <div className="space-y-6">
           {/* 1. 4 Official Channels Configuration */}

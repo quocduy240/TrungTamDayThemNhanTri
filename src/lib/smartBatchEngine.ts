@@ -20,13 +20,16 @@ import {
   SHIFT_ROWS,
   dayLabel,
   evaluateSlotConstraints,
+  evaluateTeacherCapabilityMatch,
   getTimeRangeForShift,
   isSmallGroupSlotType,
+  normalizeCampusCode,
   planParallelTutorGroups,
   rankTeachersForSlot,
   resolveCampusFromRoom,
   sanitizeCampuses,
   sanitizeTeachableGrades,
+  sanitizeTeacherRoomIds,
   shiftLabel,
 } from './timetableEngine.ts';
 import {
@@ -544,11 +547,19 @@ export interface AutoScheduleSubjectRequest {
   slotType: TimetableSlot['slotType'];
   tutorGroupsCount?: number;
   preferredTeacherId?: string;
+  /** Checklist phòng riêng cho môn này (VD: Tin học -> chỉ xếp Phòng Tin). Rỗng = theo checklist phòng của lớp/GV. */
+  allowedRoomIds?: string[];
+  /** Cơ sở ưu tiên riêng cho môn này (tùy chọn). */
+  campus?: CampusCode | 'ANY';
 }
 
 export interface AutoScheduleRequest {
   centerClass: string;
   campus?: CampusCode | 'ANY';
+  /** Checklist phòng được phép sử dụng cho lớp này (nhiều phòng cùng cơ sở hoặc liên cơ sở). Rỗng = linh hoạt mọi phòng. */
+  allowedRoomIds?: string[];
+  /** Tôn trọng tuyệt đối checklist phòng của Lớp / Môn / Ma trận GV (mặc định true). */
+  respectRoomChecklists?: boolean;
   preferredPeriods?: SessionPeriod[];
   preferredDays?: DayOfWeek[];
   avoidSameDaySameSubject?: boolean;
@@ -585,8 +596,11 @@ export function autoGenerateTimetableDraft(
       ? rawClass
       : `Lớp ${rawClass}`
     : 'Lớp 7A1';
-  const campusPref: CampusCode | 'ANY' =
-    request.campus === 'CS1' || request.campus === 'CS2' ? request.campus : 'ANY';
+  const normalizedReqCampus =
+    request.campus && request.campus !== 'ANY' ? normalizeCampusCode(request.campus) : '';
+  const campusPref: CampusCode | 'ANY' = normalizedReqCampus || 'ANY';
+  const classAllowedRoomIds = sanitizeTeacherRoomIds(request.allowedRoomIds, db.rooms);
+  const respectRoomChecklists = request.respectRoomChecklists !== false;
   const allowedPeriods: SessionPeriod[] =
     Array.isArray(request.preferredPeriods) && request.preferredPeriods.length > 0
       ? request.preferredPeriods
@@ -688,6 +702,19 @@ export function autoGenerateTimetableDraft(
 
       let placed = false;
 
+      const subjectCampusNorm =
+        reqItem.campus && reqItem.campus !== 'ANY' ? normalizeCampusCode(reqItem.campus) : '';
+      const effectiveCampusPref: CampusCode | 'ANY' = subjectCampusNorm || campusPref;
+      const subjectAllowedRoomIds = sanitizeTeacherRoomIds(reqItem.allowedRoomIds, db.rooms);
+      // Effective room pool for this subject: subject checklist takes precedence; else class checklist; else all active rooms
+      const explicitRoomIds =
+        subjectAllowedRoomIds.length > 0
+          ? subjectAllowedRoomIds
+          : classAllowedRoomIds.length > 0
+            ? classAllowedRoomIds
+            : [];
+      const explicitRoomSet = explicitRoomIds.length > 0 ? new Set(explicitRoomIds) : null;
+
       // Branch A: Multi-group parallel small-group tutor session (e.g. TRA_BAI Nhóm 1 + Nhóm 2)
       if (isSmallGroupSlotType(slotType) && tutorGroupsCount > 1) {
         for (const cell of sortedCells) {
@@ -712,7 +739,8 @@ export function autoGenerateTimetableDraft(
               subject,
               slotType: slotType === 'PHU_DAO' ? 'PHU_DAO' : 'TRA_BAI',
               groupCount: tutorGroupsCount,
-              preferredCampus: campusPref,
+              preferredCampus: effectiveCampusPref,
+              allowedRoomIds: explicitRoomIds.length > 0 ? explicitRoomIds : undefined,
             },
             {
               timetable: workingTimetable,
@@ -720,6 +748,7 @@ export function autoGenerateTimetableDraft(
               rooms: db.rooms,
               students: db.students,
               leaves: db.teacherLeaves,
+              campuses: db.campuses,
             },
           );
 
@@ -743,7 +772,7 @@ export function autoGenerateTimetableDraft(
                 campus: p.campus,
                 slotType: p.slotType,
                 status: 'SCHEDULED',
-                note: `Tự động xếp ${p.groupLabel} (${p.studentIds.length > 0 ? p.studentIds.length : p.estimatedSize} HS)`,
+                note: `AI xếp ${p.groupLabel} (${p.studentIds.length > 0 ? p.studentIds.length : p.estimatedSize} HS · ${p.campus})`,
               };
               workingTimetable.push(newSlot);
               proposedSlots.push(newSlot);
@@ -760,14 +789,16 @@ export function autoGenerateTimetableDraft(
             unplaced.push({
               subject: `${subject} (Nhóm ${g + 1})`,
               slotType,
-              reason: `Không đủ ${tutorGroupsCount} GV Trả bài rảnh và phòng trống đồng thời cho ${centerClass}.`,
+              reason: `Không đủ ${tutorGroupsCount} GV Trả bài rảnh và phòng trống đồng thời${
+                explicitRoomSet ? ' (trong checklist phòng đã chọn)' : ''
+              } cho ${centerClass}.`,
             });
           }
         }
         continue;
       }
 
-      // Branch B: Single slot (MAIN / TRA_BAI / PHU_DAO / BU_THE_DUC)
+      // Branch B: Single slot (MAIN / TRA_BAI / PHU_DAO / BU_THE_DUC) — evaluates ALL valid (teacher × freeRoom) pairs!
       let bestPick: {
         slot: TimetableSlot;
         score: number;
@@ -788,11 +819,17 @@ export function autoGenerateTimetableDraft(
         );
 
         const freeRooms = db.rooms
-          .filter((r) => r.active && !busyRooms.has(normLower(r.name)))
+          .filter((r) => {
+            if (!r.active || busyRooms.has(normLower(r.name))) return false;
+            if (respectRoomChecklists && explicitRoomSet && !explicitRoomSet.has(r.id)) {
+              return false;
+            }
+            return true;
+          })
           .sort((a, b) => {
-            if (campusPref !== 'ANY') {
-              const aM = resolveCampusFromRoom(a) === campusPref ? 0 : 1;
-              const bM = resolveCampusFromRoom(b) === campusPref ? 0 : 1;
+            if (effectiveCampusPref !== 'ANY') {
+              const aM = resolveCampusFromRoom(a, undefined, db.campuses) === effectiveCampusPref ? 0 : 1;
+              const bM = resolveCampusFromRoom(b, undefined, db.campuses) === effectiveCampusPref ? 0 : 1;
               if (aM !== bM) return aM - bM;
             }
             return a.name.localeCompare(b.name, 'vi');
@@ -808,7 +845,7 @@ export function autoGenerateTimetableDraft(
             centerClass,
             subject,
             slotType,
-            campus: campusPref === 'ANY' ? undefined : campusPref,
+            campus: effectiveCampusPref === 'ANY' ? undefined : effectiveCampusPref,
           },
           {
             timetable: workingTimetable,
@@ -816,12 +853,12 @@ export function autoGenerateTimetableDraft(
             rooms: db.rooms,
             students: db.students,
             leaves: db.teacherLeaves,
+            campuses: db.campuses,
           },
         ).filter((opt) => opt.canAssign);
 
         if (rankedTeachers.length === 0) continue;
 
-        // If user explicitly picked a preferredTeacherId, prioritize them if assignable
         const orderedTeachers = reqItem.preferredTeacherId
           ? [
               ...rankedTeachers.filter((t) => t.teacher.id === reqItem.preferredTeacherId),
@@ -829,67 +866,108 @@ export function autoGenerateTimetableDraft(
             ]
           : rankedTeachers;
 
-        for (const tOpt of orderedTeachers.slice(0, 4)) {
-          // Pick best free room matching teacher's campuses and campusPref
-          const bestRoom =
-            freeRooms.find((r) => {
-              const rc = resolveCampusFromRoom(r);
-              return (
-                (campusPref === 'ANY' || rc === campusPref) &&
-                (!tOpt.teacher.campuses?.length || tOpt.teacher.campuses.includes(rc))
+        for (const tOpt of orderedTeachers.slice(0, 6)) {
+          // Score & filter candidate rooms for this teacher using 4D capability matrix
+          const scoredRooms = freeRooms
+            .map((r) => {
+              const rc = resolveCampusFromRoom(r, undefined, db.campuses);
+              const cap = evaluateTeacherCapabilityMatch(
+                tOpt.teacher,
+                {
+                  campus: rc,
+                  subject,
+                  centerClass,
+                  room: r,
+                  roomId: r.id,
+                  roomName: r.name,
+                  slotType,
+                },
+                db.rooms,
+                db.campuses,
               );
-            }) || freeRooms[0];
+              let roomScore = cap.scoreDelta;
+              if (effectiveCampusPref !== 'ANY') {
+                roomScore += rc === effectiveCampusPref ? 18 : -25;
+              }
+              if (tOpt.teacher.roomDefault && r.name === tOpt.teacher.roomDefault) {
+                roomScore += 4;
+              }
+              return { room: r, campus: rc, cap, roomScore };
+            })
+            .filter((entry) => !(respectRoomChecklists && entry.cap.roomHardBlocked))
+            .sort((a, b) => b.roomScore - a.roomScore);
 
-          const candidate: TimetableSlot = {
-            id: `auto-${Date.now().toString(36)}-${proposedSlots.length}-${Math.random().toString(36).slice(2, 5)}`,
-            weekLabel,
-            day: cell.day,
-            period: cell.period,
-            shift: cell.shift,
-            timeRange: getTimeRangeForShift(cell.period, cell.shift),
-            centerClass,
-            groupLabel: isSmallGroupSlotType(slotType) ? 'Nhóm 1' : undefined,
-            subject,
-            teacherId: tOpt.teacher.id,
-            teacherName: tOpt.teacher.shortName || tOpt.teacher.name,
-            roomId: bestRoom.id,
-            room: bestRoom.name,
-            campus: resolveCampusFromRoom(bestRoom),
-            slotType,
-            status: 'SCHEDULED',
-            note: 'Xếp tự động thông minh',
-          };
+          for (const roomEntry of scoredRooms.slice(0, 4)) {
+            const matchedTags: string[] = [];
+            if (roomEntry.cap.matchedRule) {
+              matchedTags.push(`Ma trận ${roomEntry.campus}·${roomEntry.cap.matchedRule.subject}`);
+            }
+            if (roomEntry.cap.allowedRoomIdsForContext.length > 0 && roomEntry.cap.roomOk) {
+              matchedTags.push('Checklist phòng GV');
+            }
+            if (explicitRoomSet && explicitRoomSet.has(roomEntry.room.id)) {
+              matchedTags.push(subjectAllowedRoomIds.length > 0 ? 'Checklist phòng môn' : 'Checklist phòng lớp');
+            }
 
-          const check = evaluateSlotConstraints(candidate, {
-            timetable: workingTimetable,
-            teachers: db.teachers,
-            rooms: db.rooms,
-            students: db.students,
-            leaves: db.teacherLeaves,
-          });
+            const candidate: TimetableSlot = {
+              id: `auto-${Date.now().toString(36)}-${proposedSlots.length}-${Math.random().toString(36).slice(2, 5)}`,
+              weekLabel,
+              day: cell.day,
+              period: cell.period,
+              shift: cell.shift,
+              timeRange: getTimeRangeForShift(cell.period, cell.shift),
+              centerClass,
+              groupLabel: isSmallGroupSlotType(slotType) ? 'Nhóm 1' : undefined,
+              subject,
+              teacherId: tOpt.teacher.id,
+              teacherName: tOpt.teacher.shortName || tOpt.teacher.name,
+              roomId: roomEntry.room.id,
+              room: roomEntry.room.name,
+              campus: roomEntry.campus,
+              slotType,
+              status: 'SCHEDULED',
+              note:
+                matchedTags.length > 0
+                  ? `AI khớp: ${matchedTags.join(' + ')}`
+                  : `AI xếp thông minh (${roomEntry.campus})`,
+            };
 
-          if (!check.valid) continue;
+            const check = evaluateSlotConstraints(candidate, {
+              timetable: workingTimetable,
+              teachers: db.teachers,
+              rooms: db.rooms,
+              students: db.students,
+              leaves: db.teacherLeaves,
+              campuses: db.campuses,
+            });
 
-          // Score candidate: prioritize high teacher match, zero warnings, avoiding same-day duplicate subject
-          let totalScore = tOpt.score - check.warnings.length * 12;
-          if (reqItem.preferredTeacherId && tOpt.teacher.id === reqItem.preferredTeacherId) {
-            totalScore += 45;
+            if (!check.valid) continue;
+
+            // Score candidate: prioritize high 4D capability match, zero warnings, avoiding same-day duplicate subject
+            let totalScore = tOpt.score + roomEntry.roomScore - check.warnings.length * 14;
+            if (reqItem.preferredTeacherId && tOpt.teacher.id === reqItem.preferredTeacherId) {
+              totalScore += 45;
+            }
+            if (avoidSameDaySameSubject && usedDaysForSubject.has(cell.day)) {
+              totalScore -= 30;
+            }
+            totalScore -= (dayLoadForClass.get(cell.day) || 0) * 8;
+
+            if (!bestPick || totalScore > bestPick.score) {
+              bestPick = { slot: candidate, score: totalScore, warnings: check.warnings };
+            }
+            // Strong conflict-free 4D match on a fresh day -> accept quickly
+            if (totalScore >= 175 && check.warnings.length === 0 && !usedDaysForSubject.has(cell.day)) {
+              break;
+            }
           }
-          if (avoidSameDaySameSubject && usedDaysForSubject.has(cell.day)) {
-            totalScore -= 30;
-          }
-          totalScore -= (dayLoadForClass.get(cell.day) || 0) * 8;
 
-          if (!bestPick || totalScore > bestPick.score) {
-            bestPick = { slot: candidate, score: totalScore, warnings: check.warnings };
-          }
-          // Strong conflict-free pick on a fresh day -> accept immediately
-          if (totalScore >= 135 && check.warnings.length === 0 && !usedDaysForSubject.has(cell.day)) {
+          if (bestPick && bestPick.score >= 175 && bestPick.warnings.length === 0 && !usedDaysForSubject.has(cell.day)) {
             break;
           }
         }
 
-        if (bestPick && bestPick.score >= 135 && bestPick.warnings.length === 0) {
+        if (bestPick && bestPick.score >= 175 && bestPick.warnings.length === 0) {
           break;
         }
       }
@@ -905,7 +983,9 @@ export function autoGenerateTimetableDraft(
         unplaced.push({
           subject,
           slotType,
-          reason: `Không tìm được ca trống phù hợp (GV rảnh + Phòng trống + Không trùng lịch lớp ${centerClass}) trong khung ca đã chọn.`,
+          reason: `Không tìm được tổ hợp (GV rảnh khớp ma trận môn/khối/cơ sở + Phòng trống${
+            explicitRoomSet ? ' thuộc checklist phòng đã chọn' : ''
+          }) cho ${centerClass} trong khung ca đã chọn.`,
         });
       }
     }

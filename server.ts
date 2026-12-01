@@ -128,6 +128,34 @@ import {
   sanitizeShiftKeys as sanitizeSpecialShiftKeys,
 } from './src/lib/timetableSpecialBlocks.ts';
 import {
+  addCommunityComment,
+  applyCoursePatch,
+  applyGmailBulkMerge,
+  applySiteConfigOverride,
+  applyTeacherCapabilityPatch,
+  createCampus,
+  createCommunityPost,
+  createGmailAccessBackup,
+  createPedagogicalNote,
+  createTeacherResource,
+  deleteCampus,
+  deleteCommunityPost,
+  deletePedagogicalNote,
+  deleteTeacherResource,
+  ensureDomainCollections,
+  likeCommunityPost,
+  moderateCommunityComment,
+  moderateCommunityPost,
+  projectCommunityPostsForViewer,
+  projectPublicCommunityPosts,
+  quickToggleGmailAccess,
+  resolvePedagogicalNote,
+  restoreGmailAccessBackup,
+  updateCampus,
+  updateCommunityModerationConfig,
+  type BulkMergeOperationInput,
+} from './src/lib/domainMutations.ts';
+import {
   DEFAULT_FALLBACK_THUMBNAIL,
   fetchSocialUrlMetadata,
   fetchYouTubeChannelRssPosts,
@@ -482,6 +510,10 @@ app.get('/api/v1/bootstrap', (_req, res) => {
     promoBanners: (db.promoBanners || []).filter((b) => b.active),
     timetableSpecialBlocks: (db.timetableSpecialBlocks || []).filter((b) => b.active),
     notificationLeadMinutes: db.notificationConfig?.leadMinutes || 10,
+    siteConfigOverrides: db.siteConfigOverrides || undefined,
+    campuses: db.campuses || [],
+    communityPosts: projectPublicCommunityPosts(db),
+    teacherResources: (db.teacherResources || []).filter((r) => r.status === 'PUBLISHED').slice(0, 60),
   });
 });
 
@@ -1230,6 +1262,7 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
 
   res.json({
     user,
+    campuses: db.campuses || [],
     rooms: db.rooms,
     teachers,
     teacherLeaves,
@@ -1279,6 +1312,13 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
       : (db.homeworkAssignments || []).filter((hw) =>
           students.some((st) => studentBelongsToClass(st, hw.centerClass)),
         ),
+    pedagogicalNotes: isStaff
+      ? (db.pedagogicalNotes || [])
+      : (db.pedagogicalNotes || []).filter((n) => allowedStudentIds.has(n.studentId)),
+    teacherResources: db.teacherResources || [],
+    communityPosts: projectCommunityPostsForViewer(db, user),
+    communityModerationConfig: isManagerUser ? db.communityModerationConfig : undefined,
+    gmailAccessBackups: isAdminUser ? (db.gmailAccessBackups || []) : [],
     timetableUpdatedAt: db.timetableUpdatedAt || new Date().toISOString(),
     timetableVersion: db.timetableVersion || 1,
     stateVersion: db.stateVersion || 1,
@@ -1529,7 +1569,18 @@ app.post('/api/v1/students', requireAuth(['MANAGER', 'TEACHER']), (req, res) => 
     room: String(b.room || 'Phòng 2'),
     parentName: String(b.parentName || 'Phụ huynh'),
     parentPhone: normalizePhoneVN(String(b.parentPhone || '')) || String(b.parentPhone || '0918000000'),
-    parentZalo: normalizePhoneVN(String(b.parentPhone || '')) || String(b.parentPhone || '0918000000'),
+    parentZalo:
+      normalizePhoneVN(String(b.parentZalo || b.parentPhone || '')) ||
+      String(b.parentZalo || b.parentPhone || '0918000000'),
+    parentEmails: sanitizeEmailList(b.parentEmails),
+    studentPhone:
+      typeof b.studentPhone === 'string' && b.studentPhone.trim()
+        ? normalizePhoneVN(b.studentPhone) || b.studentPhone.trim().slice(0, 20)
+        : undefined,
+    studentEmail:
+      typeof b.studentEmail === 'string' && b.studentEmail.trim().includes('@')
+        ? b.studentEmail.trim().toLowerCase().slice(0, 160)
+        : undefined,
     accessPin: generateAccessPin(),
     accessStatus: 'ACTIVE',
     packageType: grade <= 5 ? 'TUTORING' : grade <= 9 ? 'ALL_IN_ONE' : 'PER_SUBJECT',
@@ -1796,6 +1847,7 @@ app.post('/api/v1/teachers', requireAuth(['MANAGER']), (req: AuthedRequest, res)
     status: b.status === 'ON_LEAVE' ? 'ON_LEAVE' : 'ACTIVE',
     availability: Array.isArray(b.availability) && b.availability.length > 0 ? b.availability.map(String) : [...ALL_SHIFT_KEYS],
   };
+  applyTeacherCapabilityPatch(teacher, b, db);
   db.teachers.push(teacher);
   if (group === 'SUBJECT') {
     db.subjectCatalog = sanitizeSubjectCatalog(db.subjectCatalog, teacher.subjects);
@@ -1805,9 +1857,11 @@ app.post('/api/v1/teachers', requireAuth(['MANAGER']), (req: AuthedRequest, res)
     actorRole: req.user!.role,
     action: 'TEACHER_CREATE',
     targetLabel: `${teacher.name} (${group === 'TUTOR_REVIEW' ? 'GV Trả bài' : 'GV Bộ môn'})`,
-    detail: `Môn: ${teacher.subjects.join(', ')} · Cơ sở: ${campuses.join(', ')}${
-      teachableGrades.length > 0 ? ` · Khối: ${teachableGrades.join(',')}` : ' · Mọi khối'
-    }${teacher.email ? ` · Gmail: ${teacher.email}` : ''}.`,
+    detail: `Môn: ${teacher.subjects.join(', ')} · Cơ sở: ${(teacher.campuses || []).join(', ')}${
+      (teacher.teachableGrades || []).length > 0 ? ` · Khối: ${(teacher.teachableGrades || []).join(',')}` : ' · Mọi khối'
+    }${teacher.teachingMatrix?.length ? ` · ${teacher.teachingMatrix.length} quy tắc ma trận` : ''}${
+      teacher.email ? ` · Gmail: ${teacher.email}` : ''
+    }.`,
   });
   saveDb(db);
   res.status(201).json({ teacher });
@@ -1863,6 +1917,7 @@ app.patch('/api/v1/teachers/:id', requireAuth(['MANAGER']), (req: AuthedRequest,
   if (Array.isArray(b.availability)) {
     teacher.availability = b.availability.map(String).filter((k: string) => ALL_SHIFT_KEYS.includes(k));
   }
+  applyTeacherCapabilityPatch(teacher, b, db);
   if (teacher.teacherGroup === 'SUBJECT') {
     db.subjectCatalog = sanitizeSubjectCatalog(db.subjectCatalog, teacher.subjects);
   }
@@ -1985,6 +2040,14 @@ app.patch('/api/v1/teachers/me/alert-prefs', requireAuth(['TEACHER', 'MANAGER'])
   }
   if (typeof req.body?.scheduleAlertSound === 'boolean') {
     teacher.scheduleAlertSound = req.body.scheduleAlertSound;
+  }
+  if (req.body?.scheduleAlertChannels && typeof req.body.scheduleAlertChannels === 'object') {
+    const ch = req.body.scheduleAlertChannels as Record<string, unknown>;
+    teacher.scheduleAlertChannels = {
+      web: typeof ch.web === 'boolean' ? ch.web : (teacher.scheduleAlertChannels?.web ?? true),
+      zalo: typeof ch.zalo === 'boolean' ? ch.zalo : (teacher.scheduleAlertChannels?.zalo ?? true),
+      email: typeof ch.email === 'boolean' ? ch.email : (teacher.scheduleAlertChannels?.email ?? true),
+    };
   }
   saveDb(db);
   res.json({ teacher });
@@ -6395,6 +6458,274 @@ app.delete('/api/v1/timetable/special-blocks/:id', requireAuth(['MANAGER']), (re
   db.timetableVersion = (db.timetableVersion || 1) + 1;
   saveDb(db);
   res.json({ deleted: true, blocks: db.timetableSpecialBlocks });
+});
+
+// ============================================================
+// SITE CONFIG & COURSE BACKEND DUAL-WRITE (Prevents Firestore offline write failures)
+// ============================================================
+app.patch('/api/v1/site-config', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const overrides = applySiteConfigOverride(db, (req.body || {}) as Record<string, unknown>, req.user!.email);
+  saveDb(db);
+  res.json({ siteConfigOverrides: overrides });
+});
+
+app.patch('/api/v1/courses/:id', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const updated = applyCoursePatch(db, String(req.params.id), (req.body || {}) as Record<string, unknown>);
+  if (!updated) {
+    res.status(404).json({ error: 'Không tìm thấy khóa học cần cập nhật.' });
+    return;
+  }
+  saveDb(db);
+  res.json({ course: updated });
+});
+
+// ============================================================
+// MULTI-CAMPUS MANAGEMENT (CS1, CS2, CS3...)
+// ============================================================
+app.post('/api/v1/campuses', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = createCampus(db, (req.body || {}) as Record<string, unknown>, req.user!);
+  if (result.error) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.status(201).json({ campus: result.campus, campuses: result.campuses });
+});
+
+app.patch('/api/v1/campuses/:code', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = updateCampus(db, String(req.params.code), (req.body || {}) as Record<string, unknown>, req.user!);
+  if (result.error) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json({ campus: result.campus, campuses: result.campuses });
+});
+
+app.delete('/api/v1/campuses/:code', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = deleteCampus(db, String(req.params.code), req.user!);
+  if (result.error) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json({ deleted: true, campuses: result.campuses });
+});
+
+// ============================================================
+// PEDAGOGICAL FEEDBACK & REMEDIAL HAND-OFF (GV Bộ môn -> GV Trả bài -> Admin)
+// ============================================================
+app.post('/api/v1/pedagogical-notes', requireAuth(['MANAGER', 'TEACHER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = createPedagogicalNote(db, (req.body || {}) as Record<string, unknown>, req.user!);
+  if (result.error) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.status(201).json({ note: result.note, pedagogicalNotes: db.pedagogicalNotes });
+});
+
+app.patch('/api/v1/pedagogical-notes/:id/resolve', requireAuth(['MANAGER', 'TEACHER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = resolvePedagogicalNote(
+    db,
+    String(req.params.id),
+    String(req.body?.tutorFollowupNote || ''),
+    req.user!,
+  );
+  if (result.error) {
+    res.status(404).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json({ note: result.note, pedagogicalNotes: db.pedagogicalNotes });
+});
+
+app.delete('/api/v1/pedagogical-notes/:id', requireAuth(['MANAGER', 'TEACHER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = deletePedagogicalNote(db, String(req.params.id), req.user!);
+  if (result.error) {
+    res.status(result.status || 400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json({ deleted: true, pedagogicalNotes: db.pedagogicalNotes });
+});
+
+// ============================================================
+// TEACHER CENTER LIBRARY & GOOGLE DRIVE CONTRIBUTIONS
+// ============================================================
+app.post('/api/v1/teacher-resources', requireAuth(['MANAGER', 'TEACHER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = createTeacherResource(db, (req.body || {}) as Record<string, unknown>, req.user!);
+  if (result.error) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.status(201).json({ resource: result.resource, teacherResources: db.teacherResources });
+});
+
+app.delete('/api/v1/teacher-resources/:id', requireAuth(['MANAGER', 'TEACHER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = deleteTeacherResource(db, String(req.params.id), req.user!);
+  if (result.error) {
+    res.status(result.status || 400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json({ deleted: true, teacherResources: db.teacherResources });
+});
+
+// ============================================================
+// MINI SOCIAL NETWORK ("Góc Lớp Học Nhân Trí") & SMART MODERATION
+// ============================================================
+app.post('/api/v1/community/posts', requireAuth(['MANAGER', 'TEACHER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = createCommunityPost(db, (req.body || {}) as Record<string, unknown>, req.user!);
+  if (result.error) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.status(201).json({
+    post: result.post,
+    moderationReason: result.moderationReason,
+    communityPosts: projectCommunityPostsForViewer(db, req.user!),
+  });
+});
+
+app.post('/api/v1/community/posts/:id/like', extractAuth, (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user;
+  const clientIp = req.ip || req.socket?.remoteAddress || 'anon';
+  const actorKey = user ? `u:${user.id}` : `ip:${clientIp}`;
+  const result = likeCommunityPost(db, String(req.params.id), actorKey);
+  if (result.error) {
+    res.status(404).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json(result);
+});
+
+app.post('/api/v1/community/posts/:id/comments', requireAuth(), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = addCommunityComment(db, String(req.params.id), (req.body || {}) as Record<string, unknown>, req.user!);
+  if (result.error) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.status(201).json({
+    comment: result.comment,
+    moderationReason: result.moderationReason,
+    communityPosts: projectCommunityPostsForViewer(db, req.user!),
+  });
+});
+
+app.patch('/api/v1/community/posts/:id/moderate', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = moderateCommunityPost(
+    db,
+    String(req.params.id),
+    String(req.body?.status || 'PUBLISHED').toUpperCase() as 'PUBLISHED' | 'PENDING' | 'REJECTED',
+    typeof req.body?.reason === 'string' ? req.body.reason : undefined,
+    req.user!,
+  );
+  if (result.error) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json({ post: result.post, communityPosts: db.communityPosts });
+});
+
+app.patch(
+  '/api/v1/community/posts/:postId/comments/:commentId/moderate',
+  requireAuth(['MANAGER']),
+  (req: AuthedRequest, res) => {
+    const db = loadDb();
+    const action = String(req.body?.action || 'PUBLISHED').toUpperCase() as 'PUBLISHED' | 'REJECTED' | 'DELETE';
+    const result = moderateCommunityComment(
+      db,
+      String(req.params.postId),
+      String(req.params.commentId),
+      action,
+      req.user!,
+    );
+    if (result.error) {
+      res.status(404).json({ error: result.error });
+      return;
+    }
+    saveDb(db);
+    res.json({ post: result.post, communityPosts: db.communityPosts });
+  },
+);
+
+app.delete('/api/v1/community/posts/:id', requireAuth(['MANAGER', 'TEACHER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = deleteCommunityPost(db, String(req.params.id), req.user!);
+  if (result.error) {
+    res.status(result.status || 400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json({ deleted: true, communityPosts: projectCommunityPostsForViewer(db, req.user!) });
+});
+
+app.patch('/api/v1/community/moderation-config', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const config = updateCommunityModerationConfig(db, (req.body || {}) as Record<string, unknown>, req.user!);
+  saveDb(db);
+  res.json({ config });
+});
+
+// ============================================================
+// GMAIL BULK PROVISIONING, GRADE QUICK-TOGGLE & PERIODIC BACKUPS
+// ============================================================
+app.post('/api/v1/access/gmail-quick-toggle', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = quickToggleGmailAccess(db, (req.body || {}) as Record<string, unknown>, req.user!);
+  if (result.error) {
+    res.status(404).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json({ student: result.student });
+});
+
+app.post('/api/v1/access/gmail-bulk-merge', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const payload = (req.body || {}) as BulkMergeOperationInput;
+  const summary = applyGmailBulkMerge(db, payload, req.user!);
+  saveDb(db);
+  res.json({ ...summary, gmailAccessBackups: db.gmailAccessBackups });
+});
+
+app.post('/api/v1/access/gmail-backups', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  ensureDomainCollections(db);
+  const snapshot = createGmailAccessBackup(db, String(req.body?.label || ''), req.user!);
+  saveDb(db);
+  res.status(201).json({ snapshot, gmailAccessBackups: db.gmailAccessBackups });
+});
+
+app.post('/api/v1/access/gmail-backups/:id/restore', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = restoreGmailAccessBackup(db, String(req.params.id), req.user!);
+  if (result.error) {
+    res.status(404).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json({ restoredCount: result.restoredCount, snapshot: result.snapshot });
 });
 
 // Global JSON body syntax error & unexpected API error handler (never leaks HTML stack traces)

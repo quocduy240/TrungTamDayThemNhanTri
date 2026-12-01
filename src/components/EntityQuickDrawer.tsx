@@ -13,20 +13,27 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { CampusCode, EducationLevel, Student, Teacher, TeacherGroup } from '../types';
+import type {
+  CampusCode,
+  EducationLevel,
+  Student,
+  Teacher,
+  TeacherGroup,
+  TeacherTeachingRule,
+} from '../types';
 import { apiRequest, type WorkspacePayload } from '../lib/api';
 import {
   ALL_GRADES,
-  CAMPUS_OPTIONS,
   formatTeachableGrades,
   MULTI_SUBJECT_SUPPORT_LABEL,
   resolveCampusFromRoom,
   teacherSupportsMultiSubject,
 } from '../lib/timetableEngine';
-import { getTeacherCoreSubjects } from '../lib/subjectCatalog';
+import { getTeacherCoreSubjects, sanitizeSubjectCatalog } from '../lib/subjectCatalog';
 import { normalizeLookupKey, type WorkspaceIndexes } from '../lib/workspaceIntegrity';
 import { InlineErrorAlert } from './ContextualReloginBanner';
 import { SubjectChecklistPicker } from './SubjectChecklistPicker';
+import { TeacherCapabilityMatrixEditor } from './TeacherCapabilityMatrixEditor';
 
 export type QuickDrawerTarget =
   | { type: 'STUDENT'; id: string }
@@ -125,6 +132,8 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
     subjects: [] as string[],
     teachableGrades: [] as number[],
     campuses: ['CS1', 'CS2'] as CampusCode[],
+    allowedRoomIds: [] as string[],
+    teachingMatrix: [] as TeacherTeachingRule[],
     multiSubjectSupport: false,
     degree: '',
     experienceYears: 3,
@@ -166,6 +175,10 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
         subjects: getTeacherCoreSubjects(teacher),
         teachableGrades: Array.isArray(teacher.teachableGrades) ? [...teacher.teachableGrades] : [],
         campuses: Array.isArray(teacher.campuses) && teacher.campuses.length > 0 ? [...teacher.campuses] : ['CS1', 'CS2'],
+        allowedRoomIds: Array.isArray(teacher.allowedRoomIds) ? [...teacher.allowedRoomIds] : [],
+        teachingMatrix: Array.isArray(teacher.teachingMatrix)
+          ? teacher.teachingMatrix.map((r) => ({ ...r, grades: [...r.grades], allowedRoomIds: [...r.allowedRoomIds] }))
+          : [],
         multiSubjectSupport: teacherSupportsMultiSubject(teacher),
         degree: teacher.degree || '',
         experienceYears: teacher.experienceYears || 0,
@@ -280,6 +293,8 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
                 : ['Toán'],
           teachableGrades: teaForm.teachableGrades,
           campuses: teaForm.campuses,
+          allowedRoomIds: teaForm.allowedRoomIds,
+          teachingMatrix: teaForm.teachingMatrix,
           multiSubjectSupport: teaForm.multiSubjectSupport,
           degree: teaForm.degree,
           experienceYears: Number(teaForm.experienceYears) || 0,
@@ -938,47 +953,43 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
                   </div>
                 </div>
 
-                {/* Campuses & Multi-subject Tutor */}
-                <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5">
-                    <div className="text-xs font-bold text-slate-800">Cơ sở giảng dạy</div>
-                    {CAMPUS_OPTIONS.map((c) => {
-                      const checked = teaForm.campuses.includes(c.code);
-                      return (
-                        <label key={c.code} className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            disabled={!canEdit}
-                            checked={checked}
-                            onChange={() =>
-                              setTeaForm((p) => {
-                                const next = checked ? p.campuses.filter((x) => x !== c.code) : [...p.campuses, c.code];
-                                return { ...p, campuses: next.length > 0 ? next : [c.code] };
-                              })
-                            }
-                          />
-                          <span>{c.label}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 space-y-1">
-                    <label className="flex items-start gap-2 text-xs cursor-pointer">
-                      <input
-                        type="checkbox"
-                        disabled={!canEdit}
-                        checked={teaForm.multiSubjectSupport}
-                        onChange={(e) => setTeaForm((p) => ({ ...p, multiSubjectSupport: e.target.checked }))}
-                        className="mt-0.5"
-                      />
-                      <span>
-                        <strong className="text-emerald-900">{MULTI_SUBJECT_SUPPORT_LABEL}</strong>
-                        <span className="block text-[11px] text-slate-600 mt-0.5">
-                          Hỗ trợ trả bài, kiểm tra soạn bài, bổ túc nhiều môn cho nhóm nhỏ.
-                        </span>
+                {/* Multi-subject Tutor toggle */}
+                <div className="sm:col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
+                  <label className="flex items-start gap-2 text-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      disabled={!canEdit}
+                      checked={teaForm.multiSubjectSupport}
+                      onChange={(e) => setTeaForm((p) => ({ ...p, multiSubjectSupport: e.target.checked }))}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <strong className="text-emerald-900">{MULTI_SUBJECT_SUPPORT_LABEL}</strong>
+                      <span className="block text-[11px] text-slate-600 mt-0.5">
+                        Hỗ trợ trả bài, kiểm tra soạn bài, bổ túc nhiều môn cho nhóm nhỏ.
                       </span>
-                    </label>
-                  </div>
+                    </span>
+                  </label>
+                </div>
+
+                {/* 4D Capability Matrix & Multi-Campus Room Checklist */}
+                <div className="sm:col-span-2">
+                  <TeacherCapabilityMatrixEditor
+                    teacherGroup={teaForm.teacherGroup}
+                    subjects={teaForm.subjects}
+                    subjectCatalog={sanitizeSubjectCatalog(workspace.subjectCatalog)}
+                    campuses={teaForm.campuses}
+                    teachableGrades={teaForm.teachableGrades}
+                    allowedRoomIds={teaForm.allowedRoomIds}
+                    teachingMatrix={teaForm.teachingMatrix}
+                    allCampuses={workspace.campuses}
+                    rooms={workspace.rooms}
+                    disabled={!canEdit}
+                    onChangeCampuses={(next) => setTeaForm((p) => ({ ...p, campuses: next }))}
+                    onChangeGrades={(next) => setTeaForm((p) => ({ ...p, teachableGrades: next }))}
+                    onChangeAllowedRoomIds={(next) => setTeaForm((p) => ({ ...p, allowedRoomIds: next }))}
+                    onChangeTeachingMatrix={(next) => setTeaForm((p) => ({ ...p, teachingMatrix: next }))}
+                  />
                 </div>
               </div>
               <p className="text-[11px] text-slate-500">

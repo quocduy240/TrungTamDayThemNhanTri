@@ -33,6 +33,8 @@ import {
   dayLabel,
   evaluateMoveOrSwap,
   findTeacherLeave,
+  formatCampusLabel,
+  getCampusCatalog,
   isMainTimetableSlot,
   isReviewTimetableSlot,
   makeShiftKey,
@@ -143,6 +145,11 @@ export const ReviewTimetableBoard: React.FC<ReviewTimetableBoardProps> = ({
     workspace.students.forEach((s) => m.set(s.id, s.fullName));
     return m;
   }, [workspace.students]);
+
+  const campusCatalog = useMemo(
+    () => getCampusCatalog(workspace.campuses, true),
+    [workspace.campuses],
+  );
 
   const levelVis = useMemo(
     () => sanitizeLevelVisibility(workspace.levelVisibility),
@@ -475,8 +482,41 @@ export const ReviewTimetableBoard: React.FC<ReviewTimetableBoardProps> = ({
     }
   }
 
+  const openRemedialNotes = useMemo(
+    () => (workspace.pedagogicalNotes || []).filter((n) => n.type === 'REMEDIAL' && !n.resolvedByTutor),
+    [workspace.pedagogicalNotes],
+  );
+
   return (
     <div className="space-y-4">
+      {openRemedialNotes.length > 0 && (
+        <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-amber-950">
+            <span className="inline-flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 text-amber-700" />
+              <span>
+                Đề xuất Bổ túc kiến thức từ GV Bộ môn ({openRemedialNotes.length} học sinh cần GV Trả kiểm bài kèm ngay trong ca tới)
+              </span>
+            </span>
+          </div>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {openRemedialNotes.slice(0, 6).map((note) => (
+              <div key={note.id} className="bg-white border border-amber-200 rounded-lg p-2.5 text-xs">
+                <div className="font-bold text-slate-950">
+                  {note.studentName} · <span className="text-teal-800">{note.centerClass}</span> ({note.subject})
+                </div>
+                {note.weakTopic && (
+                  <div className="text-[11px] font-semibold text-rose-800 mt-0.5">
+                    Cần kèm: {note.weakTopic}
+                  </div>
+                )}
+                <div className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{note.remedialPlan || note.content}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Secondary Timetable Identity & Operations Strip (Teal/Emerald palette — distinct from Main Blue Grid) */}
       <div className="bg-teal-50/70 border border-teal-200 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1.5">
@@ -586,9 +626,12 @@ export const ReviewTimetableBoard: React.FC<ReviewTimetableBoardProps> = ({
             onChange={(e) => setCampusFilter(e.target.value as 'ALL' | CampusCode)}
             className="h-8 px-2.5 border border-teal-200 rounded-lg text-slate-900 bg-white"
           >
-            <option value="ALL">Cả 2 cơ sở (CS1 &amp; CS2)</option>
-            <option value="CS1">Cơ sở 1 (CS1)</option>
-            <option value="CS2">Cơ sở 2 (CS2)</option>
+            <option value="ALL">Tất cả cơ sở ({campusCatalog.map((c) => c.code).join(', ')})</option>
+            {campusCatalog.map((c) => (
+              <option key={c.code} value={c.code}>
+                {formatCampusLabel(c)} ({c.code})
+              </option>
+            ))}
           </select>
         </div>
 
@@ -1156,9 +1199,12 @@ export const ReviewTimetableBoard: React.FC<ReviewTimetableBoardProps> = ({
                     onChange={(e) => setSplitCampus(e.target.value as CampusCode | 'ANY')}
                     className="w-full h-9 px-2.5 border border-teal-200 rounded-lg bg-white"
                   >
-                    <option value="ANY">Linh hoạt CS1 &amp; CS2</option>
-                    <option value="CS1">Ưu tiên Cơ sở 1</option>
-                    <option value="CS2">Ưu tiên Cơ sở 2</option>
+                    <option value="ANY">Linh hoạt tất cả cơ sở</option>
+                    {campusCatalog.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        Ưu tiên {formatCampusLabel(c)} ({c.code})
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>

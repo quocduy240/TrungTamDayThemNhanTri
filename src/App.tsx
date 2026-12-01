@@ -449,13 +449,23 @@ export default function App() {
   // Subscribe to live Firestore SiteConfig (keep guest landing strictly on NEW_CUSTOMER)
   useEffect(() => {
     const unsub = subscribeSiteConfig((cfg) => {
-      setSiteConfig(cfg);
+      setSiteConfig((prev) => ({
+        ...prev,
+        ...cfg,
+        ...(bootstrap?.siteConfigOverrides || {}),
+      }));
       if (cfg.seoTitle) {
         document.title = cfg.seoTitle;
       }
     });
     return () => unsub();
-  }, []);
+  }, [bootstrap?.siteConfigOverrides]);
+
+  useEffect(() => {
+    if (bootstrap?.siteConfigOverrides) {
+      setSiteConfig((prev) => ({ ...prev, ...bootstrap.siteConfigOverrides }));
+    }
+  }, [bootstrap?.siteConfigOverrides]);
 
   const bootstrapReady = Boolean(bootstrap);
 
@@ -1239,6 +1249,11 @@ export default function App() {
                     teachers={workspace.teachers}
                     timetable={workspace.timetable}
                     teacherLeaves={workspace.teacherLeaves}
+                    students={workspace.students}
+                    exams={workspace.exams}
+                    pedagogicalNotes={workspace.pedagogicalNotes || []}
+                    teacherResources={workspace.teacherResources || []}
+                    communityPosts={workspace.communityPosts || bootstrap.communityPosts || []}
                     timetableUpdatedAt={workspace.timetableUpdatedAt}
                     timetableVersion={workspace.timetableVersion}
                     timetableChanges={workspace.timetableChanges}
@@ -1256,6 +1271,8 @@ export default function App() {
                     authPolicy={activeAuthPolicy}
                     levelVisibility={activeLevelVisibility}
                     workspaceStudents={workspace.students}
+                    workspaceFamilies={workspace.families}
+                    gmailAccessBackups={workspace.gmailAccessBackups || []}
                     workspaceTimetable={workspace.timetable}
                     workspaceExams={workspace.exams}
                     auditLogs={workspace.auditLogs || []}
@@ -1281,6 +1298,8 @@ export default function App() {
                     user={currentUser}
                     channels={workspace.socialChannels || bootstrap.socialChannels || []}
                     posts={workspace.socialPosts || bootstrap.socialPosts || []}
+                    communityPosts={workspace.communityPosts || bootstrap.communityPosts || []}
+                    communityModerationConfig={workspace.communityModerationConfig}
                     editorialArticles={workspace.editorialArticles || bootstrap.editorialArticles || []}
                     reusableBlocks={workspace.reusableBlocks || []}
                     promoBanners={workspace.promoBanners || bootstrap.promoBanners || []}

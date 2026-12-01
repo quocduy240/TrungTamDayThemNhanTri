@@ -111,7 +111,7 @@ service cloud.firestore {
           'heroTitleCustomer', 'heroSubtitleCustomer',
           'heroImageUrl', 'heroCaption',
           'annualDiscountPercent', 'bankName', 'bankAccount', 'bankOwner', 'momoPhone',
-          'enableAiAdvisor', 'enableOnlineExams', 'enableOnlinePayment', 'authPolicy',
+          'enableAiAdvisor', 'enableOnlineExams', 'enableOnlinePayment', 'authPolicy', 'levelVisibility',
           'updatedBy', 'updatedAt'
         ])
         && isNonEmptyString(data.domain, 120)
@@ -147,6 +147,7 @@ service cloud.firestore {
         && (!('enableOnlineExams' in data) || data.enableOnlineExams is bool)
         && (!('enableOnlinePayment' in data) || data.enableOnlinePayment is bool)
         && (!('authPolicy' in data) || data.authPolicy is map)
+        && (!('levelVisibility' in data) || data.levelVisibility is map)
         && isOptionalString(data, 'updatedBy', 128)
         && isOptionalString(data, 'updatedAt', 60);
     }
@@ -616,7 +617,7 @@ service cloud.firestore {
             'heroTitleTeacherStudent', 'heroSubtitleTeacherStudent',
             'heroTitleParent', 'heroSubtitleParent',
             'heroTitleCustomer', 'heroSubtitleCustomer',
-            'heroImageUrl', 'heroCaption', 'annualDiscountPercent',
+            'heroImageUrl', 'heroCaption', 'annualDiscountPercent', 'levelVisibility',
             'updatedBy', 'updatedAt'
           ])
         )

@@ -32,6 +32,7 @@ export interface GoogleDrivePickerModalProps {
   title?: string;
   onSelectImage?: (dataUrl: string, fileName: string) => void;
   onSelectFile?: (file: File) => void;
+  onSelectDriveItem?: (item: DriveFileItem) => void;
   onClose: () => void;
 }
 
@@ -41,6 +42,7 @@ export const GoogleDrivePickerModal: React.FC<GoogleDrivePickerModalProps> = ({
   title,
   onSelectImage,
   onSelectFile,
+  onSelectDriveItem,
   onClose,
 }) => {
   const [accessToken, setAccessToken] = useState<string | null>(() => getGoogleDriveAccessToken());
@@ -125,7 +127,10 @@ export const GoogleDrivePickerModal: React.FC<GoogleDrivePickerModalProps> = ({
     setDownloadingId(file.id);
     setErrorMsg(null);
     try {
-      if (mode === 'IMAGES' || (onSelectImage && file.mimeType.startsWith('image/'))) {
+      if (onSelectDriveItem) {
+        onSelectDriveItem(file);
+        onClose();
+      } else if (mode === 'IMAGES' || (onSelectImage && file.mimeType.startsWith('image/'))) {
         const dataUrl = await downloadDriveImageAsDataUrl(accessToken, file);
         onSelectImage?.(dataUrl, file.name);
         onClose();

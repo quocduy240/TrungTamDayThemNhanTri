@@ -18,7 +18,7 @@ import {
   OperationType,
   SUPER_ADMIN_EMAIL,
 } from './firebase';
-import type { BootstrapPayload } from './api';
+import { apiRequest, type BootstrapPayload } from './api';
 import { DEFAULT_AUTH_POLICY } from './identityPolicy';
 import { DEFAULT_LEVEL_VISIBILITY, sanitizeLevelVisibility } from './gradeLevelConfig';
 import type {
@@ -446,25 +446,50 @@ export async function saveSiteConfigPatch(
     updatedAt: new Date().toISOString(),
   });
 
+  let backendSaved = false;
   try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(ref, nextConfig);
-    } else if (isSuperAdmin) {
-      await setDoc(ref, nextConfig);
-    } else {
-      // Partial update strictly within Admin's allowed keys
-      const updatePayload: Record<string, unknown> = {
-        updatedBy: nextConfig.updatedBy,
-        updatedAt: nextConfig.updatedAt,
-      };
-      for (const k of Object.keys(filteredPatch) as (keyof SiteConfig)[]) {
-        updatePayload[k] = nextConfig[k];
+    await apiRequest('/api/v1/site-config', {
+      method: 'PATCH',
+      body: JSON.stringify(nextConfig),
+    });
+    backendSaved = true;
+  } catch {
+    // Backend fallback may be unavailable if user isn't logged into backend session yet; continue Firestore write
+  }
+
+  try {
+    const firestoreWrite = async () => {
+      if (isSuperAdmin) {
+        await setDoc(ref, nextConfig, { merge: true });
+      } else {
+        try {
+          const updatePayload: Record<string, unknown> = {
+            updatedBy: nextConfig.updatedBy,
+            updatedAt: nextConfig.updatedAt,
+          };
+          for (const k of Object.keys(filteredPatch) as (keyof SiteConfig)[]) {
+            updatePayload[k] = nextConfig[k];
+          }
+          await updateDoc(ref, updatePayload);
+        } catch {
+          await setDoc(ref, nextConfig, { merge: true });
+        }
       }
-      await updateDoc(ref, updatePayload);
-    }
+    };
+
+    await Promise.race([
+      firestoreWrite(),
+      new Promise<void>((_, reject) =>
+        setTimeout(() => reject(new Error('Firestore sync timeout')), 6500),
+      ),
+    ]);
     return nextConfig;
   } catch (error) {
+    if (backendSaved) {
+      // Backend already persisted the config cleanly; avoid breaking UX when client Firestore is offline
+      console.warn('Site config saved to backend; Firestore sync deferred:', error);
+      return nextConfig;
+    }
     handleFirestoreError(error, OperationType.WRITE, 'site_config/main');
   }
 }
@@ -491,9 +516,29 @@ export async function saveCourseToFirestore(course: CoursePackage): Promise<void
     imageUrl: clampStr(course.imageUrl, 300),
   };
 
+  let backendSaved = false;
   try {
-    await setDoc(doc(db, 'courses', safeCourse.id), safeCourse);
+    await apiRequest(`/api/v1/courses/${encodeURIComponent(safeCourse.id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(safeCourse),
+    });
+    backendSaved = true;
+  } catch {
+    // Continue to Firestore write
+  }
+
+  try {
+    await Promise.race([
+      setDoc(doc(db, 'courses', safeCourse.id), safeCourse, { merge: true }),
+      new Promise<void>((_, reject) =>
+        setTimeout(() => reject(new Error('Firestore course sync timeout')), 6500),
+      ),
+    ]);
   } catch (error) {
+    if (backendSaved) {
+      console.warn('Course saved to backend; Firestore sync deferred:', error);
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, `courses/${safeCourse.id}`);
   }
 }

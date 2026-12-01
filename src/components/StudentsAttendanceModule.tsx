@@ -206,8 +206,13 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
     centerClass: 'Lớp 7A1',
     schoolClass: '7A2',
     school: 'THCS Lý Thường Kiệt',
+    studentPhone: '',
+    studentEmail: '',
     parentName: '',
     parentPhone: '',
+    parentZaloSameAsPhone: true,
+    parentZalo: '',
+    parentEmailsText: '',
     hasBoarding: true,
     hasShuttle: false,
   });
@@ -562,16 +567,50 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
         Number.isFinite(matchGrade) && matchGrade >= 1 && matchGrade <= 12
           ? matchGrade
           : Math.max(1, Math.min(12, Number(newStudent.grade) || 7));
+      const resolvedParentZalo = newStudent.parentZaloSameAsPhone
+        ? newStudent.parentPhone.trim()
+        : (newStudent.parentZalo.trim() || newStudent.parentPhone.trim());
+      const parsedParentEmails = newStudent.parentEmailsText
+        .split(/[\s,;]+/)
+        .map((x) => x.trim().toLowerCase())
+        .filter((x) => x.includes('@'));
+
       await apiRequest('/api/v1/students', {
         method: 'POST',
         body: JSON.stringify({
-          ...newStudent,
+          fullName: newStudent.fullName.trim(),
           grade: inferredGrade,
+          centerClass: newStudent.centerClass.trim(),
           schoolClass: newStudent.schoolClass || `${inferredGrade}A`,
+          school: newStudent.school.trim(),
+          studentPhone: newStudent.studentPhone.trim() || undefined,
+          studentEmail: newStudent.studentEmail.trim().toLowerCase() || undefined,
+          parentName: newStudent.parentName.trim(),
+          parentPhone: newStudent.parentPhone.trim(),
+          parentZalo: resolvedParentZalo,
+          parentEmails: parsedParentEmails,
+          hasBoarding: newStudent.hasBoarding,
+          hasShuttle: newStudent.hasShuttle,
         }),
       });
       await onRefresh();
       setShowAdd(false);
+      setNewStudent({
+        fullName: '',
+        grade: inferredGrade,
+        centerClass: newStudent.centerClass,
+        schoolClass: `${inferredGrade}A`,
+        school: newStudent.school,
+        studentPhone: '',
+        studentEmail: '',
+        parentName: '',
+        parentPhone: '',
+        parentZaloSameAsPhone: true,
+        parentZalo: '',
+        parentEmailsText: '',
+        hasBoarding: true,
+        hasShuttle: false,
+      });
       setFeedbackMsg(`Đã thêm học sinh ${newStudent.fullName} vào lớp ${newStudent.centerClass}.`);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Không thể thêm học sinh.');
@@ -866,47 +905,171 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
               <strong className="font-mono-num text-blue-900">{previewSmartCode}</strong> + QR động
             </span>
           </div>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <input
-              required
-              placeholder="Họ và tên học sinh *"
-              value={newStudent.fullName}
-              onChange={(e) => setNewStudent({ ...newStudent, fullName: e.target.value })}
-              className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
-            />
-            <input
-              placeholder="Lớp trung tâm (VD: Lớp 7A1)"
-              value={newStudent.centerClass}
-              onChange={(e) => setNewStudent({ ...newStudent, centerClass: e.target.value })}
-              className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
-            />
-            <input
-              placeholder="Trường (VD: THCS Lý Thường Kiệt)"
-              value={newStudent.school}
-              onChange={(e) => setNewStudent({ ...newStudent, school: e.target.value })}
-              className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
-            />
-            <input
-              placeholder="SĐT Zalo phụ huynh"
-              value={newStudent.parentPhone}
-              onChange={(e) => setNewStudent({ ...newStudent, parentPhone: e.target.value })}
-              className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
-            />
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                Họ và tên học sinh <span className="text-rose-600">*</span>
+              </label>
+              <input
+                required
+                placeholder="VD: Nguyễn Minh Khang"
+                value={newStudent.fullName}
+                onChange={(e) => setNewStudent({ ...newStudent, fullName: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Lớp tại Trung tâm</label>
+              <input
+                list="quick-stu-classes"
+                placeholder="VD: Lớp 7A1"
+                value={newStudent.centerClass}
+                onChange={(e) => setNewStudent({ ...newStudent, centerClass: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Trường học chính khóa</label>
+              <input
+                placeholder="VD: THCS Lý Thường Kiệt"
+                value={newStudent.school}
+                onChange={(e) => setNewStudent({ ...newStudent, school: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                SĐT học sinh <span className="font-normal text-slate-400">(không bắt buộc)</span>
+              </label>
+              <input
+                type="tel"
+                placeholder="VD: 0912 345 678"
+                value={newStudent.studentPhone}
+                onChange={(e) => setNewStudent({ ...newStudent, studentPhone: e.target.value })}
+                className="w-full px-3 py-2 text-sm font-mono-num border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                Email / Gmail học sinh <span className="font-normal text-slate-400">(không bắt buộc)</span>
+              </label>
+              <input
+                type="email"
+                placeholder="VD: hocsinh.khang@gmail.com"
+                value={newStudent.studentEmail}
+                onChange={(e) => setNewStudent({ ...newStudent, studentEmail: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Họ tên Phụ huynh</label>
+              <input
+                placeholder="VD: Anh Nguyễn Văn Hùng"
+                value={newStudent.parentName}
+                onChange={(e) => setNewStudent({ ...newStudent, parentName: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">SĐT Phụ huynh</label>
+              <input
+                type="tel"
+                placeholder="VD: 0947 123 456"
+                value={newStudent.parentPhone}
+                onChange={(e) =>
+                  setNewStudent({
+                    ...newStudent,
+                    parentPhone: e.target.value,
+                    parentZalo: newStudent.parentZaloSameAsPhone ? e.target.value : newStudent.parentZalo,
+                  })
+                }
+                className="w-full px-3 py-2 text-sm font-mono-num border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+              />
+            </div>
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="text-[11px] font-bold text-slate-600">SĐT Zalo Phụ huynh</label>
+                <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newStudent.parentZaloSameAsPhone}
+                    onChange={(e) =>
+                      setNewStudent({
+                        ...newStudent,
+                        parentZaloSameAsPhone: e.target.checked,
+                        parentZalo: e.target.checked ? newStudent.parentPhone : newStudent.parentZalo,
+                      })
+                    }
+                    className="rounded border-slate-300 text-blue-900"
+                  />
+                  Giống SĐT phụ huynh
+                </label>
+              </div>
+              <input
+                type="tel"
+                disabled={newStudent.parentZaloSameAsPhone}
+                placeholder={
+                  newStudent.parentZaloSameAsPhone
+                    ? 'Tự đồng bộ theo SĐT Phụ huynh'
+                    : 'Nhập số Zalo riêng của phụ huynh...'
+                }
+                value={newStudent.parentZaloSameAsPhone ? newStudent.parentPhone : newStudent.parentZalo}
+                onChange={(e) => setNewStudent({ ...newStudent, parentZalo: e.target.value })}
+                className="w-full px-3 py-2 text-sm font-mono-num border border-slate-300 rounded-lg disabled:bg-slate-100 disabled:text-slate-500 focus:outline-none focus:border-blue-900"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                Gmail Phụ huynh <span className="font-normal text-slate-400">(cấp quyền xem học bạ)</span>
+              </label>
+              <input
+                type="text"
+                placeholder="VD: phuhuynh@gmail.com (nhiều mail cách nhau dấu phẩy)"
+                value={newStudent.parentEmailsText}
+                onChange={(e) => setNewStudent({ ...newStudent, parentEmailsText: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+              />
+            </div>
           </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShowAdd(false)}
-              className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg cursor-pointer"
-            >
-              Hủy
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 cursor-pointer"
-            >
-              Lưu học sinh
-            </button>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-slate-100">
+            <div className="flex items-center gap-4">
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newStudent.hasBoarding}
+                  onChange={(e) => setNewStudent({ ...newStudent, hasBoarding: e.target.checked })}
+                  className="rounded border-slate-300 text-blue-900"
+                />
+                Đăng ký Bán trú
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newStudent.hasShuttle}
+                  onChange={(e) => setNewStudent({ ...newStudent, hasShuttle: e.target.checked })}
+                  className="rounded border-slate-300 text-blue-900"
+                />
+                Đăng ký Đưa rước
+              </label>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAdd(false)}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 text-xs font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 cursor-pointer"
+              >
+                Lưu hồ sơ học sinh
+              </button>
+            </div>
           </div>
         </form>
       )}

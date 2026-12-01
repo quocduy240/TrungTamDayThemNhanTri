@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  CheckSquare,
   Plus,
   Sparkles,
   Trash2,
@@ -12,11 +13,20 @@ import {
 import type {
   CampusCode,
   DayOfWeek,
+  Room,
   SessionPeriod,
   TimetableSlot,
 } from '../types';
 import { apiRequest, type WorkspacePayload } from '../lib/api';
-import { DAYS, dayLabel, isSmallGroupSlotType, shiftLabel } from '../lib/timetableEngine';
+import {
+  DAYS,
+  dayLabel,
+  formatCampusLabel,
+  getCampusCatalog,
+  isSmallGroupSlotType,
+  resolveCampusFromRoom,
+  shiftLabel,
+} from '../lib/timetableEngine';
 import {
   sanitizeSubjectCatalog,
   TUTOR_ACTIVITY_PRESETS,
@@ -99,8 +109,24 @@ export const TimetableAutoSchedulerModal: React.FC<TimetableAutoSchedulerModalPr
     [workspace.subjectCatalog, workspace.teachers],
   );
 
+  const campusCatalog = useMemo(() => getCampusCatalog(workspace.campuses), [workspace.campuses]);
+  const activeRooms = useMemo(() => workspace.rooms.filter((r) => r.active), [workspace.rooms]);
+  const roomsByCampus = useMemo(() => {
+    const map = new Map<CampusCode, Room[]>();
+    for (const c of campusCatalog) map.set(c.code, []);
+    for (const rm of activeRooms) {
+      const code = resolveCampusFromRoom(rm, undefined, campusCatalog);
+      if (!map.has(code)) map.set(code, []);
+      map.get(code)!.push(rm);
+    }
+    return map;
+  }, [activeRooms, campusCatalog]);
+
   const [centerClass, setCenterClass] = useState(defaultClass || existingClasses[0] || 'Lớp 7A1');
   const [campus, setCampus] = useState<CampusCode | 'ANY'>('ANY');
+  const [classAllowedRoomIds, setClassAllowedRoomIds] = useState<string[]>([]);
+  const [respectRoomChecklists, setRespectRoomChecklists] = useState(true);
+  const [expandedRoomRowIdx, setExpandedRoomRowIdx] = useState<number | null>(null);
   const [preferredPeriods, setPreferredPeriods] = useState<SessionPeriod[]>(['CHIEU', 'TOI']);
   const [preferredDays, setPreferredDays] = useState<DayOfWeek[]>(['T2', 'T3', 'T4', 'T5', 'T6', 'T7']);
   const [avoidSameDaySameSubject, setAvoidSameDaySameSubject] = useState(true);
@@ -112,6 +138,25 @@ export const TimetableAutoSchedulerModal: React.FC<TimetableAutoSchedulerModalPr
   const [errorMsg, setErrorMsg] = useState('');
 
   if (!open) return null;
+
+  const toggleClassRoom = (roomId: string) => {
+    setClassAllowedRoomIds((prev) =>
+      prev.includes(roomId) ? prev.filter((id) => id !== roomId) : [...prev, roomId],
+    );
+    setPreview(null);
+  };
+
+  const toggleSubjectRoom = (rowIdx: number, roomId: string) => {
+    setSubjects((prev) =>
+      prev.map((item, idx) => {
+        if (idx !== rowIdx) return item;
+        const curr = item.allowedRoomIds || [];
+        const next = curr.includes(roomId) ? curr.filter((id) => id !== roomId) : [...curr, roomId];
+        return { ...item, allowedRoomIds: next };
+      }),
+    );
+    setPreview(null);
+  };
 
   const togglePeriod = (p: SessionPeriod) => {
     setPreferredPeriods((prev) => {
@@ -162,6 +207,8 @@ export const TimetableAutoSchedulerModal: React.FC<TimetableAutoSchedulerModalPr
         body: JSON.stringify({
           centerClass: centerClass.trim(),
           campus,
+          allowedRoomIds: classAllowedRoomIds,
+          respectRoomChecklists,
           preferredPeriods,
           preferredDays,
           avoidSameDaySameSubject,
@@ -190,6 +237,8 @@ export const TimetableAutoSchedulerModal: React.FC<TimetableAutoSchedulerModalPr
           body: JSON.stringify({
             centerClass: centerClass.trim(),
             campus,
+            allowedRoomIds: classAllowedRoomIds,
+            respectRoomChecklists,
             preferredPeriods,
             preferredDays,
             avoidSameDaySameSubject,
@@ -279,9 +328,12 @@ export const TimetableAutoSchedulerModal: React.FC<TimetableAutoSchedulerModalPr
                 }}
                 className="mt-1 w-full min-h-[38px] px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold"
               >
-                <option value="ANY">Linh hoạt cả CS1 &amp; CS2</option>
-                <option value="CS1">Ưu tiên Cơ sở 1 (CS1)</option>
-                <option value="CS2">Ưu tiên Cơ sở 2 (CS2)</option>
+                <option value="ANY">Linh hoạt tất cả cơ sở ({campusCatalog.map((c) => c.code).join(', ')})</option>
+                {campusCatalog.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    Ưu tiên {formatCampusLabel(c)} ({c.code})
+                  </option>
+                ))}
               </select>
             </label>
 
@@ -329,6 +381,77 @@ export const TimetableAutoSchedulerModal: React.FC<TimetableAutoSchedulerModalPr
                   );
                 })}
               </div>
+            </div>
+          </div>
+
+          {/* Step 1B: Class-Level Multi-Room Checklist & 4D Matrix Enforcement */}
+          <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/70 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-slate-900">
+                  Checklist phòng học cho phép của lớp {centerClass} ({classAllowedRoomIds.length > 0 ? `đang giới hạn ${classAllowedRoomIds.length} phòng` : 'tất cả phòng trống'})
+                </div>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  Một lớp có thể học ở nhiều phòng khác nhau (ví dụ Phòng 1, Phòng 2 cho Toán/Văn, Phòng Tin cho Tin học). Để trống = dùng mọi phòng hợp lệ theo ma trận GV.
+                </p>
+              </div>
+              <div className="flex items-center gap-3 text-xs">
+                <label className="inline-flex items-center gap-1.5 font-semibold text-blue-950 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={respectRoomChecklists}
+                    onChange={(e) => setRespectRoomChecklists(e.target.checked)}
+                    className="accent-blue-900"
+                  />
+                  <span>Bắt buộc tôn trọng checklist phòng của GV</span>
+                </label>
+                {classAllowedRoomIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setClassAllowedRoomIds([])}
+                    className="text-[11px] font-semibold text-blue-800 hover:underline cursor-pointer"
+                  >
+                    Bỏ giới hạn phòng
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {campusCatalog.map((camp) => {
+                const campRooms = roomsByCampus.get(camp.code) || [];
+                if (campRooms.length === 0) return null;
+                return (
+                  <div key={camp.code} className="bg-white border border-slate-200 rounded-lg p-2.5 space-y-1.5">
+                    <div className="text-[11px] font-bold text-slate-800">
+                      {formatCampusLabel(camp)} ({camp.code})
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {campRooms.map((rm) => {
+                        const checked = classAllowedRoomIds.includes(rm.id);
+                        return (
+                          <label
+                            key={rm.id}
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer transition ${
+                              checked
+                                ? 'bg-blue-900 text-white border-blue-900'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-blue-400'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleClassRoom(rm.id)}
+                              className="sr-only"
+                            />
+                            <span>{rm.name}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -456,8 +579,26 @@ export const TimetableAutoSchedulerModal: React.FC<TimetableAutoSchedulerModalPr
                         </select>
                       )}
                     </div>
-                    <div className="sm:col-span-2 text-[11px] text-slate-500 tabular-nums">
-                      Tổng: <strong>{item.slotsPerWeek * (smallGrp ? item.tutorGroupsCount || 1 : 1)}</strong> ca
+                    <div className="sm:col-span-2 flex items-center gap-1.5 justify-between">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedRoomRowIdx((curr) => (curr === idx ? null : idx))
+                        }
+                        className={`px-2 py-1 rounded-md border text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                          (item.allowedRoomIds?.length || 0) > 0
+                            ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+                            : 'bg-white border-slate-300 text-slate-600 hover:border-blue-700'
+                        }`}
+                        title="Tùy chọn bảng checklist phòng riêng cho môn này"
+                      >
+                        {(item.allowedRoomIds?.length || 0) > 0
+                          ? `${item.allowedRoomIds!.length} phòng riêng`
+                          : 'Phòng: Theo lớp'}
+                      </button>
+                      <span className="text-[11px] text-slate-500 tabular-nums">
+                        <strong>{item.slotsPerWeek * (smallGrp ? item.tutorGroupsCount || 1 : 1)}</strong> ca
+                      </span>
                     </div>
                     <div className="sm:col-span-1 flex justify-end">
                       <button
@@ -469,6 +610,50 @@ export const TimetableAutoSchedulerModal: React.FC<TimetableAutoSchedulerModalPr
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
+
+                    {expandedRoomRowIdx === idx && (
+                      <div className="sm:col-span-12 mt-1 pt-2 border-t border-slate-200 bg-white rounded-lg p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-bold text-indigo-950">
+                            Checklist phòng riêng cho môn "{item.subject || 'Chưa đặt tên'}" (ghi đè checklist lớp):
+                          </span>
+                          {(item.allowedRoomIds?.length || 0) > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => updateSubjectRow(idx, { allowedRoomIds: [] })}
+                              className="text-rose-700 font-semibold hover:underline cursor-pointer"
+                            >
+                              Xóa lọc môn
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {activeRooms.map((rm) => {
+                            const checked = (item.allowedRoomIds || []).includes(rm.id);
+                            const rc = resolveCampusFromRoom(rm, undefined, campusCatalog);
+                            return (
+                              <label
+                                key={rm.id}
+                                className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer ${
+                                  checked
+                                    ? 'bg-indigo-50 border-indigo-500 text-indigo-950'
+                                    : 'bg-slate-50 border-slate-200 text-slate-700'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleSubjectRoom(idx, rm.id)}
+                                  className="rounded border-slate-300 text-indigo-700"
+                                />
+                                <span>{rm.name}</span>
+                                <span className="text-[10px] text-slate-400">({rc})</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -532,6 +717,7 @@ export const TimetableAutoSchedulerModal: React.FC<TimetableAutoSchedulerModalPr
                         <th className="py-2 px-3">Môn học / Nhóm nhỏ</th>
                         <th className="py-2 px-3">Giáo viên được ghép</th>
                         <th className="py-2 px-3">Phòng &amp; Cơ sở</th>
+                        <th className="py-2 px-3">Lý do AI khớp ràng buộc</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -549,6 +735,9 @@ export const TimetableAutoSchedulerModal: React.FC<TimetableAutoSchedulerModalPr
                           <td className="py-2 px-3 font-medium text-slate-800">{sl.teacherName}</td>
                           <td className="py-2 px-3 text-slate-700 whitespace-nowrap">
                             {sl.room} {sl.campus ? `(${sl.campus})` : ''}
+                          </td>
+                          <td className="py-2 px-3 text-[11px] text-emerald-800">
+                            {sl.note || 'Khớp khung giờ & không trùng'}
                           </td>
                         </tr>
                       ))}
