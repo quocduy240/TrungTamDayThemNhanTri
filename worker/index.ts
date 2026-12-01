@@ -68,10 +68,14 @@ import {
   validateWebhookUrl,
 } from '../src/lib/reminderDispatcher.ts';
 import {
+  extractClassBulkScoresToCsv,
+  extractStudentExamPaperToCsv,
   parseGeminiJsonSafely,
   smartExtractWithGemini,
   validateAiMediaPayload,
 } from '../server/gemini.ts';
+import { sanitizeSchoolCatalog } from '../src/lib/schoolCatalog.ts';
+import { fuzzyMatchStudentInClass, normalizeExamType } from '../src/lib/scoreSmartEngine.ts';
 import {
   buildDeterministicQrToken,
   generateQrToken,
@@ -115,26 +119,35 @@ import {
   applyGmailBulkMerge,
   applySiteConfigOverride,
   applyTeacherCapabilityPatch,
+  commitBulkTeacherScores,
   createCampus,
   createCommunityPost,
   createGmailAccessBackup,
   createPedagogicalNote,
+  createPendingExamArchiveJob,
+  createSchool,
   createTeacherResource,
   deleteCampus,
   deleteCommunityPost,
   deletePedagogicalNote,
+  deleteSchool,
   deleteTeacherResource,
   ensureDomainCollections,
+  failExamArchiveJob,
+  finalizeExamArchiveJob,
   likeCommunityPost,
   moderateCommunityComment,
   moderateCommunityPost,
   projectCommunityPostsForViewer,
   projectPublicCommunityPosts,
   quickToggleGmailAccess,
+  recordManualScoreEntry,
   resolvePedagogicalNote,
   restoreGmailAccessBackup,
   updateCampus,
   updateCommunityModerationConfig,
+  updateSchool,
+  verifyOrReviewExamArchive,
   type BulkMergeOperationInput,
 } from '../src/lib/domainMutations.ts';
 import {
@@ -1003,7 +1016,11 @@ async function loadSafeSampleBase64(
 // MAIN API ROUTER
 // ============================================================
 
-export async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Response> {
+export async function handleApiRequest(
+  request: Request,
+  env: WorkerEnv,
+  ctx?: { waitUntil(promise: Promise<unknown>): void },
+): Promise<Response> {
   const url = new URL(request.url);
   const pathname = url.pathname;
   const method = request.method.toUpperCase();
@@ -1119,6 +1136,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       notificationLeadMinutes: db.notificationConfig?.leadMinutes || 10,
       siteConfigOverrides: db.siteConfigOverrides || undefined,
       campuses: db.campuses || [],
+      schools: sanitizeSchoolCatalog(db.schools),
       communityPosts: projectPublicCommunityPosts(db),
       teacherResources: (db.teacherResources || []).filter((r) => r.status === 'PUBLISHED').slice(0, 60),
     }, 200, 'public, max-age=15, stale-while-revalidate=45');
@@ -1853,6 +1871,13 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       timetableUpdatedAt: db.timetableUpdatedAt || new Date().toISOString(),
       timetableVersion: db.timetableVersion || 1,
       stateVersion: db.stateVersion || 1,
+      schools: sanitizeSchoolCatalog(db.schools),
+      examArchives: isStaff
+        ? (db.examArchives || []).slice(0, 250)
+        : (db.examArchives || []).filter((a) => allowedIds.has(a.studentId)).slice(0, 80),
+      scoreAuditLogs: isStaff
+        ? (db.scoreAuditLogs || []).slice(0, 200)
+        : (db.scoreAuditLogs || []).filter((l) => allowedIds.has(l.studentId)).slice(0, 80),
       timetableChanges: isManagerUser
         ? (db.timetableChanges || []).slice(0, 60)
         : isTeacherUser && user!.linkedTeacherId
@@ -6780,15 +6805,333 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     return json({ restoredCount: result.restoredCount, snapshot: result.snapshot });
   }
 
+  // SCHOOL DIRECTORY MANAGEMENT (CẤP 1 / CẤP 2 / CẤP 3)
+  if (method === 'POST' && pathname === '/api/v1/schools') {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const result = createSchool(db, b, user!);
+    if (result.error) return json({ error: result.error }, 400);
+    await saveState(env, db);
+    return json({ school: result.school, schools: result.schools }, 201);
+  }
+
+  const schoolIdMatch = pathname.match(/^\/api\/v1\/schools\/([^/]+)$/);
+  if (method === 'PATCH' && schoolIdMatch) {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const result = updateSchool(db, decodeURIComponent(schoolIdMatch[1]), b, user!);
+    if (result.error) return json({ error: result.error }, 400);
+    await saveState(env, db);
+    return json({ school: result.school, schools: result.schools });
+  }
+
+  if (method === 'DELETE' && schoolIdMatch) {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const result = deleteSchool(db, decodeURIComponent(schoolIdMatch[1]), user!);
+    if (result.error) return json({ error: result.error }, 400);
+    await saveState(env, db);
+    return json({ deleted: true, schools: result.schools });
+  }
+
+  // SMARTPHONE SMART SCORE ENTRY, BACKGROUND OCR QUEUE & TEACHER BULK SCORES
+  const resolveWorkerScopedStudentIds = (db: DatabaseState, u: AuthUser): Set<string> => {
+    const allowed = new Set(getAllowedStudentIds(u));
+    if (u.role === 'PARENT') {
+      const seedStudents = db.students.filter((s) => allowed.has(s.id));
+      const phones = new Set(
+        seedStudents.map((s) => normalizePhoneVN(s.parentPhone)).filter((p) => p.length >= 8),
+      );
+      const emails = new Set<string>();
+      if (u.email && u.email.includes('@')) emails.add(u.email.toLowerCase());
+      seedStudents.forEach((s) => (s.parentEmails || []).forEach((e) => emails.add(e.toLowerCase())));
+      db.students.forEach((s) => {
+        if (s.accessStatus === 'LOCKED') return;
+        const pMatch = phones.has(normalizePhoneVN(s.parentPhone));
+        const eMatch = (s.parentEmails || []).some((e) => emails.has(e.toLowerCase()));
+        if (pMatch || eMatch) allowed.add(s.id);
+      });
+    }
+    return allowed;
+  };
+
+  const persistWorkerScanImage = async (imageBase64: string, mimeType: string): Promise<string> => {
+    const decoded = decodeBase64ToBytes(imageBase64, mimeType);
+    if (env.MEDIA_BUCKET) {
+      const now = new Date();
+      const year = String(now.getUTCFullYear());
+      const month = String(now.getUTCMonth() + 1).padStart(2, '0');
+      const fileName = `${crypto.randomUUID().replace(/-/g, '')}.${decoded.ext}`;
+      const key = `uploads/${year}/${month}/${fileName}`;
+      await env.MEDIA_BUCKET.put(key, decoded.bytes, {
+        httpMetadata: {
+          contentType: decoded.mimeType,
+          cacheControl: 'public, max-age=31536000, immutable',
+        },
+      });
+      return `/api/v1/media/${year}/${month}/${fileName}`;
+    }
+    if (decoded.bytes.length <= 450 * 1024) {
+      const raw = imageBase64.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
+      return `data:${decoded.mimeType};base64,${raw}`;
+    }
+    return '';
+  };
+
+  if (method === 'POST' && pathname === '/api/v1/scores/smart-entry') {
+    const denied = requireRole();
+    if (denied) return denied;
+    const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user!.role);
+    const b = await readJson<Record<string, unknown>>();
+    const inputMethod = String(b.inputMethod || 'MANUAL').toUpperCase();
+    const db = await loadState(env);
+    const allowedIds = resolveWorkerScopedStudentIds(db, user!);
+
+    const requestedStudentId = String(b.studentId || user!.linkedStudentId || '').trim();
+    if (!requestedStudentId) return json({ error: 'Thiếu thông tin học sinh để ghi nhận điểm.' }, 400);
+    if (!isStaff && !allowedIds.has(requestedStudentId)) {
+      return json({ error: 'Bạn chỉ được phép nhập điểm cho hồ sơ học sinh của mình.' }, 403);
+    }
+    const student = db.students.find((s) => s.id === requestedStudentId);
+    if (!student) return json({ error: 'Không tìm thấy hồ sơ học sinh trong hệ thống.' }, 404);
+
+    if (inputMethod === 'MANUAL') {
+      const result = recordManualScoreEntry(db, { ...b, studentId: student.id }, user!);
+      if (result.error) return json({ error: result.error }, 400);
+      await saveState(env, db);
+      return json({ score: result.score, auditLog: result.auditLog, mode: 'MANUAL' }, 201);
+    }
+
+    if (isWorkerRateLimited(request, 'smart-score-ai', 20, 5 * 60_000)) {
+      return json({ error: 'Bạn gửi ảnh phân tích quá nhanh. Vui lòng thử lại sau vài phút.' }, 429);
+    }
+    const imageBase64 = typeof b.imageBase64 === 'string' ? b.imageBase64.trim() : '';
+    const mimeType = typeof b.mimeType === 'string' && b.mimeType.trim() ? b.mimeType.trim() : 'image/jpeg';
+    if (!imageBase64) return json({ error: 'Vui lòng chụp hoặc tải lên ảnh bài kiểm tra để AI phân tích.' }, 400);
+    if (!env.GEMINI_API_KEY) {
+      return json({ error: 'Chưa cấu hình GEMINI_API_KEY trên máy chủ để phân tích bài kiểm tra.' }, 503);
+    }
+
+    let storedImageUrl = '';
+    try {
+      storedImageUrl = await persistWorkerScanImage(imageBase64, mimeType);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Ảnh tải lên không hợp lệ.' }, 400);
+    }
+
+    const subjectHint = String(b.subject || '').trim().slice(0, 80) || 'Toán';
+    const examTypeHint = normalizeExamType(b.examType);
+    const examDateHint = typeof b.date === 'string' ? b.date.slice(0, 10) : undefined;
+    const backgroundMode = b.backgroundMode === true;
+
+    const pendingArchive = createPendingExamArchiveJob(
+      db,
+      {
+        student,
+        subjectHint,
+        examTypeHint,
+        imageUrl: storedImageUrl || undefined,
+        imageHash: typeof b.imageHash === 'string' ? b.imageHash.trim().slice(0, 64) : undefined,
+        originalKB: Number(b.originalKB) || undefined,
+        compressedKB: Number(b.compressedKB) || undefined,
+        isMonochrome: b.isMonochrome !== false,
+        inputMethod: 'SMART_PHOTO_AI',
+        examDate: examDateHint,
+      },
+      user!,
+    );
+    await saveState(env, db);
+
+    const workerAi = new GoogleGenAI({
+      apiKey: env.GEMINI_API_KEY,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+
+    const runWorkerAi = async () => {
+      try {
+        const extracted = await extractStudentExamPaperToCsv(
+          imageBase64,
+          mimeType,
+          {
+            expectedStudentName: student.fullName,
+            expectedClass: student.centerClass,
+            hintSubject: subjectHint,
+            hintExamType: examTypeHint,
+          },
+          workerAi,
+        );
+        const latestDb = await loadState(env);
+        const fin = finalizeExamArchiveJob(latestDb, pendingArchive.id, extracted, user!);
+        await saveState(env, latestDb);
+        return fin;
+      } catch (err) {
+        const latestDb = await loadState(env);
+        failExamArchiveJob(latestDb, pendingArchive.id, safePublicErrorMessage(err, 'Không thể kết nối AI đọc bài kiểm tra.'));
+        await saveState(env, latestDb);
+        throw err;
+      }
+    };
+
+    if (backgroundMode && ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(runWorkerAi().catch(() => {}));
+      return json({ archive: pendingArchive, status: 'PROCESSING', mode: 'BACKGROUND' }, 202);
+    }
+
+    try {
+      const fin = await runWorkerAi();
+      if (fin.error) return json({ error: fin.error }, 400);
+      return json({ archive: fin.archive, score: fin.score, auditLog: fin.auditLog, mode: 'SYNC' }, 201);
+    } catch (err) {
+      return json(
+        {
+          error: safePublicErrorMessage(err, 'AI chưa thể phân tích ảnh bài kiểm tra lúc này.'),
+          archiveId: pendingArchive.id,
+        },
+        502,
+      );
+    }
+  }
+
+  const archStatusMatch = pathname.match(/^\/api\/v1\/scores\/archive-status\/([^/]+)$/);
+  if (method === 'GET' && archStatusMatch) {
+    const denied = requireRole();
+    if (denied) return denied;
+    const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user!.role);
+    const db = await loadState(env);
+    const archive = (db.examArchives || []).find((a) => a.id === decodeURIComponent(archStatusMatch[1]));
+    if (!archive) return json({ error: 'Không tìm thấy phiên lưu trữ bài kiểm tra.' }, 404);
+    if (!isStaff) {
+      const allowedIds = resolveWorkerScopedStudentIds(db, user!);
+      if (!allowedIds.has(archive.studentId)) {
+        return json({ error: 'Bạn không có quyền xem hồ sơ bài kiểm tra này.' }, 403);
+      }
+    }
+    const linkedScore = archive.linkedScoreId
+      ? db.scores.find((s) => s.id === archive.linkedScoreId)
+      : undefined;
+    return json({ archive, score: linkedScore });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/scores/bulk-photo-extract') {
+    const denied = requireRole(['MANAGER', 'TEACHER']);
+    if (denied) return denied;
+    if (isWorkerRateLimited(request, 'bulk-score-ai', 15, 5 * 60_000)) {
+      return json({ error: 'Bạn quét bảng điểm quá nhanh. Vui lòng thử lại sau vài phút.' }, 429);
+    }
+    if (!env.GEMINI_API_KEY) {
+      return json({ error: 'Chưa cấu hình GEMINI_API_KEY trên máy chủ.' }, 503);
+    }
+    const b = await readJson<Record<string, unknown>>();
+    const centerClass = String(b.centerClass || '').trim();
+    const subject = String(b.subject || '').trim().slice(0, 80) || 'Toán';
+    const examType = normalizeExamType(b.examType);
+    const imageBase64 = typeof b.imageBase64 === 'string' ? b.imageBase64.trim() : '';
+    const mimeType = typeof b.mimeType === 'string' && b.mimeType.trim() ? b.mimeType.trim() : 'image/jpeg';
+    if (!imageBase64) return json({ error: 'Vui lòng chụp hoặc tải lên ảnh bảng điểm / bài kiểm tra.' }, 400);
+
+    let uploadedUrl = '';
+    try {
+      uploadedUrl = await persistWorkerScanImage(imageBase64, mimeType);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Ảnh tải lên không hợp lệ.' }, 400);
+    }
+
+    const db = await loadState(env);
+    const classStudents = db.students.filter(
+      (s) => s.status === 'ACTIVE' && (!centerClass || studentBelongsToClass(s, centerClass)),
+    );
+    const roster = classStudents.map((s) => ({ code: s.code, fullName: s.fullName }));
+
+    try {
+      const workerAi = new GoogleGenAI({
+        apiKey: env.GEMINI_API_KEY,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const extracted = await extractClassBulkScoresToCsv(
+        imageBase64,
+        mimeType,
+        { centerClass: centerClass || 'Toàn trung tâm', subject, examType, roster },
+        workerAi,
+      );
+      const matchedRows = extracted.rows.map((row) => {
+        const match = fuzzyMatchStudentInClass(row.studentName, row.studentCode, classStudents);
+        return {
+          extractedName: row.studentName,
+          extractedCode: row.studentCode || '',
+          matchedStudentId: match.student?.id || '',
+          matchedStudentCode: match.student?.code || '',
+          matchedStudentName: match.student?.fullName || '',
+          matchConfidence: Math.round(match.similarity * 100),
+          score: row.score,
+          note: row.note || '',
+          aiConfidence: row.confidence,
+        };
+      });
+      return json({
+        rows: matchedRows,
+        csvContent: extracted.csvContent,
+        imageUrl: uploadedUrl || undefined,
+        imageHash: typeof b.imageHash === 'string' ? b.imageHash.trim().slice(0, 64) : undefined,
+        originalKB: Number(b.originalKB) || undefined,
+        compressedKB: Number(b.compressedKB) || undefined,
+      });
+    } catch (err) {
+      return json(
+        { error: safePublicErrorMessage(err, 'AI chưa thể bóc tách bảng điểm lúc này.') },
+        502,
+      );
+    }
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/scores/bulk-entry') {
+    const denied = requireRole(['MANAGER', 'TEACHER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const result = commitBulkTeacherScores(db, b, user!);
+    if (result.error) return json({ error: result.error }, 400);
+    await saveState(env, db);
+    return json(
+      {
+        createdCount: result.createdScores?.length || 0,
+        createdScores: result.createdScores,
+        csvContent: result.csvContent,
+        archiveIds: result.archiveIds,
+      },
+      201,
+    );
+  }
+
+  const archVerifyMatch = pathname.match(/^\/api\/v1\/scores\/archives\/([^/]+)\/verify$/);
+  if (method === 'PATCH' && archVerifyMatch) {
+    const denied = requireRole(['MANAGER', 'TEACHER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const result = verifyOrReviewExamArchive(db, decodeURIComponent(archVerifyMatch[1]), b, user!);
+    if (result.error) return json({ error: result.error }, 404);
+    await saveState(env, db);
+    return json({ archive: result.archive, score: result.score });
+  }
+
   return json({ error: 'Không tìm thấy endpoint API.' }, 404);
 }
 
 export default {
-  async fetch(request: Request, env: WorkerEnv): Promise<Response> {
+  async fetch(
+    request: Request,
+    env: WorkerEnv,
+    ctx?: { waitUntil(promise: Promise<unknown>): void },
+  ): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) {
       try {
-        return await handleApiRequest(request, env);
+        return await handleApiRequest(request, env, ctx);
       } catch (err) {
         if (err instanceof WorkerStateConflictError) {
           return json(

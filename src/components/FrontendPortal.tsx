@@ -104,6 +104,10 @@ const CommunitySocialFeed = lazy(() =>
 const GoogleDrivePickerModal = lazy(() =>
   import('./GoogleDrivePickerModal').then((m) => ({ default: m.GoogleDrivePickerModal })),
 );
+const StudentSmartScorePortal = lazy(() =>
+  import('./StudentSmartScorePortal').then((m) => ({ default: m.StudentSmartScorePortal })),
+);
+import { SchoolSelectField } from './SchoolSelectField';
 
 interface FrontendPortalProps {
   bootstrap: BootstrapPayload;
@@ -1930,7 +1934,28 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                     )}
 
                   {focusedStudent && (
-                    <div className="grid lg:grid-cols-12 gap-6">
+                    <div className="space-y-6">
+                      {currentUser && workspace && (
+                        <Suspense
+                          fallback={
+                            <div className="p-5 bg-white border border-slate-200 rounded-2xl text-xs text-slate-500">
+                              Đang mở Cổng nhập điểm thông minh bằng Smartphone...
+                            </div>
+                          }
+                        >
+                          <StudentSmartScorePortal
+                            currentUser={currentUser}
+                            students={workspace.students}
+                            subjectCatalog={workspace.subjectCatalog || bootstrap.subjectCatalog || []}
+                            examArchives={workspace.examArchives || []}
+                            scoreAuditLogs={workspace.scoreAuditLogs || []}
+                            onRefresh={async () => {
+                              if (onRefreshWorkspace) await onRefreshWorkspace();
+                            }}
+                          />
+                        </Suspense>
+                      )}
+                      <div className="grid lg:grid-cols-12 gap-6">
                       {/* Left: Học bạ & Chuyên cần */}
                       <div className="lg:col-span-7 space-y-6">
                         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
@@ -2277,6 +2302,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                           </button>
                         </form>
                       </div>
+                    </div>
                     </div>
                   )}
                 </div>
@@ -3216,6 +3242,19 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                       ))}
                     </select>
                   </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Trường học chính khóa (theo cấp lớp {enrollForm.grade})
+                  </label>
+                  <SchoolSelectField
+                    value={enrollForm.school}
+                    grade={enrollForm.grade}
+                    schools={workspace?.schools || bootstrap.schools}
+                    onChange={(school) => setEnrollForm({ ...enrollForm, school })}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                  />
                 </div>
 
                 <div className="grid sm:grid-cols-2 gap-3">

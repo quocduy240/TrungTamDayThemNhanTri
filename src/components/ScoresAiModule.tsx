@@ -25,7 +25,10 @@ import { BrandedPrintModal } from './BrandedPrintModal';
 import { Gdpt2018BackendScorebookPanel } from './Gdpt2018ScorebookPanel';
 import { isGdptConfigRecord } from '../lib/gdpt2018ScoreEngine';
 import { UniversalSmartImportModal } from './UniversalSmartImportModal';
+import { TeacherBulkScorePanel } from './TeacherBulkScorePanel';
+import { formatExamTypeLabel, SCORE_EXAM_TYPE_OPTIONS } from '../lib/scoreSmartEngine';
 import type { QuickDrawerTarget } from './EntityQuickDrawer';
+import type { ScoreExamType } from '../types';
 
 interface ScoresAiModuleProps {
   workspace: WorkspacePayload;
@@ -40,7 +43,7 @@ interface AnalyzedResult {
   schoolClass: string;
   school: string;
   subject: string;
-  examType: '15_PHUT' | '1_TIET' | 'GIUA_KY' | 'CUOI_KY';
+  examType: ScoreExamType;
   score: number;
   maxScore: number;
   summary: string;
@@ -78,7 +81,7 @@ export const ScoresAiModule: React.FC<ScoresAiModuleProps> = ({
   const [manualForm, setManualForm] = useState({
     studentId: initialStudentId || workspace.students[0]?.id || '',
     subject: 'Toán',
-    examType: '15_PHUT' as '15_PHUT' | '1_TIET' | 'GIUA_KY' | 'CUOI_KY',
+    examType: '15_PHUT' as ScoreExamType,
     score: '9.0',
     date: new Date().toISOString().slice(0, 10),
     aiSummary: '',
@@ -282,6 +285,18 @@ export const ScoresAiModule: React.FC<ScoresAiModuleProps> = ({
         </div>
       )}
 
+      {/* Subject Teacher Bulk Score Entry (Manual Class Grid + Smartphone Photo AI -> CSV + Structured Archive Tree) */}
+      {canBulkImport && (
+        <TeacherBulkScorePanel
+          students={workspace.students}
+          subjectCatalog={workspace.subjectCatalog || []}
+          examArchives={workspace.examArchives || []}
+          scoreAuditLogs={workspace.scoreAuditLogs || []}
+          onRefresh={onRefresh}
+          onNotify={(msg) => setSuccessMsg(msg)}
+        />
+      )}
+
       {/* GDPT 2018 (Circular 22/2021) Full Gradebook & Subject Matrix */}
       <Gdpt2018BackendScorebookPanel
         workspace={workspace}
@@ -447,15 +462,16 @@ export const ScoresAiModule: React.FC<ScoresAiModuleProps> = ({
                 onChange={(e) =>
                   setManualForm({
                     ...manualForm,
-                    examType: e.target.value as '15_PHUT' | '1_TIET' | 'GIUA_KY' | 'CUOI_KY',
+                    examType: e.target.value as ScoreExamType,
                   })
                 }
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
               >
-                <option value="15_PHUT">Đánh giá thường xuyên (TX · HS1)</option>
-                <option value="1_TIET">Chuyên đề học tập (CĐ · HS1)</option>
-                <option value="GIUA_KY">Thi Giữa kì (GK · HS2)</option>
-                <option value="CUOI_KY">Thi Cuối kì (CK · HS3)</option>
+                {SCORE_EXAM_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -554,7 +570,7 @@ export const ScoresAiModule: React.FC<ScoresAiModuleProps> = ({
                         {sc.date}
                       </td>
                       <td className="py-3 px-4 font-semibold text-slate-950">{sc.subject}</td>
-                      <td className="py-3 px-4 text-xs text-slate-600">{sc.examType}</td>
+                      <td className="py-3 px-4 text-xs text-slate-600">{formatExamTypeLabel(sc.examType)}</td>
                       <td className="py-3 px-4 font-mono-num font-bold text-right text-blue-950">
                         {sc.score.toFixed(1)}
                       </td>

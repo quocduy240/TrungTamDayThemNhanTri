@@ -31,9 +31,13 @@ import {
 import {
   analyzeTestPaperImage,
   askNhanTriAdvisor,
+  extractClassBulkScoresToCsv,
+  extractStudentExamPaperToCsv,
   extractStudentsFromRosterImage,
   smartExtractWithGemini,
 } from './server/gemini.ts';
+import { sanitizeSchoolCatalog } from './src/lib/schoolCatalog.ts';
+import { fuzzyMatchStudentInClass, normalizeExamType } from './src/lib/scoreSmartEngine.ts';
 import {
   generateQrToken,
   generateSmartStudentCode,
@@ -133,26 +137,35 @@ import {
   applyGmailBulkMerge,
   applySiteConfigOverride,
   applyTeacherCapabilityPatch,
+  commitBulkTeacherScores,
   createCampus,
   createCommunityPost,
   createGmailAccessBackup,
   createPedagogicalNote,
+  createPendingExamArchiveJob,
+  createSchool,
   createTeacherResource,
   deleteCampus,
   deleteCommunityPost,
   deletePedagogicalNote,
+  deleteSchool,
   deleteTeacherResource,
   ensureDomainCollections,
+  failExamArchiveJob,
+  finalizeExamArchiveJob,
   likeCommunityPost,
   moderateCommunityComment,
   moderateCommunityPost,
   projectCommunityPostsForViewer,
   projectPublicCommunityPosts,
   quickToggleGmailAccess,
+  recordManualScoreEntry,
   resolvePedagogicalNote,
   restoreGmailAccessBackup,
   updateCampus,
   updateCommunityModerationConfig,
+  updateSchool,
+  verifyOrReviewExamArchive,
   type BulkMergeOperationInput,
 } from './src/lib/domainMutations.ts';
 import {
@@ -512,6 +525,7 @@ app.get('/api/v1/bootstrap', (_req, res) => {
     notificationLeadMinutes: db.notificationConfig?.leadMinutes || 10,
     siteConfigOverrides: db.siteConfigOverrides || undefined,
     campuses: db.campuses || [],
+    schools: sanitizeSchoolCatalog(db.schools),
     communityPosts: projectPublicCommunityPosts(db),
     teacherResources: (db.teacherResources || []).filter((r) => r.status === 'PUBLISHED').slice(0, 60),
   });
@@ -1322,6 +1336,13 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
     timetableUpdatedAt: db.timetableUpdatedAt || new Date().toISOString(),
     timetableVersion: db.timetableVersion || 1,
     stateVersion: db.stateVersion || 1,
+    schools: sanitizeSchoolCatalog(db.schools),
+    examArchives: isStaff
+      ? (db.examArchives || []).slice(0, 250)
+      : (db.examArchives || []).filter((a) => allowedStudentIds.has(a.studentId)).slice(0, 80),
+    scoreAuditLogs: isStaff
+      ? (db.scoreAuditLogs || []).slice(0, 200)
+      : (db.scoreAuditLogs || []).filter((l) => allowedStudentIds.has(l.studentId)).slice(0, 80),
     timetableChanges: isManagerUser
       ? (db.timetableChanges || []).slice(0, 60)
       : isTeacherUser && user.linkedTeacherId
@@ -6728,6 +6749,326 @@ app.post('/api/v1/access/gmail-backups/:id/restore', requireAuth(['ADMIN']), (re
   res.json({ restoredCount: result.restoredCount, snapshot: result.snapshot });
 });
 
+// ============================================================
+// SCHOOL DIRECTORY MANAGEMENT (CẤP 1 / CẤP 2 / CẤP 3)
+// ============================================================
+app.post('/api/v1/schools', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = createSchool(db, (req.body || {}) as Record<string, unknown>, req.user!);
+  if (result.error) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.status(201).json({ school: result.school, schools: result.schools });
+});
+
+app.patch('/api/v1/schools/:id', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = updateSchool(db, String(req.params.id), (req.body || {}) as Record<string, unknown>, req.user!);
+  if (result.error) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json({ school: result.school, schools: result.schools });
+});
+
+app.delete('/api/v1/schools/:id', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = deleteSchool(db, String(req.params.id), req.user!);
+  if (result.error) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json({ deleted: true, schools: result.schools });
+});
+
+// ============================================================
+// SMARTPHONE SMART SCORE ENTRY, BACKGROUND OCR QUEUE & TEACHER BULK SCORES
+// ============================================================
+function resolveScopedStudentIdsForUser(db: DatabaseState, user: AuthUser): Set<string> {
+  const allowed = new Set(getAllowedStudentIds(user));
+  if (user.role === 'PARENT') {
+    const seedStudents = db.students.filter((s) => allowed.has(s.id));
+    const phones = new Set(
+      seedStudents.map((s) => normalizePhoneVN(s.parentPhone)).filter((p) => p.length >= 8),
+    );
+    const emails = new Set<string>();
+    if (user.email && user.email.includes('@')) emails.add(user.email.toLowerCase());
+    seedStudents.forEach((s) => (s.parentEmails || []).forEach((e) => emails.add(e.toLowerCase())));
+    db.students.forEach((s) => {
+      if (s.accessStatus === 'LOCKED') return;
+      const pMatch = phones.has(normalizePhoneVN(s.parentPhone));
+      const eMatch = (s.parentEmails || []).some((e) => emails.has(e.toLowerCase()));
+      if (pMatch || eMatch) allowed.add(s.id);
+    });
+  }
+  return allowed;
+}
+
+app.post('/api/v1/scores/smart-entry', requireAuth(), async (req: AuthedRequest, res) => {
+  const user = req.user!;
+  const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user.role);
+  const body = (req.body || {}) as Record<string, unknown>;
+  const inputMethod = String(body.inputMethod || 'MANUAL').toUpperCase();
+  const db = loadDb();
+  const allowedIds = resolveScopedStudentIdsForUser(db, user);
+
+  const requestedStudentId = String(body.studentId || user.linkedStudentId || '').trim();
+  if (!requestedStudentId) {
+    res.status(400).json({ error: 'Thiếu thông tin học sinh để ghi nhận điểm.' });
+    return;
+  }
+  if (!isStaff && !allowedIds.has(requestedStudentId)) {
+    res.status(403).json({ error: 'Bạn chỉ được phép nhập điểm cho hồ sơ học sinh của mình.' });
+    return;
+  }
+  const student = db.students.find((s) => s.id === requestedStudentId);
+  if (!student) {
+    res.status(404).json({ error: 'Không tìm thấy hồ sơ học sinh trong hệ thống.' });
+    return;
+  }
+
+  // Option A: Manual Score Entry
+  if (inputMethod === 'MANUAL') {
+    const result = recordManualScoreEntry(db, { ...body, studentId: student.id }, user);
+    if (result.error) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    saveDb(db);
+    res.status(201).json({
+      score: result.score,
+      auditLog: result.auditLog,
+      mode: 'MANUAL',
+    });
+    return;
+  }
+
+  // Option B: Smartphone Photo Smart AI OCR Entry (sync or background queue)
+  const clientIp = req.ip || 'local';
+  if (isRateLimited(clientIp, 'smart-score-ai', 20, 5 * 60_000)) {
+    res.status(429).json({ error: 'Bạn gửi ảnh phân tích quá nhanh. Vui lòng thử lại sau vài phút.' });
+    return;
+  }
+  const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+  const mimeType = typeof body.mimeType === 'string' && body.mimeType.trim() ? body.mimeType.trim() : 'image/jpeg';
+  if (!imageBase64) {
+    res.status(400).json({ error: 'Vui lòng chụp hoặc tải lên ảnh bài kiểm tra để AI phân tích.' });
+    return;
+  }
+  const subjectHint = String(body.subject || '').trim().slice(0, 80) || 'Toán';
+  const examTypeHint = normalizeExamType(body.examType);
+  const examDateHint = typeof body.date === 'string' ? body.date.slice(0, 10) : undefined;
+  const imageHash = typeof body.imageHash === 'string' ? body.imageHash.trim().slice(0, 64) : undefined;
+  const originalKB = Number(body.originalKB) || undefined;
+  const compressedKB = Number(body.compressedKB) || undefined;
+  const backgroundMode = body.backgroundMode === true;
+
+  let storedImageUrl: string | undefined;
+  try {
+    const uploaded = saveLocalMediaImage(imageBase64, mimeType);
+    storedImageUrl = uploaded.url;
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Ảnh tải lên không hợp lệ.' });
+    return;
+  }
+
+  const pendingArchive = createPendingExamArchiveJob(
+    db,
+    {
+      student,
+      subjectHint,
+      examTypeHint,
+      imageUrl: storedImageUrl,
+      imageHash,
+      originalKB,
+      compressedKB,
+      isMonochrome: body.isMonochrome !== false,
+      inputMethod: 'SMART_PHOTO_AI',
+      examDate: examDateHint,
+    },
+    user,
+  );
+  saveDb(db);
+
+  const runAiExtraction = async () => {
+    try {
+      const extracted = await extractStudentExamPaperToCsv(imageBase64, mimeType, {
+        expectedStudentName: student.fullName,
+        expectedClass: student.centerClass,
+        hintSubject: subjectHint,
+        hintExamType: examTypeHint,
+      });
+      const latestDb = loadDb();
+      const fin = finalizeExamArchiveJob(latestDb, pendingArchive.id, extracted, user);
+      saveDb(latestDb);
+      return fin;
+    } catch (err) {
+      const latestDb = loadDb();
+      const message = safePublicErrorMessage(err, 'Không thể kết nối AI đọc bài kiểm tra.');
+      failExamArchiveJob(latestDb, pendingArchive.id, message);
+      saveDb(latestDb);
+      throw err;
+    }
+  };
+
+  if (backgroundMode) {
+    void runAiExtraction().catch(() => {
+      // Failure state already recorded on archive record for client polling
+    });
+    res.status(202).json({
+      archive: pendingArchive,
+      status: 'PROCESSING',
+      mode: 'BACKGROUND',
+    });
+    return;
+  }
+
+  try {
+    const fin = await runAiExtraction();
+    if (fin.error) {
+      res.status(400).json({ error: fin.error });
+      return;
+    }
+    res.status(201).json({
+      archive: fin.archive,
+      score: fin.score,
+      auditLog: fin.auditLog,
+      mode: 'SYNC',
+    });
+  } catch (err) {
+    res.status(502).json({
+      error: safePublicErrorMessage(err, 'AI chưa thể phân tích ảnh bài kiểm tra lúc này. Vui lòng thử lại.'),
+      archiveId: pendingArchive.id,
+    });
+  }
+});
+
+app.get('/api/v1/scores/archive-status/:id', requireAuth(), (req: AuthedRequest, res) => {
+  const user = req.user!;
+  const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user.role);
+  const db = loadDb();
+  const archive = (db.examArchives || []).find((a) => a.id === String(req.params.id));
+  if (!archive) {
+    res.status(404).json({ error: 'Không tìm thấy phiên lưu trữ bài kiểm tra.' });
+    return;
+  }
+  if (!isStaff) {
+    const allowedIds = resolveScopedStudentIdsForUser(db, user);
+    if (!allowedIds.has(archive.studentId)) {
+      res.status(403).json({ error: 'Bạn không có quyền xem hồ sơ bài kiểm tra này.' });
+      return;
+    }
+  }
+  const linkedScore = archive.linkedScoreId
+    ? db.scores.find((s) => s.id === archive.linkedScoreId)
+    : undefined;
+  res.json({ archive, score: linkedScore });
+});
+
+app.post('/api/v1/scores/bulk-photo-extract', requireAuth(['MANAGER', 'TEACHER']), async (req: AuthedRequest, res) => {
+  const clientIp = req.ip || 'local';
+  if (isRateLimited(clientIp, 'bulk-score-ai', 15, 5 * 60_000)) {
+    res.status(429).json({ error: 'Bạn quét bảng điểm quá nhanh. Vui lòng thử lại sau vài phút.' });
+    return;
+  }
+  const body = (req.body || {}) as Record<string, unknown>;
+  const centerClass = String(body.centerClass || '').trim();
+  const subject = String(body.subject || '').trim().slice(0, 80) || 'Toán';
+  const examType = normalizeExamType(body.examType);
+  const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+  const mimeType = typeof body.mimeType === 'string' && body.mimeType.trim() ? body.mimeType.trim() : 'image/jpeg';
+  if (!imageBase64) {
+    res.status(400).json({ error: 'Vui lòng chụp hoặc tải lên ảnh bảng điểm / bài kiểm tra.' });
+    return;
+  }
+
+  let uploadedUrl: string | undefined;
+  try {
+    const uploaded = saveLocalMediaImage(imageBase64, mimeType);
+    uploadedUrl = uploaded.url;
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Ảnh tải lên không hợp lệ.' });
+    return;
+  }
+
+  const db = loadDb();
+  const classStudents = db.students.filter(
+    (s) => s.status === 'ACTIVE' && (!centerClass || studentBelongsToClass(s, centerClass)),
+  );
+  const roster = classStudents.map((s) => ({ code: s.code, fullName: s.fullName }));
+
+  try {
+    const extracted = await extractClassBulkScoresToCsv(imageBase64, mimeType, {
+      centerClass: centerClass || 'Toàn trung tâm',
+      subject,
+      examType,
+      roster,
+    });
+    const matchedRows = extracted.rows.map((row) => {
+      const match = fuzzyMatchStudentInClass(row.studentName, row.studentCode, classStudents);
+      return {
+        extractedName: row.studentName,
+        extractedCode: row.studentCode || '',
+        matchedStudentId: match.student?.id || '',
+        matchedStudentCode: match.student?.code || '',
+        matchedStudentName: match.student?.fullName || '',
+        matchConfidence: Math.round(match.similarity * 100),
+        score: row.score,
+        note: row.note || '',
+        aiConfidence: row.confidence,
+      };
+    });
+    res.json({
+      rows: matchedRows,
+      csvContent: extracted.csvContent,
+      imageUrl: uploadedUrl,
+      imageHash: typeof body.imageHash === 'string' ? body.imageHash.trim().slice(0, 64) : undefined,
+      originalKB: Number(body.originalKB) || undefined,
+      compressedKB: Number(body.compressedKB) || undefined,
+    });
+  } catch (err) {
+    res.status(502).json({
+      error: safePublicErrorMessage(err, 'AI chưa thể bóc tách bảng điểm lúc này. Vui lòng thử lại.'),
+    });
+  }
+});
+
+app.post('/api/v1/scores/bulk-entry', requireAuth(['MANAGER', 'TEACHER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = commitBulkTeacherScores(db, (req.body || {}) as Record<string, unknown>, req.user!);
+  if (result.error) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.status(201).json({
+    createdCount: result.createdScores?.length || 0,
+    createdScores: result.createdScores,
+    csvContent: result.csvContent,
+    archiveIds: result.archiveIds,
+  });
+});
+
+app.patch('/api/v1/scores/archives/:id/verify', requireAuth(['MANAGER', 'TEACHER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = verifyOrReviewExamArchive(
+    db,
+    String(req.params.id),
+    (req.body || {}) as Record<string, unknown>,
+    req.user!,
+  );
+  if (result.error) {
+    res.status(404).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json({ archive: result.archive, score: result.score });
+});
+
 // Global JSON body syntax error & unexpected API error handler (never leaks HTML stack traces)
 app.use(
   (
@@ -6768,8 +7109,55 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
+    // Vite 8 injects /@vite/client even when hmr/ws are false, which still attempts a doomed
+    // WebSocket to port 24678. Serve a clean zero-WebSocket shim that preserves CSS updateStyle
+    // and module hot-context APIs without opening any WebSocket.
+    app.get('/@vite/client', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.send(`
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    document.head.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function injectQuery(url) { return url; }
+export class ErrorOverlay {}
+export function createHotContext() {
+  const noop = () => {};
+  return {
+    data: {},
+    accept: noop,
+    acceptExports: noop,
+    dispose: noop,
+    prune: noop,
+    decline: noop,
+    invalidate: noop,
+    on: noop,
+    off: noop,
+    send: noop,
+  };
+}
+`);
+    });
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);

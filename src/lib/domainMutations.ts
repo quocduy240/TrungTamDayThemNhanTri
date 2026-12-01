@@ -7,9 +7,18 @@ import type {
   CommunityPost,
   CoursePackage,
   DatabaseState,
+  EducationLevel,
+  ExamArchiveItem,
   GmailAccessBackupEntry,
   GmailAccessBackupSnapshot,
   PedagogicalNoteType,
+  SchoolInfo,
+  SchoolLevel,
+  ScoreExamType,
+  ScoreInputMethod,
+  ScoreRecord,
+  ScoreSubmissionAuditLog,
+  ScoreVerificationStatus,
   SiteConfig,
   Student,
   StudentPedagogicalNote,
@@ -35,6 +44,14 @@ import {
   sanitizeTeachingMatrix,
   syncTeacherDerivedCapabilities,
 } from './timetableEngine.ts';
+import { DEFAULT_SCHOOLS, sanitizeSchoolCatalog } from './schoolCatalog.ts';
+import {
+  buildArchiveFolderPath,
+  buildStructuredScoreCsv,
+  evaluateScoreAntiTamper,
+  formatExamTypeLabel,
+  normalizeExamType,
+} from './scoreSmartEngine.ts';
 
 export const SEED_COMMUNITY_POSTS: CommunityPost[] = [
   {
@@ -103,6 +120,11 @@ export function ensureDomainCollections(db: DatabaseState): void {
   if (!Array.isArray(db.campuses) || db.campuses.length === 0) {
     db.campuses = structuredClone(DEFAULT_CAMPUSES);
   }
+  if (!Array.isArray(db.schools) || db.schools.length === 0) {
+    db.schools = structuredClone(DEFAULT_SCHOOLS);
+  }
+  if (!Array.isArray(db.examArchives)) db.examArchives = [];
+  if (!Array.isArray(db.scoreAuditLogs)) db.scoreAuditLogs = [];
   if (!Array.isArray(db.pedagogicalNotes)) db.pedagogicalNotes = [];
   if (!Array.isArray(db.teacherResources)) db.teacherResources = [];
   if (!Array.isArray(db.communityPosts) || db.communityPosts.length === 0) {
@@ -1161,4 +1183,774 @@ export function applyTeacherCapabilityPatch(
   teacher.allowedRoomIds = synced.allowedRoomIds;
   teacher.teachingMatrix = synced.teachingMatrix;
 }
+
+// =========================================================================
+// SCHOOL DIRECTORY MANAGEMENT (CẤP 1 / CẤP 2 / CẤP 3)
+// =========================================================================
+
+export function createSchool(
+  db: DatabaseState,
+  body: Record<string, unknown>,
+  user: AuthUser,
+): { school?: SchoolInfo; schools?: SchoolInfo[]; error?: string } {
+  ensureDomainCollections(db);
+  const name = String(body.name || '').trim().slice(0, 120);
+  if (name.length < 2) return { error: 'Vui lòng nhập tên trường học hợp lệ (tối thiểu 2 ký tự).' };
+  const rawLevel = String(body.level || 'THCS').toUpperCase();
+  const level: SchoolLevel =
+    rawLevel === 'TIEU_HOC' || rawLevel === 'THPT' ? rawLevel : 'THCS';
+
+  const list = sanitizeSchoolCatalog(db.schools);
+  const exists = list.some(
+    (s) => s.level === level && s.name.trim().toLowerCase() === name.toLowerCase(),
+  );
+  if (exists) {
+    return { error: `Trường "${name}" đã tồn tại trong cấp học này.` };
+  }
+
+  const school: SchoolInfo = {
+    id: `sch-${level.toLowerCase()}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    name,
+    level,
+    district: typeof body.district === 'string' && body.district.trim() ? body.district.trim().slice(0, 80) : 'TP. Long Xuyên',
+    address: typeof body.address === 'string' && body.address.trim() ? body.address.trim().slice(0, 160) : undefined,
+    active: body.active !== false,
+    createdAt: new Date().toISOString(),
+  };
+
+  db.schools = [...list, school];
+  if (!Array.isArray(db.auditLogs)) db.auditLogs = [];
+  db.auditLogs.unshift({
+    id: `aud-sch-add-${Date.now()}`,
+    createdAt: new Date().toISOString(),
+    actorEmail: user.email,
+    actorRole: user.role,
+    action: 'SCHOOL_CREATE',
+    targetLabel: `${school.name} (${school.level})`,
+    detail: `Thêm trường học ${school.name} vào cấp ${school.level}.`,
+  });
+  return { school, schools: db.schools };
+}
+
+export function updateSchool(
+  db: DatabaseState,
+  schoolId: string,
+  body: Record<string, unknown>,
+  user: AuthUser,
+): { school?: SchoolInfo; schools?: SchoolInfo[]; error?: string } {
+  ensureDomainCollections(db);
+  const list = sanitizeSchoolCatalog(db.schools);
+  const idx = list.findIndex((s) => s.id === schoolId);
+  if (idx < 0) return { error: 'Không tìm thấy trường học cần cập nhật.' };
+  const prev = list[idx];
+
+  const nextName =
+    body.name !== undefined ? String(body.name || '').trim().slice(0, 120) : prev.name;
+  if (nextName.length < 2) return { error: 'Tên trường học không hợp lệ.' };
+  const rawLevel = body.level !== undefined ? String(body.level).toUpperCase() : prev.level;
+  const nextLevel: SchoolLevel =
+    rawLevel === 'TIEU_HOC' || rawLevel === 'THPT' ? rawLevel : 'THCS';
+
+  const duplicate = list.some(
+    (s) => s.id !== schoolId && s.level === nextLevel && s.name.trim().toLowerCase() === nextName.toLowerCase(),
+  );
+  if (duplicate) return { error: `Trường "${nextName}" đã tồn tại ở cấp học này.` };
+
+  const updated: SchoolInfo = {
+    ...prev,
+    name: nextName,
+    level: nextLevel,
+    district:
+      body.district !== undefined
+        ? String(body.district || '').trim().slice(0, 80) || undefined
+        : prev.district,
+    address:
+      body.address !== undefined
+        ? String(body.address || '').trim().slice(0, 160) || undefined
+        : prev.address,
+    active: body.active !== undefined ? Boolean(body.active) : prev.active,
+  };
+
+  list[idx] = updated;
+  db.schools = list;
+
+  // Cascade school rename to student profiles referencing the previous name
+  if (prev.name !== updated.name) {
+    for (const st of db.students) {
+      if (st.school && st.school.trim().toLowerCase() === prev.name.trim().toLowerCase()) {
+        st.school = updated.name;
+      }
+    }
+  }
+
+  if (!Array.isArray(db.auditLogs)) db.auditLogs = [];
+  db.auditLogs.unshift({
+    id: `aud-sch-upd-${Date.now()}`,
+    createdAt: new Date().toISOString(),
+    actorEmail: user.email,
+    actorRole: user.role,
+    action: 'SCHOOL_UPDATE',
+    targetLabel: updated.name,
+    detail: `Cập nhật trường ${updated.name} (${updated.level} · ${updated.active ? 'Hoạt động' : 'Tạm ẩn'}).`,
+  });
+
+  return { school: updated, schools: db.schools };
+}
+
+export function deleteSchool(
+  db: DatabaseState,
+  schoolId: string,
+  user: AuthUser,
+): { deleted?: boolean; schools?: SchoolInfo[]; error?: string } {
+  ensureDomainCollections(db);
+  const list = sanitizeSchoolCatalog(db.schools);
+  const existing = list.find((s) => s.id === schoolId);
+  if (!existing) return { error: 'Không tìm thấy trường học cần xóa.' };
+  const linkedCount = db.students.filter(
+    (st) => st.school && st.school.trim().toLowerCase() === existing.name.trim().toLowerCase(),
+  ).length;
+  if (linkedCount > 0) {
+    return {
+      error: `Trường "${existing.name}" đang có ${linkedCount} học sinh theo học. Vui lòng chuyển trường cho học sinh hoặc chọn Tạm ẩn thay vì xóa.`,
+    };
+  }
+  db.schools = list.filter((s) => s.id !== schoolId);
+  if (!Array.isArray(db.auditLogs)) db.auditLogs = [];
+  db.auditLogs.unshift({
+    id: `aud-sch-del-${Date.now()}`,
+    createdAt: new Date().toISOString(),
+    actorEmail: user.email,
+    actorRole: user.role,
+    action: 'SCHOOL_DELETE',
+    targetLabel: existing.name,
+    detail: `Đã xóa trường ${existing.name} (${existing.level}).`,
+  });
+  return { deleted: true, schools: db.schools };
+}
+
+// =========================================================================
+// SMART SCORE ENTRY, STRUCTURED EXAM ARCHIVE TREE & AUDIT LOGS
+// =========================================================================
+
+function appendScoreAuditLog(
+  db: DatabaseState,
+  entry: Omit<ScoreSubmissionAuditLog, 'id' | 'timestamp'>,
+): ScoreSubmissionAuditLog {
+  ensureDomainCollections(db);
+  const log: ScoreSubmissionAuditLog = {
+    id: `saud-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    timestamp: new Date().toISOString(),
+    ...entry,
+  };
+  db.scoreAuditLogs!.unshift(log);
+  if (db.scoreAuditLogs!.length > 600) {
+    db.scoreAuditLogs = db.scoreAuditLogs!.slice(0, 600);
+  }
+  return log;
+}
+
+export function recordManualScoreEntry(
+  db: DatabaseState,
+  body: Record<string, unknown>,
+  user: AuthUser,
+): { score?: ScoreRecord; auditLog?: ScoreSubmissionAuditLog; error?: string; status?: number } {
+  ensureDomainCollections(db);
+  const targetStudentId = String(body.studentId || user.linkedStudentId || '').trim();
+  const student = db.students.find((s) => s.id === targetStudentId);
+  if (!student) return { error: 'Không tìm thấy hồ sơ học sinh.', status: 404 };
+
+  const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user.role);
+  if (!isStaff) {
+    const allowedIds = new Set<string>(user.linkedStudentIds || []);
+    if (user.linkedStudentId) allowedIds.add(user.linkedStudentId);
+    if (!allowedIds.has(student.id)) {
+      return { error: 'Bạn chỉ được phép nhập điểm cho hồ sơ của chính mình.', status: 403 };
+    }
+  }
+
+  const subject = String(body.subject || '').trim().slice(0, 80);
+  if (!subject) return { error: 'Vui lòng chọn môn học.', status: 400 };
+
+  const examType = normalizeExamType(body.examType);
+  const scoreVal = Number(body.score);
+  if (!Number.isFinite(scoreVal) || scoreVal < 0 || scoreVal > 10) {
+    return { error: 'Điểm số phải nằm trong khoảng từ 0 đến 10.', status: 400 };
+  }
+  const cleanScore = Math.round(scoreVal * 100) / 100;
+  const dateStr = String(body.date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const note = String(body.note || body.aiSummary || '').trim().slice(0, 400);
+
+  const antiTamper = evaluateScoreAntiTamper({
+    student,
+    actorRole: user.role,
+    inputMethod: 'MANUAL',
+    examType,
+    score: cleanScore,
+    subject,
+    existingScores: db.scores,
+    existingArchives: db.examArchives || [],
+  });
+
+  const csvRow = buildStructuredScoreCsv([
+    {
+      studentCode: student.code,
+      studentName: student.fullName,
+      centerClass: student.centerClass,
+      subject,
+      examType,
+      score: cleanScore,
+      maxScore: 10,
+      examDate: dateStr,
+      confidence: 100,
+      weakTopics: '',
+      summary: note || 'Nhập điểm thủ công',
+    },
+  ]);
+
+  const record: ScoreRecord = {
+    id: `sc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    ownerUid: student.ownerUid || user.id,
+    studentId: student.id,
+    studentName: student.fullName,
+    centerClass: student.centerClass,
+    subject,
+    examType,
+    score: cleanScore,
+    maxScore: 10,
+    date: dateStr,
+    school: student.school,
+    source: isStaff ? 'TEACHER' : 'SELF_ENTRY',
+    verified: antiTamper.verified,
+    aiSummary: note || undefined,
+    inputMethod: 'MANUAL',
+    submittedByName: user.name,
+    submittedByRole: user.role,
+    submittedByEmail: user.email,
+    verificationStatus: antiTamper.verificationStatus,
+    verifiedBy: antiTamper.verified ? user.name : undefined,
+    verifiedAt: antiTamper.verified ? new Date().toISOString() : undefined,
+    csvRow,
+    anomalyFlags: antiTamper.anomalyFlags.length > 0 ? antiTamper.anomalyFlags : undefined,
+  };
+
+  db.scores.unshift(record);
+  const auditLog = appendScoreAuditLog(db, {
+    actorName: user.name,
+    actorRole: user.role,
+    actorEmail: user.email,
+    studentId: student.id,
+    studentName: student.fullName,
+    centerClass: student.centerClass,
+    subject,
+    examType,
+    score: cleanScore,
+    inputMethod: 'MANUAL',
+    verificationStatus: antiTamper.verificationStatus,
+    csvSnippet: csvRow.split('\n')[1] || '',
+    anomalyFlags: antiTamper.anomalyFlags.length > 0 ? antiTamper.anomalyFlags : undefined,
+    note: note || undefined,
+  });
+
+  if (!isStaff) {
+    db.notifications.unshift({
+      id: `notif-sc-${Date.now()}`,
+      title: `Học sinh tự nhập điểm (${formatExamTypeLabel(examType)} · ${subject})`,
+      body: `${student.fullName} (${student.centerClass}) vừa nhập ${cleanScore}đ môn ${subject} (Thủ công)${
+        antiTamper.anomalyFlags.length > 0 ? ` · CẢNH BÁO: ${antiTamper.anomalyFlags[0]}` : ' · Chờ GV đối chiếu.'
+      }`,
+      channel: 'APP',
+      targetRole: 'TEACHER',
+      createdAt: new Date().toISOString(),
+      read: false,
+    });
+  }
+
+  return { score: record, auditLog };
+}
+
+export function createPendingExamArchiveJob(
+  db: DatabaseState,
+  params: {
+    student: Student;
+    subjectHint: string;
+    examTypeHint: ScoreExamType;
+    imageUrl?: string;
+    imageHash?: string;
+    originalKB?: number;
+    compressedKB?: number;
+    isMonochrome?: boolean;
+    inputMethod: ScoreInputMethod;
+    examDate?: string;
+  },
+  user: AuthUser,
+): ExamArchiveItem {
+  ensureDomainCollections(db);
+  const id = `arch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const folderPath = buildArchiveFolderPath({
+    studentCode: params.student.code,
+    studentName: params.student.fullName,
+    subject: params.subjectHint || 'Chung',
+    examType: params.examTypeHint,
+    date: params.examDate,
+    archiveId: id,
+  });
+
+  const item: ExamArchiveItem = {
+    id,
+    studentId: params.student.id,
+    studentCode: params.student.code,
+    studentName: params.student.fullName,
+    centerClass: params.student.centerClass,
+    subject: params.subjectHint || 'Toán',
+    examType: params.examTypeHint,
+    folderPath,
+    imageUrl: params.imageUrl,
+    imageHash: params.imageHash,
+    originalKB: params.originalKB,
+    compressedKB: params.compressedKB,
+    isMonochrome: params.isMonochrome !== false,
+    status: 'PROCESSING',
+    verificationStatus: 'PENDING_VERIFY',
+    anomalyFlags: [],
+    inputMethod: params.inputMethod,
+    submittedByName: user.name,
+    submittedByRole: user.role,
+    submittedByEmail: user.email,
+    createdAt: new Date().toISOString(),
+  };
+
+  db.examArchives!.unshift(item);
+  if (db.examArchives!.length > 500) {
+    db.examArchives = db.examArchives!.slice(0, 500);
+  }
+  return item;
+}
+
+export function finalizeExamArchiveJob(
+  db: DatabaseState,
+  archiveId: string,
+  extracted: {
+    studentName?: string;
+    subject: string;
+    examType: ScoreExamType;
+    score: number;
+    maxScore?: number;
+    examDate?: string;
+    confidence: number;
+    summary: string;
+    weakTopics?: string[];
+    strengths?: string[];
+    improvements?: string[];
+    csvContent?: string;
+  },
+  user: AuthUser,
+): { archive?: ExamArchiveItem; score?: ScoreRecord; auditLog?: ScoreSubmissionAuditLog; error?: string } {
+  ensureDomainCollections(db);
+  const archive = db.examArchives!.find((a) => a.id === archiveId);
+  if (!archive) return { error: 'Không tìm thấy phiên phân tích bài kiểm tra.' };
+  const student = db.students.find((s) => s.id === archive.studentId);
+  if (!student) return { error: 'Không tìm thấy hồ sơ học sinh tương ứng.' };
+
+  const finalSubject = extracted.subject.trim() || archive.subject || 'Toán';
+  const finalExamType = normalizeExamType(extracted.examType || archive.examType);
+  const finalScore = Math.max(0, Math.min(10, Math.round(Number(extracted.score) * 100) / 100));
+  const finalDate =
+    extracted.examDate && /^\d{4}-\d{2}-\d{2}$/.test(extracted.examDate)
+      ? extracted.examDate
+      : new Date().toISOString().slice(0, 10);
+
+  // Re-evaluate anti-tamper against other archives (excluding self)
+  const otherArchives = (db.examArchives || []).filter((a) => a.id !== archive.id);
+  const antiTamper = evaluateScoreAntiTamper({
+    student,
+    actorRole: user.role,
+    inputMethod: archive.inputMethod,
+    examType: finalExamType,
+    score: finalScore,
+    subject: finalSubject,
+    ocrStudentName: extracted.studentName,
+    aiConfidence: extracted.confidence,
+    imageHash: archive.imageHash,
+    existingScores: db.scores,
+    existingArchives: otherArchives,
+  });
+
+  // Update structured folder path to match final AI-detected subject & exam type
+  const finalFolderPath = buildArchiveFolderPath({
+    studentCode: student.code,
+    studentName: student.fullName,
+    subject: finalSubject,
+    examType: finalExamType,
+    date: finalDate,
+    archiveId: archive.id,
+  });
+
+  const structuredCsv = buildStructuredScoreCsv([
+    {
+      studentCode: student.code,
+      studentName: student.fullName,
+      centerClass: student.centerClass,
+      subject: finalSubject,
+      examType: finalExamType,
+      score: finalScore,
+      maxScore: extracted.maxScore || 10,
+      examDate: finalDate,
+      confidence: extracted.confidence,
+      weakTopics: (extracted.weakTopics || []).join('; '),
+      summary: extracted.summary,
+    },
+  ]);
+
+  const scoreRecord: ScoreRecord = {
+    id: `sc-ai-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    ownerUid: student.ownerUid || user.id,
+    studentId: student.id,
+    studentName: student.fullName,
+    centerClass: student.centerClass,
+    subject: finalSubject,
+    examType: finalExamType,
+    score: finalScore,
+    maxScore: extracted.maxScore || 10,
+    date: finalDate,
+    school: student.school,
+    source: 'AI_SCAN',
+    verified: antiTamper.verified,
+    aiSummary: extracted.summary,
+    strengths: extracted.strengths,
+    improvements: extracted.improvements,
+    imageUrl: archive.imageUrl,
+    inputMethod: archive.inputMethod,
+    submittedByName: user.name,
+    submittedByRole: user.role,
+    submittedByEmail: user.email,
+    verificationStatus: antiTamper.verificationStatus,
+    verifiedBy: antiTamper.verified ? user.name : undefined,
+    verifiedAt: antiTamper.verified ? new Date().toISOString() : undefined,
+    archiveId: archive.id,
+    archiveFolderPath: finalFolderPath,
+    archiveImageHash: archive.imageHash,
+    csvRow: structuredCsv,
+    aiConfidence: extracted.confidence,
+    anomalyFlags: antiTamper.anomalyFlags.length > 0 ? antiTamper.anomalyFlags : undefined,
+  };
+
+  db.scores.unshift(scoreRecord);
+
+  archive.subject = finalSubject;
+  archive.examType = finalExamType;
+  archive.folderPath = finalFolderPath;
+  archive.csvContent = structuredCsv;
+  archive.extractedScore = finalScore;
+  archive.maxScore = extracted.maxScore || 10;
+  archive.examDate = finalDate;
+  archive.aiConfidence = extracted.confidence;
+  archive.aiSummary = extracted.summary;
+  archive.weakTopics = extracted.weakTopics;
+  archive.strengths = extracted.strengths;
+  archive.improvements = extracted.improvements;
+  archive.status = 'DONE';
+  archive.verificationStatus = antiTamper.verificationStatus;
+  archive.anomalyFlags = antiTamper.anomalyFlags;
+  archive.linkedScoreId = scoreRecord.id;
+  archive.completedAt = new Date().toISOString();
+
+  const auditLog = appendScoreAuditLog(db, {
+    actorName: user.name,
+    actorRole: user.role,
+    actorEmail: user.email,
+    studentId: student.id,
+    studentName: student.fullName,
+    centerClass: student.centerClass,
+    subject: finalSubject,
+    examType: finalExamType,
+    score: finalScore,
+    inputMethod: archive.inputMethod,
+    verificationStatus: antiTamper.verificationStatus,
+    folderPath: finalFolderPath,
+    csvSnippet: structuredCsv.split('\n')[1] || '',
+    anomalyFlags: antiTamper.anomalyFlags.length > 0 ? antiTamper.anomalyFlags : undefined,
+    note: `AI OCR (${extracted.confidence}%) · ${archive.originalKB || 0}KB → ${archive.compressedKB || 0}KB trắng đen`,
+  });
+
+  if (antiTamper.verificationStatus === 'FLAGGED' || !antiTamper.verified) {
+    db.notifications.unshift({
+      id: `notif-arch-${Date.now()}`,
+      title:
+        antiTamper.verificationStatus === 'FLAGGED'
+          ? `Cảnh báo đối chiếu bài chụp · ${student.fullName}`
+          : `Bài kiểm tra ảnh chụp mới chờ duyệt · ${student.centerClass}`,
+      body: `${student.fullName} nộp ảnh ${formatExamTypeLabel(finalExamType)} môn ${finalSubject}: AI đọc ${finalScore}đ (${extracted.confidence}%)${
+        antiTamper.anomalyFlags.length > 0 ? ` · ${antiTamper.anomalyFlags[0]}` : ''
+      }.`,
+      channel: 'APP',
+      targetRole: 'TEACHER',
+      createdAt: new Date().toISOString(),
+      read: false,
+    });
+  }
+
+  return { archive, score: scoreRecord, auditLog };
+}
+
+export function failExamArchiveJob(db: DatabaseState, archiveId: string, errorMessage: string): void {
+  ensureDomainCollections(db);
+  const archive = db.examArchives!.find((a) => a.id === archiveId);
+  if (!archive) return;
+  archive.status = 'FAILED';
+  archive.errorMessage = errorMessage.slice(0, 300);
+  archive.completedAt = new Date().toISOString();
+}
+
+export function commitBulkTeacherScores(
+  db: DatabaseState,
+  body: Record<string, unknown>,
+  user: AuthUser,
+): {
+  createdScores?: ScoreRecord[];
+  csvContent?: string;
+  archiveIds?: string[];
+  error?: string;
+} {
+  ensureDomainCollections(db);
+  const centerClass = String(body.centerClass || '').trim();
+  const subject = String(body.subject || '').trim().slice(0, 80);
+  if (!subject) return { error: 'Vui lòng chọn môn học.' };
+  const examType = normalizeExamType(body.examType);
+  const dateStr = String(body.date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const inputMethod: ScoreInputMethod =
+    body.inputMethod === 'BULK_PHOTO_AI' ? 'BULK_PHOTO_AI' : 'BULK_MANUAL';
+  const imageUrl =
+    typeof body.imageUrl === 'string' && body.imageUrl.trim()
+      ? sanitizeSafeUrl(body.imageUrl, true) || undefined
+      : undefined;
+  const imageHash = typeof body.imageHash === 'string' ? body.imageHash.trim().slice(0, 64) : undefined;
+  const originalKB = Number(body.originalKB) || undefined;
+  const compressedKB = Number(body.compressedKB) || undefined;
+
+  const rawEntries = Array.isArray(body.entries) ? body.entries : [];
+  if (rawEntries.length === 0) {
+    return { error: 'Danh sách điểm nhập hàng loạt đang trống.' };
+  }
+
+  const createdScores: ScoreRecord[] = [];
+  const archiveIds: string[] = [];
+  const csvRows: Parameters<typeof buildStructuredScoreCsv>[0] = [];
+
+  for (const item of rawEntries.slice(0, 120)) {
+    const rec = item as Record<string, unknown>;
+    const stId = String(rec.studentId || '').trim();
+    const student = db.students.find((s) => s.id === stId);
+    if (!student) continue;
+    const rawScore = Number(rec.score);
+    if (!Number.isFinite(rawScore) || rawScore < 0 || rawScore > 10) continue;
+    const cleanScore = Math.round(rawScore * 100) / 100;
+    const note = String(rec.note || '').trim().slice(0, 300);
+    const confidence = Number.isFinite(Number(rec.confidence)) ? Number(rec.confidence) : 100;
+
+    let folderPath: string | undefined;
+    let archiveId: string | undefined;
+    if (inputMethod === 'BULK_PHOTO_AI' && imageUrl) {
+      const archId = `arch-bulk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      folderPath = buildArchiveFolderPath({
+        studentCode: student.code,
+        studentName: student.fullName,
+        subject,
+        examType,
+        date: dateStr,
+        archiveId: archId,
+      });
+      archiveId = archId;
+    }
+
+    const rowObj = {
+      studentCode: student.code,
+      studentName: student.fullName,
+      centerClass: student.centerClass || centerClass,
+      subject,
+      examType,
+      score: cleanScore,
+      maxScore: 10,
+      examDate: dateStr,
+      confidence,
+      weakTopics: '',
+      summary: note || `GV ${user.name} nhập hàng loạt`,
+    };
+    csvRows.push(rowObj);
+    const singleCsv = buildStructuredScoreCsv([rowObj]);
+
+    const scoreRecord: ScoreRecord = {
+      id: `sc-blk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      ownerUid: student.ownerUid || user.id,
+      studentId: student.id,
+      studentName: student.fullName,
+      centerClass: student.centerClass || centerClass,
+      subject,
+      examType,
+      score: cleanScore,
+      maxScore: 10,
+      date: dateStr,
+      school: student.school,
+      source: inputMethod === 'BULK_PHOTO_AI' ? 'AI_SCAN' : 'TEACHER',
+      verified: true,
+      aiSummary: note || undefined,
+      imageUrl,
+      inputMethod,
+      submittedByName: user.name,
+      submittedByRole: user.role,
+      submittedByEmail: user.email,
+      verificationStatus: 'VERIFIED',
+      verifiedBy: user.name,
+      verifiedAt: new Date().toISOString(),
+      archiveId,
+      archiveFolderPath: folderPath,
+      archiveImageHash: imageHash,
+      csvRow: singleCsv,
+      aiConfidence: confidence,
+    };
+
+    db.scores.unshift(scoreRecord);
+    createdScores.push(scoreRecord);
+
+    if (archiveId && folderPath && imageUrl) {
+      db.examArchives!.unshift({
+        id: archiveId,
+        studentId: student.id,
+        studentCode: student.code,
+        studentName: student.fullName,
+        centerClass: student.centerClass || centerClass,
+        subject,
+        examType,
+        folderPath,
+        imageUrl,
+        imageHash,
+        originalKB,
+        compressedKB,
+        isMonochrome: true,
+        csvContent: singleCsv,
+        extractedScore: cleanScore,
+        maxScore: 10,
+        examDate: dateStr,
+        aiConfidence: confidence,
+        aiSummary: note || `GV ${user.name} quét bảng điểm hàng loạt`,
+        status: 'DONE',
+        verificationStatus: 'VERIFIED',
+        anomalyFlags: [],
+        linkedScoreId: scoreRecord.id,
+        inputMethod,
+        submittedByName: user.name,
+        submittedByRole: user.role,
+        submittedByEmail: user.email,
+        createdAt: new Date().toISOString(),
+        completedAt: new Date().toISOString(),
+        reviewedBy: user.name,
+        reviewedAt: new Date().toISOString(),
+      });
+      archiveIds.push(archiveId);
+    }
+
+    appendScoreAuditLog(db, {
+      actorName: user.name,
+      actorRole: user.role,
+      actorEmail: user.email,
+      studentId: student.id,
+      studentName: student.fullName,
+      centerClass: student.centerClass || centerClass,
+      subject,
+      examType,
+      score: cleanScore,
+      inputMethod,
+      verificationStatus: 'VERIFIED',
+      folderPath,
+      csvSnippet: singleCsv.split('\n')[1] || '',
+      note: note || `Nhập hàng loạt lớp ${centerClass || student.centerClass}`,
+    });
+  }
+
+  if (createdScores.length === 0) {
+    return { error: 'Không có dòng điểm hợp lệ (0–10) nào được lưu.' };
+  }
+
+  const fullCsv = buildStructuredScoreCsv(csvRows);
+  return { createdScores, csvContent: fullCsv, archiveIds };
+}
+
+export function verifyOrReviewExamArchive(
+  db: DatabaseState,
+  archiveId: string,
+  body: Record<string, unknown>,
+  user: AuthUser,
+): { archive?: ExamArchiveItem; score?: ScoreRecord; error?: string } {
+  ensureDomainCollections(db);
+  const archive = db.examArchives!.find((a) => a.id === archiveId);
+  if (!archive) return { error: 'Không tìm thấy hồ sơ ảnh bài kiểm tra.' };
+
+  const decisionRaw = String(body.decision || 'VERIFIED').toUpperCase();
+  const decision: ScoreVerificationStatus =
+    decisionRaw === 'REJECTED' ? 'REJECTED' : decisionRaw === 'FLAGGED' ? 'FLAGGED' : 'VERIFIED';
+
+  archive.verificationStatus = decision;
+  archive.reviewedBy = user.name;
+  archive.reviewedAt = new Date().toISOString();
+
+  const adjustedScoreRaw = body.adjustedScore !== undefined ? Number(body.adjustedScore) : NaN;
+  const hasAdjustedScore = Number.isFinite(adjustedScoreRaw) && adjustedScoreRaw >= 0 && adjustedScoreRaw <= 10;
+  if (hasAdjustedScore) {
+    archive.extractedScore = Math.round(adjustedScoreRaw * 100) / 100;
+  }
+
+  let linkedScore: ScoreRecord | undefined;
+  if (archive.linkedScoreId) {
+    linkedScore = db.scores.find((s) => s.id === archive.linkedScoreId);
+    if (linkedScore) {
+      if (hasAdjustedScore) linkedScore.score = archive.extractedScore!;
+      linkedScore.verificationStatus = decision;
+      linkedScore.verified = decision === 'VERIFIED';
+      linkedScore.verifiedBy = user.name;
+      linkedScore.verifiedAt = archive.reviewedAt;
+      if (decision === 'REJECTED') {
+        linkedScore.aiSummary = `[ĐÃ TỪ CHỐI BỞI ${user.name}] ${String(body.reviewNote || '').trim() || linkedScore.aiSummary || ''}`.trim();
+      }
+    }
+  }
+
+  if (body.promoteToLibrary === true && archive.imageUrl && !archive.promotedToLibrary) {
+    archive.promotedToLibrary = true;
+    db.teacherResources!.unshift({
+      id: `tres-arch-${Date.now().toString(36)}`,
+      title: `Đề/Bài kiểm tra ${formatExamTypeLabel(archive.examType)} ${archive.subject} (${archive.centerClass})`,
+      category: 'EXAM_PAPER',
+      subject: archive.subject,
+      centerClass: archive.centerClass,
+      description: `Lưu từ kho bài chụp của ${archive.studentName} (${archive.folderPath}).`,
+      sourceType: 'UPLOAD',
+      fileUrl: archive.imageUrl,
+      contributorTeacherId: user.linkedTeacherId,
+      contributorName: user.name,
+      contributorEmail: user.email,
+      status: 'PUBLISHED',
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  appendScoreAuditLog(db, {
+    actorName: user.name,
+    actorRole: user.role,
+    actorEmail: user.email,
+    studentId: archive.studentId,
+    studentName: archive.studentName,
+    centerClass: archive.centerClass,
+    subject: archive.subject,
+    examType: archive.examType,
+    score: archive.extractedScore ?? 0,
+    inputMethod: archive.inputMethod,
+    verificationStatus: decision,
+    folderPath: archive.folderPath,
+    note: `Đối chiếu bài kiểm tra: ${decision}${hasAdjustedScore ? ` (điều chỉnh thành ${archive.extractedScore}đ)` : ''}${
+      body.reviewNote ? ` · ${String(body.reviewNote).slice(0, 120)}` : ''
+    }`,
+  });
+
+  return { archive, score: linkedScore };
+}
+
 

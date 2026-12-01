@@ -35,6 +35,7 @@ import type {
   GmailAccessBackupSnapshot,
   NationalExam,
   RoleInviteDoc,
+  SchoolInfo,
   SiteConfig,
   Student,
   TimetableSlot,
@@ -43,6 +44,7 @@ import type {
 } from '../types';
 import { LevelVisibilityControl } from './LevelVisibilityControl';
 import { GmailAccessProvisioningPanel } from './GmailAccessProvisioningPanel';
+import { SchoolManagerPanel } from './SchoolManagerPanel';
 import { DEFAULT_LEVEL_VISIBILITY } from '../lib/gradeLevelConfig';
 import type { SnapshotDiffPreview } from '../lib/operationsEngine';
 import { ADMIN_EMAIL, ADMIN_EMAIL_SECONDARY, SUPER_ADMIN_EMAIL } from '../lib/firebase';
@@ -65,6 +67,7 @@ interface SystemConfigCmsProps {
   authPolicy: AuthPolicy;
   levelVisibility?: EducationLevelVisibilityConfig;
   workspaceStudents?: Student[];
+  workspaceSchools?: SchoolInfo[];
   workspaceFamilies?: FamilyProfile[];
   gmailAccessBackups?: GmailAccessBackupSnapshot[];
   workspaceTimetable?: TimetableSlot[];
@@ -87,6 +90,7 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
   authPolicy,
   levelVisibility,
   workspaceStudents = [],
+  workspaceSchools = [],
   workspaceFamilies = [],
   gmailAccessBackups = [],
   workspaceTimetable = [],
@@ -104,7 +108,7 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
 }) => {
   const isSuperAdmin = isSuperAdminRole(currentUser.role);
   const canManageOperationalRbac = isSuperAdmin || currentUser.role === 'ADMIN';
-  const [subTab, setSubTab] = useState<'content' | 'system' | 'rbac'>('content');
+  const [subTab, setSubTab] = useState<'content' | 'schools' | 'system' | 'rbac'>('content');
 
   // Local editable form state synced with Firestore SiteConfig
   const [form, setForm] = useState<SiteConfig>(siteConfig);
@@ -604,13 +608,14 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
         {[
           { id: 'content', label: 'Nội dung 3 giao diện & Khóa học', icon: <Sliders className="w-4 h-4" /> },
+          { id: 'schools', label: 'Danh mục Trường học (Cấp 1–2–3)', icon: <Database className="w-4 h-4" /> },
           { id: 'system', label: 'Tên miền, SEO & Thanh toán (SuperAdmin)', icon: <Globe className="w-4 h-4" /> },
           { id: 'rbac', label: 'Chính sách Định danh & Phân quyền RBAC', icon: <ShieldCheck className="w-4 h-4" /> },
         ].map((t) => (
           <button
             key={t.id}
             type="button"
-            onClick={() => setSubTab(t.id as 'content' | 'system' | 'rbac')}
+            onClick={() => setSubTab(t.id as 'content' | 'schools' | 'system' | 'rbac')}
             className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
               subTab === t.id
                 ? 'bg-blue-900 text-white'
@@ -883,6 +888,18 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* TAB 1B: SCHOOL DIRECTORY MANAGEMENT (CẤP 1 / CẤP 2 / CẤP 3) */}
+      {subTab === 'schools' && (
+        <SchoolManagerPanel
+          schools={workspaceSchools.length > 0 ? workspaceSchools : bootstrap.schools || []}
+          students={workspaceStudents}
+          onRefresh={async () => {
+            if (onRefreshWorkspace) await onRefreshWorkspace();
+          }}
+          onNotify={(msg) => setStatusMsg(msg)}
+        />
       )}
 
       {/* TAB 2: DOMAIN, SEO, PAYMENT & SYSTEM (SuperAdmin ONLY) */}

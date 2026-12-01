@@ -459,6 +459,22 @@ export interface TimetableSlot {
   note?: string;
 }
 
+export type ScoreExamType =
+  | 'MIENG'
+  | '15_PHUT'
+  | '1_TIET'
+  | 'GIUA_KY'
+  | 'CUOI_KY'
+  | 'TRAC_NGHIEM_ONLINE';
+
+export type ScoreInputMethod =
+  | 'MANUAL'
+  | 'SMART_PHOTO_AI'
+  | 'BULK_MANUAL'
+  | 'BULK_PHOTO_AI';
+
+export type ScoreVerificationStatus = 'VERIFIED' | 'PENDING_VERIFY' | 'FLAGGED' | 'REJECTED';
+
 export interface ScoreRecord {
   id: string;
   ownerUid?: string;
@@ -466,7 +482,7 @@ export interface ScoreRecord {
   studentName: string;
   centerClass: string;
   subject: string;
-  examType: '15_PHUT' | '1_TIET' | 'GIUA_KY' | 'CUOI_KY' | 'TRAC_NGHIEM_ONLINE';
+  examType: ScoreExamType;
   score: number;
   maxScore: number;
   date: string;
@@ -477,6 +493,90 @@ export interface ScoreRecord {
   strengths?: string[];
   improvements?: string[];
   imageUrl?: string;
+  inputMethod?: ScoreInputMethod;
+  submittedByName?: string;
+  submittedByRole?: UserRole;
+  submittedByEmail?: string;
+  verificationStatus?: ScoreVerificationStatus;
+  verifiedBy?: string;
+  verifiedAt?: string;
+  archiveId?: string;
+  archiveFolderPath?: string;
+  archiveImageHash?: string;
+  csvRow?: string;
+  aiConfidence?: number;
+  anomalyFlags?: string[];
+}
+
+export interface ExamArchiveItem {
+  id: string;
+  studentId: string;
+  studentCode: string;
+  studentName: string;
+  centerClass: string;
+  subject: string;
+  examType: ScoreExamType;
+  folderPath: string;
+  imageUrl?: string;
+  imageHash?: string;
+  originalKB?: number;
+  compressedKB?: number;
+  isMonochrome?: boolean;
+  csvContent?: string;
+  extractedScore?: number;
+  maxScore?: number;
+  examDate?: string;
+  aiConfidence?: number;
+  aiSummary?: string;
+  weakTopics?: string[];
+  strengths?: string[];
+  improvements?: string[];
+  status: 'QUEUED' | 'PROCESSING' | 'DONE' | 'FAILED';
+  errorMessage?: string;
+  verificationStatus: ScoreVerificationStatus;
+  anomalyFlags: string[];
+  linkedScoreId?: string;
+  inputMethod: ScoreInputMethod;
+  submittedByName: string;
+  submittedByRole: UserRole;
+  submittedByEmail?: string;
+  createdAt: string;
+  completedAt?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  promotedToLibrary?: boolean;
+}
+
+export interface ScoreSubmissionAuditLog {
+  id: string;
+  timestamp: string;
+  actorName: string;
+  actorRole: UserRole;
+  actorEmail?: string;
+  studentId: string;
+  studentName: string;
+  centerClass: string;
+  subject: string;
+  examType: ScoreExamType;
+  score: number;
+  inputMethod: ScoreInputMethod;
+  verificationStatus: ScoreVerificationStatus;
+  folderPath?: string;
+  csvSnippet?: string;
+  anomalyFlags?: string[];
+  note?: string;
+}
+
+export type SchoolLevel = 'TIEU_HOC' | 'THCS' | 'THPT';
+
+export interface SchoolInfo {
+  id: string;
+  name: string;
+  level: SchoolLevel;
+  district?: string;
+  address?: string;
+  active: boolean;
+  createdAt?: string;
 }
 
 export interface AttendanceRecord {
@@ -1016,6 +1116,7 @@ export interface DatabaseState {
   courses: CoursePackage[];
   siteConfigOverrides?: Partial<SiteConfig>;
   campuses?: CampusInfo[];
+  schools?: SchoolInfo[];
   rooms: Room[];
   teachers: Teacher[];
   teacherLeaves: TeacherLeave[];
@@ -1026,6 +1127,8 @@ export interface DatabaseState {
   timetable: TimetableSlot[];
   timetableSpecialBlocks?: TimetableSpecialBlock[];
   scores: ScoreRecord[];
+  examArchives?: ExamArchiveItem[];
+  scoreAuditLogs?: ScoreSubmissionAuditLog[];
   attendance: AttendanceRecord[];
   tuition: TuitionRecord[];
   expenses: ExpenseRecord[];

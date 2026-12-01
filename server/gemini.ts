@@ -422,3 +422,221 @@ export async function smartExtractWithGemini(
   return Array.isArray(parsed) ? (parsed as Record<string, unknown>[]).slice(0, 150) : [];
 }
 
+export interface ExtractedSmartExamPaper {
+  studentName: string;
+  schoolClass: string;
+  school: string;
+  subject: string;
+  examType: 'MIENG' | '15_PHUT' | '1_TIET' | 'GIUA_KY' | 'CUOI_KY';
+  score: number;
+  maxScore: number;
+  examDate: string;
+  confidence: number;
+  summary: string;
+  weakTopics: string[];
+  strengths: string[];
+  improvements: string[];
+  csvContent: string;
+}
+
+export async function extractStudentExamPaperToCsv(
+  base64Data: string,
+  mimeType: string,
+  context?: {
+    expectedStudentName?: string;
+    expectedClass?: string;
+    hintSubject?: string;
+    hintExamType?: string;
+  },
+  aiOverride?: GoogleGenAI,
+): Promise<ExtractedSmartExamPaper> {
+  const ai = aiOverride || getClient();
+  const safeMedia = validateAiMediaPayload(base64Data, mimeType);
+
+  const hintLines: string[] = [];
+  if (context?.expectedStudentName) hintLines.push(`Hồ sơ học sinh nộp bài: ${context.expectedStudentName}`);
+  if (context?.expectedClass) hintLines.push(`Lớp: ${context.expectedClass}`);
+  if (context?.hintSubject) hintLines.push(`Môn học gợi ý (nếu chữ mờ): ${context.hintSubject}`);
+  if (context?.hintExamType) hintLines.push(`Loại kiểm tra gợi ý: ${context.hintExamType}`);
+
+  const response = await ai.models.generateContent({
+    model: 'gemini-4-hydrogen',
+    contents: {
+      parts: [
+        {
+          inlineData: {
+            mimeType: safeMedia.mimeType,
+            data: safeMedia.data,
+          },
+        },
+        {
+          text:
+            'Bạn là hệ thống OCR học vụ tại Trung Tâm Nhân Trí. Ảnh đầu vào là ảnh chụp bài kiểm tra/thi bằng điện thoại (đã nén trắng đen tối ưu đọc chữ). ' +
+            'Hãy đọc chính xác chữ viết tay, điểm chấm, lời phê giáo viên và trích xuất trung thực (KHÔNG tự bịa nếu trên giấy ghi tên khác hồ sơ):\n' +
+            '- studentName: đúng họ tên ghi trên bài kiểm tra.\n' +
+            '- schoolClass, school: lớp và trường nếu có.\n' +
+            '- subject: tên môn học chuẩn tiếng Việt (Toán, Ngữ Văn, Tiếng Anh, Vật Lý, Hóa Học, Sinh Học, KHTN, Lịch Sử, Địa Lý, Tin Học...).\n' +
+            '- examType: một trong MIENG, 15_PHUT, 1_TIET, GIUA_KY, CUOI_KY.\n' +
+            '- score: điểm số thực tế (thang 10, số thập phân VD 8.5).\n' +
+            '- maxScore: mặc định 10.\n' +
+            '- examDate: ngày kiểm tra định dạng YYYY-MM-DD nếu đọc được, nếu không để rỗng.\n' +
+            '- confidence: độ tin cậy nhận diện từ 0 đến 100.\n' +
+            '- weakTopics: 1-3 chuyên đề/dạng bài học sinh còn sai hoặc yếu.\n' +
+            '- summary, strengths, improvements: nhận xét ngắn gọn bằng tiếng Việt.\n' +
+            '- csvContent: 2 dòng CSV chuẩn (dòng 1 header: student_name,subject,exam_type,score,max_score,exam_date,confidence,weak_topics; dòng 2 giá trị).\n' +
+            (hintLines.length > 0 ? `\nNgữ cảnh tham chiếu:\n${hintLines.join('\n')}` : ''),
+        },
+      ],
+    },
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          studentName: { type: Type.STRING },
+          schoolClass: { type: Type.STRING },
+          school: { type: Type.STRING },
+          subject: { type: Type.STRING },
+          examType: { type: Type.STRING },
+          score: { type: Type.NUMBER },
+          maxScore: { type: Type.NUMBER },
+          examDate: { type: Type.STRING },
+          confidence: { type: Type.NUMBER },
+          summary: { type: Type.STRING },
+          weakTopics: { type: Type.ARRAY, items: { type: Type.STRING } },
+          strengths: { type: Type.ARRAY, items: { type: Type.STRING } },
+          improvements: { type: Type.ARRAY, items: { type: Type.STRING } },
+          csvContent: { type: Type.STRING },
+        },
+        required: ['studentName', 'subject', 'examType', 'score', 'confidence', 'summary'],
+      },
+    },
+  });
+
+  const parsed = parseGeminiJsonSafely<Partial<ExtractedSmartExamPaper>>(response.text, {});
+  const validTypes = ['MIENG', '15_PHUT', '1_TIET', 'GIUA_KY', 'CUOI_KY'] as const;
+  const rawType = String(parsed.examType || context?.hintExamType || '15_PHUT').toUpperCase();
+  const examType = (validTypes.includes(rawType as (typeof validTypes)[number]) ? rawType : '15_PHUT') as ExtractedSmartExamPaper['examType'];
+  const scoreVal = Number(parsed.score);
+  const clampedScore = Number.isFinite(scoreVal) ? Math.max(0, Math.min(10, Math.round(scoreVal * 100) / 100)) : 0;
+  const confVal = Number(parsed.confidence);
+  const confidence = Number.isFinite(confVal) ? Math.max(0, Math.min(100, Math.round(confVal))) : 75;
+
+  return {
+    studentName: String(parsed.studentName || '').trim() || 'Chưa rõ tên học sinh',
+    schoolClass: String(parsed.schoolClass || '').trim(),
+    school: String(parsed.school || '').trim(),
+    subject: String(parsed.subject || context?.hintSubject || 'Toán').trim(),
+    examType,
+    score: clampedScore,
+    maxScore: Number.isFinite(Number(parsed.maxScore)) && Number(parsed.maxScore) > 0 ? Number(parsed.maxScore) : 10,
+    examDate: String(parsed.examDate || '').trim(),
+    confidence,
+    summary: String(parsed.summary || 'Đã hoàn tất phân tích bài kiểm tra bằng AI.').trim(),
+    weakTopics: Array.isArray(parsed.weakTopics) ? parsed.weakTopics.map((x) => String(x).trim()).filter(Boolean).slice(0, 5) : [],
+    strengths: Array.isArray(parsed.strengths) ? parsed.strengths.map((x) => String(x).trim()).filter(Boolean).slice(0, 4) : [],
+    improvements: Array.isArray(parsed.improvements) ? parsed.improvements.map((x) => String(x).trim()).filter(Boolean).slice(0, 4) : [],
+    csvContent: String(parsed.csvContent || '').trim(),
+  };
+}
+
+export interface ExtractedBulkScoreRow {
+  studentCode?: string;
+  studentName: string;
+  score: number;
+  note?: string;
+  confidence: number;
+}
+
+export async function extractClassBulkScoresToCsv(
+  base64Data: string,
+  mimeType: string,
+  context: {
+    centerClass: string;
+    subject: string;
+    examType: string;
+    roster: Array<{ code: string; fullName: string }>;
+  },
+  aiOverride?: GoogleGenAI,
+): Promise<{ rows: ExtractedBulkScoreRow[]; csvContent: string }> {
+  const ai = aiOverride || getClient();
+  const safeMedia = validateAiMediaPayload(base64Data, mimeType);
+  const rosterText = context.roster
+    .slice(0, 60)
+    .map((s) => `${s.code}: ${s.fullName}`)
+    .join('\n');
+
+  const response = await ai.models.generateContent({
+    model: 'gemini-4-hydrogen',
+    contents: {
+      parts: [
+        {
+          inlineData: {
+            mimeType: safeMedia.mimeType,
+            data: safeMedia.data,
+          },
+        },
+        {
+          text:
+            `Bạn là hệ thống OCR nhập điểm hàng loạt cho Giáo viên Bộ môn Trung Tâm Nhân Trí.\n` +
+            `Ảnh chụp là bảng điểm lớp hoặc bài kiểm tra môn ${context.subject} (${context.examType}) của lớp ${context.centerClass}.\n` +
+            `Hãy đọc tất cả học sinh có điểm trong ảnh và đối chiếu ưu tiên theo danh sách lớp dưới đây (giữ đúng điểm số trên ảnh, thang 0–10):\n` +
+            `${rosterText}\n\n` +
+            `Trả về JSON gồm mảng rows (studentCode, studentName, score, note, confidence 0-100) và chuỗi csvContent chuẩn CSV.`,
+        },
+      ],
+    },
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          rows: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                studentCode: { type: Type.STRING },
+                studentName: { type: Type.STRING },
+                score: { type: Type.NUMBER },
+                note: { type: Type.STRING },
+                confidence: { type: Type.NUMBER },
+              },
+              required: ['studentName', 'score'],
+            },
+          },
+          csvContent: { type: Type.STRING },
+        },
+        required: ['rows'],
+      },
+    },
+  });
+
+  const parsed = parseGeminiJsonSafely<{ rows?: ExtractedBulkScoreRow[]; csvContent?: string }>(
+    response.text,
+    { rows: [], csvContent: '' },
+  );
+  const rows = Array.isArray(parsed.rows)
+    ? parsed.rows
+        .filter((r) => r && String(r.studentName || '').trim().length > 0)
+        .map((r) => ({
+          studentCode: r.studentCode ? String(r.studentCode).trim() : undefined,
+          studentName: String(r.studentName || '').trim(),
+          score: Number.isFinite(Number(r.score))
+            ? Math.max(0, Math.min(10, Math.round(Number(r.score) * 100) / 100))
+            : 0,
+          note: r.note ? String(r.note).trim().slice(0, 200) : '',
+          confidence: Number.isFinite(Number(r.confidence))
+            ? Math.max(0, Math.min(100, Math.round(Number(r.confidence))))
+            : 85,
+        }))
+        .slice(0, 80)
+    : [];
+
+  return {
+    rows,
+    csvContent: String(parsed.csvContent || '').trim(),
+  };
+}
+
+

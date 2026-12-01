@@ -1271,6 +1271,7 @@ export default function App() {
                     authPolicy={activeAuthPolicy}
                     levelVisibility={activeLevelVisibility}
                     workspaceStudents={workspace.students}
+                    workspaceSchools={workspace.schools || bootstrap.schools || []}
                     workspaceFamilies={workspace.families}
                     gmailAccessBackups={workspace.gmailAccessBackups || []}
                     workspaceTimetable={workspace.timetable}

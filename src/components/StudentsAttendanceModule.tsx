@@ -48,6 +48,7 @@ import { UniversalSmartImportModal } from './UniversalSmartImportModal';
 import { QrAttendanceScannerModal, StudentQrCardModal } from './StudentQrHub';
 import { CustomPrintTemplateStudio } from './CustomPrintTemplateStudio';
 import { InlineErrorAlert } from './ContextualReloginBanner';
+import { SchoolSelectField } from './SchoolSelectField';
 import { SafeDeleteConfirmModal } from './SafeDeleteConfirmModal';
 import type { CrossNavIntent, QuickDrawerTarget } from './EntityQuickDrawer';
 
@@ -930,11 +931,12 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
             </div>
             <div>
               <label className="block text-[11px] font-bold text-slate-600 mb-1">Trường học chính khóa</label>
-              <input
-                placeholder="VD: THCS Lý Thường Kiệt"
+              <SchoolSelectField
                 value={newStudent.school}
-                onChange={(e) => setNewStudent({ ...newStudent, school: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+                grade={Number((newStudent.centerClass.match(/(\d{1,2})/) || [])[1]) || 7}
+                schools={workspace.schools}
+                onChange={(school) => setNewStudent({ ...newStudent, school })}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-blue-900"
               />
             </div>
 

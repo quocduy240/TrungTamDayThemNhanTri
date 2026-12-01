@@ -34,6 +34,7 @@ import { normalizeLookupKey, type WorkspaceIndexes } from '../lib/workspaceInteg
 import { InlineErrorAlert } from './ContextualReloginBanner';
 import { SubjectChecklistPicker } from './SubjectChecklistPicker';
 import { TeacherCapabilityMatrixEditor } from './TeacherCapabilityMatrixEditor';
+import { SchoolSelectField } from './SchoolSelectField';
 
 export type QuickDrawerTarget =
   | { type: 'STUDENT'; id: string }
@@ -443,12 +444,13 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Trường học</label>
-                  <input
-                    type="text"
+                  <SchoolSelectField
                     disabled={!canEdit}
                     value={stForm.school}
-                    onChange={(e) => setStForm({ ...stForm, school: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
+                    grade={stForm.grade}
+                    schools={workspace.schools}
+                    onChange={(school) => setStForm({ ...stForm, school })}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
                   />
                 </div>
                 <div>

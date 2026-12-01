@@ -13,6 +13,7 @@ import type {
   CoursePackage,
   EditorialArticle,
   EducationLevelVisibilityConfig,
+  ExamArchiveItem,
   ExpenseRecord,
   FamilyProfile,
   FanpagePost,
@@ -28,7 +29,9 @@ import type {
   ReminderDispatchLog,
   ReusableContentBlock,
   Room,
+  SchoolInfo,
   ScoreRecord,
+  ScoreSubmissionAuditLog,
   SiteConfig,
   SocialActivityPost,
   SocialChannelConfig,
@@ -314,6 +317,7 @@ export interface BootstrapPayload {
   subjectCatalog?: string[];
   siteConfigOverrides?: Partial<SiteConfig>;
   campuses?: CampusInfo[];
+  schools?: SchoolInfo[];
   communityPosts?: CommunityPost[];
   teacherResources?: TeacherResourceContribution[];
 }
@@ -321,11 +325,14 @@ export interface BootstrapPayload {
 export interface WorkspacePayload {
   user: AuthUser;
   campuses?: CampusInfo[];
+  schools?: SchoolInfo[];
   rooms: Room[];
   teachers: Teacher[];
   teacherLeaves: TeacherLeave[];
   families: FamilyProfile[];
   students: Student[];
+  examArchives?: ExamArchiveItem[];
+  scoreAuditLogs?: ScoreSubmissionAuditLog[];
   archivedStudents?: ArchivedStudentRecord[];
   archivedTeachers?: ArchivedTeacherRecord[];
   timetable: TimetableSlot[];
