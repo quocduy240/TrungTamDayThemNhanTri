@@ -129,12 +129,16 @@ import {
   createTeacherResource,
   deleteCampus,
   deleteCommunityPost,
+  deleteD1RoleInvite,
   deletePedagogicalNote,
   deleteSchool,
   deleteTeacherResource,
   ensureDomainCollections,
   failExamArchiveJob,
   finalizeExamArchiveJob,
+  findD1RegisteredUser,
+  findD1RoleInvite,
+  isD1RegisteredUserBlocked,
   likeCommunityPost,
   moderateCommunityComment,
   moderateCommunityPost,
@@ -146,7 +150,10 @@ import {
   restoreGmailAccessBackup,
   updateCampus,
   updateCommunityModerationConfig,
+  updateD1RegisteredUser,
   updateSchool,
+  upsertD1RegisteredUserOnLogin,
+  upsertD1RoleInvite,
   verifyOrReviewExamArchive,
   type BulkMergeOperationInput,
 } from '../src/lib/domainMutations.ts';
@@ -267,7 +274,7 @@ interface R2Bucket {
 
 interface KVNamespace {
   get(key: string): Promise<string | null>;
-  put(key: string, value: string): Promise<void>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
 }
 
 interface AssetsFetcher {
@@ -438,14 +445,83 @@ const workerRateLimiter = new SlidingWindowRateLimiter(600);
 
 const SECURITY_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'SAMEORIGIN',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'Content-Security-Policy': [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com https://www.gstatic.com",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "img-src 'self' data: blob: https: http:",
+    "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://apis.google.com",
+    "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://www.youtube.com https://www.youtube-nocookie.com https://drive.google.com",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "frame-ancestors 'self'",
+  ].join('; '),
 };
 
 function isWorkerRateLimited(req: Request, key: string, maxRequests: number, windowMs: number): boolean {
   const ip = req.headers.get('CF-Connecting-IP') || req.headers.get('X-Forwarded-For') || 'edge';
   return workerRateLimiter.isLimited(ip, key, maxRequests, windowMs);
+}
+
+async function isWorkerRateLimitedDistributed(
+  req: Request,
+  env: WorkerEnv,
+  key: string,
+  maxRequests: number,
+  windowMs: number,
+): Promise<boolean> {
+  if (isWorkerRateLimited(req, key, maxRequests, windowMs)) {
+    return true;
+  }
+  if (!env.NHANTRI_KV) return false;
+  try {
+    const ip = (req.headers.get('CF-Connecting-IP') || req.headers.get('X-Forwarded-For') || 'edge')
+      .split(',')[0]
+      .trim()
+      .slice(0, 64);
+    const bucket = Math.floor(Date.now() / Math.max(windowMs, 60_000));
+    const kvKey = `rl:${key}:${ip}:${bucket}`;
+    const raw = await env.NHANTRI_KV.get(kvKey);
+    const count = Number(raw || 0);
+    if (count >= maxRequests) return true;
+    const ttlSeconds = Math.max(60, Math.ceil(windowMs / 1000) + 15);
+    await env.NHANTRI_KV.put(kvKey, String(count + 1), { expirationTtl: ttlSeconds });
+  } catch {
+    // Non-blocking fallback to isolate rate limiter
+  }
+  return false;
+}
+
+function verifyMutationOrigin(request: Request, pathname: string): Response | null {
+  const method = request.method.toUpperCase();
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) return null;
+  if (pathname === '/api/v1/payments/bank-webhook') return null;
+
+  const origin = request.headers.get('Origin');
+  if (!origin) return null;
+  try {
+    const originUrl = new URL(origin);
+    const reqUrl = new URL(request.url);
+    const host = originUrl.hostname.toLowerCase();
+    const allowed =
+      originUrl.host === reqUrl.host ||
+      host === 'daythemnhantri.com' ||
+      host === 'www.daythemnhantri.com' ||
+      host.endsWith('.workers.dev') ||
+      host === 'localhost' ||
+      host === '127.0.0.1';
+    if (!allowed) {
+      return json({ error: 'Yêu cầu thay đổi dữ liệu không đến từ tên miền hợp lệ.' }, 403);
+    }
+  } catch {
+    return json({ error: 'Header Origin không hợp lệ.' }, 403);
+  }
+  return null;
 }
 
 function getAllowedStudentIds(user: AuthUser | null): string[] {
@@ -1027,6 +1103,19 @@ export async function handleApiRequest(
   const url = new URL(request.url);
   const pathname = url.pathname;
   const method = request.method.toUpperCase();
+
+  const originDenied = verifyMutationOrigin(request, pathname);
+  if (originDenied) return originDenied;
+
+  if (pathname.startsWith('/api/v1/ai/') && method === 'POST') {
+    if (await isWorkerRateLimitedDistributed(request, env, 'ai-edge', 30, 5 * 60_000)) {
+      return json(
+        { error: 'Bạn đang gửi quá nhiều yêu cầu AI liên tiếp. Vui lòng chờ vài phút rồi thử lại.' },
+        429,
+      );
+    }
+  }
+
   const user = await getRequestUser(request, env);
 
   const requireRole = (roles?: UserRole[]): Response | null => {
@@ -1421,7 +1510,7 @@ export async function handleApiRequest(
   }
 
   if (method === 'POST' && pathname === '/api/v1/auth/admin-login') {
-    if (isWorkerRateLimited(request, 'admin-login', 8, 10 * 60_000)) {
+    if (await isWorkerRateLimitedDistributed(request, env, 'admin-login', 8, 10 * 60_000)) {
       return json({ error: 'Bạn đã thử mật khẩu quản trị quá nhiều lần. Vui lòng thử lại sau 10 phút.' }, 429);
     }
     const db = await loadState(env);
@@ -1467,7 +1556,7 @@ export async function handleApiRequest(
   }
 
   if (method === 'POST' && pathname === '/api/v1/auth/admin-claim') {
-    if (isWorkerRateLimited(request, 'admin-claim', 6, 15 * 60_000)) {
+    if (await isWorkerRateLimitedDistributed(request, env, 'admin-claim', 6, 15 * 60_000)) {
       return json({ error: 'Thử quá nhiều lần. Vui lòng thử lại sau 15 phút.' }, 429);
     }
     if (env.ADMIN_PASSCODE?.trim()) {
@@ -1531,6 +1620,28 @@ export async function handleApiRequest(
     const portalIntent = String(body.portalIntent || 'AUTO').toUpperCase();
     const requestedStudentId = typeof body.studentId === 'string' ? body.studentId.trim() : '';
 
+    if (isD1RegisteredUserBlocked(db, fb.localId, email, SUPER_ADMIN_EMAIL)) {
+      return json(
+        {
+          error: `Tài khoản Gmail ${email} hiện đang bị tạm khóa bởi Quản trị viên. Vui lòng liên hệ Cô Tâm (0947 376 444).`,
+        },
+        403,
+      );
+    }
+
+    const recordLoginProfile = (u: AuthUser) => {
+      upsertD1RegisteredUserOnLogin(db, {
+        uid: fb.localId,
+        email,
+        displayName: u.name || fb.displayName || email.split('@')[0],
+        photoURL: fb.photoUrl,
+        role: u.role,
+        linkedStudentId: u.linkedStudentId,
+        linkedStudentIds: u.linkedStudentIds,
+        linkedTeacherId: u.linkedTeacherId,
+      });
+    };
+
     if (email === SUPER_ADMIN_EMAIL || isBootstrappedAdminEmail(email)) {
       const role: UserRole = email === SUPER_ADMIN_EMAIL ? 'SUPER_ADMIN' : 'ADMIN';
       const staffUser: AuthUser = {
@@ -1542,22 +1653,66 @@ export async function handleApiRequest(
         authProvider: 'GOOGLE_FIREBASE',
         loginChannel: 'STAFF_GMAIL',
       };
+      recordLoginProfile(staffUser);
+      await saveState(env, db);
+      const token = await signToken(staffUser, env);
+      return json({ token, user: staffUser });
+    }
+
+    const registeredProfile = findD1RegisteredUser(db, fb.localId, email);
+    const invitedRoleDoc = findD1RoleInvite(db, email);
+
+    const staffInvitedRole =
+      registeredProfile && (registeredProfile.role === 'ADMIN' || registeredProfile.role === 'MANAGER')
+        ? registeredProfile.role
+        : invitedRoleDoc && (invitedRoleDoc.role === 'ADMIN' || invitedRoleDoc.role === 'MANAGER')
+          ? invitedRoleDoc.role
+          : null;
+
+    if (staffInvitedRole && portalIntent !== 'PARENT' && portalIntent !== 'STUDENT') {
+      const staffUser: AuthUser = {
+        id: fb.localId,
+        name: invitedRoleDoc?.displayName || registeredProfile?.displayName || fb.displayName || email.split('@')[0],
+        email,
+        photoURL: fb.photoUrl,
+        role: staffInvitedRole,
+        authProvider: 'GOOGLE_FIREBASE',
+        loginChannel: 'STAFF_GMAIL',
+      };
+      recordLoginProfile(staffUser);
+      await saveState(env, db);
       const token = await signToken(staffUser, env);
       return json({ token, user: staffUser });
     }
 
     const teacherMatch = db.teachers.find((t) => t.email && t.email.toLowerCase() === email);
-    if (teacherMatch && portalIntent !== 'PARENT' && portalIntent !== 'STUDENT') {
+    const teacherByInvite =
+      !teacherMatch &&
+      (registeredProfile?.role === 'TEACHER' || invitedRoleDoc?.role === 'TEACHER')
+        ? db.teachers.find(
+            (t) =>
+              t.id === (registeredProfile?.linkedTeacherId || invitedRoleDoc?.linkedTeacherId),
+          )
+        : undefined;
+
+    if (
+      (teacherMatch || teacherByInvite || registeredProfile?.role === 'TEACHER' || invitedRoleDoc?.role === 'TEACHER') &&
+      portalIntent !== 'PARENT' &&
+      portalIntent !== 'STUDENT'
+    ) {
+      const matchedTeacher = teacherMatch || teacherByInvite;
       const teacherUser: AuthUser = {
         id: fb.localId,
-        name: teacherMatch.name,
+        name: matchedTeacher?.name || invitedRoleDoc?.displayName || fb.displayName || email.split('@')[0],
         email,
         photoURL: fb.photoUrl,
         role: 'TEACHER',
-        linkedTeacherId: teacherMatch.id,
+        linkedTeacherId: matchedTeacher?.id || registeredProfile?.linkedTeacherId || invitedRoleDoc?.linkedTeacherId,
         authProvider: 'GOOGLE_FIREBASE',
         loginChannel: 'STAFF_GMAIL',
       };
+      recordLoginProfile(teacherUser);
+      await saveState(env, db);
       const token = await signToken(teacherUser, env);
       return json({ token, user: teacherUser });
     }
@@ -1604,6 +1759,7 @@ export async function handleApiRequest(
         targetLabel: `${parentUser.name} (${parentMatches.length} học sinh)`,
         detail: 'Phụ huynh đăng nhập bằng Gmail đã đăng ký.',
       });
+      recordLoginProfile(parentUser);
       await saveState(env, db);
       const token = await signToken(parentUser, env);
       return json({ token, user: parentUser });
@@ -1641,6 +1797,7 @@ export async function handleApiRequest(
           targetLabel: `${studentMatch.fullName} (${studentMatch.centerClass})`,
           detail: `Học sinh vào lớp bằng Gmail cá nhân (Lớp ${studentMatch.grade}).`,
         });
+        recordLoginProfile(studentUser);
         await saveState(env, db);
         const token = await signToken(studentUser, env);
         return json({ token, user: studentUser });
@@ -1684,6 +1841,7 @@ export async function handleApiRequest(
           targetLabel: `${chosen.fullName} (${chosen.centerClass})`,
           detail: 'Học sinh vào lớp thông qua Gmail Phụ huynh đã đăng ký.',
         });
+        recordLoginProfile(studentUser);
         await saveState(env, db);
         const token = await signToken(studentUser, env);
         return json({ token, user: studentUser });
@@ -1706,6 +1864,8 @@ export async function handleApiRequest(
         authProvider: 'GOOGLE_FIREBASE',
         loginChannel: 'PARENT_GMAIL',
       };
+      recordLoginProfile(parentUser);
+      await saveState(env, db);
       const token = await signToken(parentUser, env);
       return json({ token, user: parentUser });
     }
@@ -1722,19 +1882,29 @@ export async function handleApiRequest(
         authProvider: 'GOOGLE_FIREBASE',
         loginChannel: 'STUDENT_GMAIL',
       };
+      recordLoginProfile(studentUser);
+      await saveState(env, db);
       const token = await signToken(studentUser, env);
       return json({ token, user: studentUser });
     }
 
+    const fallbackRole: UserRole =
+      registeredProfile?.role || invitedRoleDoc?.role || 'STUDENT';
+    const fallbackLinkedStudentId =
+      registeredProfile?.linkedStudentId || invitedRoleDoc?.linkedStudentId;
     const bridgedUser: AuthUser = {
       id: fb.localId,
-      name: fb.displayName || email.split('@')[0],
+      name: invitedRoleDoc?.displayName || registeredProfile?.displayName || fb.displayName || email.split('@')[0],
       email,
       photoURL: fb.photoUrl,
-      role: 'STUDENT',
+      role: fallbackRole,
+      linkedStudentId: fallbackLinkedStudentId,
+      linkedStudentIds: fallbackLinkedStudentId ? [fallbackLinkedStudentId] : undefined,
       authProvider: 'GOOGLE_FIREBASE',
-      loginChannel: 'STUDENT_GMAIL',
+      loginChannel: fallbackRole === 'PARENT' ? 'PARENT_GMAIL' : 'STUDENT_GMAIL',
     };
+    recordLoginProfile(bridgedUser);
+    await saveState(env, db);
     const token = await signToken(bridgedUser, env);
     return json({ token, user: bridgedUser });
   }
@@ -5564,6 +5734,94 @@ export async function handleApiRequest(
     return json({ report: auditDatabaseHealth(db) });
   }
 
+  // CLOUDFLARE D1-BACKED GMAIL RBAC DIRECTORY
+  if (method === 'GET' && pathname === '/api/v1/rbac/directory') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    ensureDomainCollections(db);
+    return json({
+      users: db.registeredUsers || [],
+      invites: db.roleInvites || [],
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/rbac/invites') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const body = await readJson<Record<string, unknown>>();
+    const isSuper = user!.role === 'SUPER_ADMIN';
+    const result = upsertD1RoleInvite(db, body, user!, isSuper);
+    if (result.error) return json({ error: result.error }, 400);
+    appendAuditLog(db, {
+      actorEmail: user!.email,
+      actorRole: user!.role,
+      action: 'RBAC_INVITE_UPSERT',
+      targetLabel: `${result.invite!.email} (${result.invite!.role})`,
+      detail: 'Cấp/cập nhật lời mời phân quyền Gmail trên CSDL D1.',
+    });
+    await saveState(env, db);
+    return json({
+      invite: result.invite,
+      users: db.registeredUsers || [],
+      invites: db.roleInvites || [],
+    });
+  }
+
+  const delRbacInviteMatch = pathname.match(/^\/api\/v1\/rbac\/invites\/([^/]+)$/);
+  if (method === 'DELETE' && delRbacInviteMatch) {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const isSuper = user!.role === 'SUPER_ADMIN';
+    const result = deleteD1RoleInvite(db, decodeURIComponent(delRbacInviteMatch[1]), isSuper);
+    if (result.error) return json({ error: result.error }, 400);
+    appendAuditLog(db, {
+      actorEmail: user!.email,
+      actorRole: user!.role,
+      action: 'RBAC_INVITE_DELETE',
+      targetLabel: result.email || '',
+      detail: 'Thu hồi lời mời phân quyền Gmail trên CSDL D1.',
+    });
+    await saveState(env, db);
+    return json({
+      deleted: true,
+      users: db.registeredUsers || [],
+      invites: db.roleInvites || [],
+    });
+  }
+
+  const patchRbacUserMatch = pathname.match(/^\/api\/v1\/rbac\/users\/([^/]+)$/);
+  if (method === 'PATCH' && patchRbacUserMatch) {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const body = await readJson<Record<string, unknown>>();
+    const isSuper = user!.role === 'SUPER_ADMIN';
+    const result = updateD1RegisteredUser(
+      db,
+      decodeURIComponent(patchRbacUserMatch[1]),
+      body,
+      isSuper,
+      SUPER_ADMIN_EMAIL,
+    );
+    if (result.error) return json({ error: result.error }, result.status || 400);
+    appendAuditLog(db, {
+      actorEmail: user!.email,
+      actorRole: user!.role,
+      action: 'RBAC_USER_UPDATE',
+      targetLabel: `${result.user!.email} (${result.user!.role})`,
+      detail: `Cập nhật tài khoản Gmail (active=${result.user!.active}).`,
+    });
+    await saveState(env, db);
+    return json({
+      user: result.user,
+      users: db.registeredUsers || [],
+      invites: db.roleInvites || [],
+    });
+  }
+
   if (method === 'GET' && pathname === '/api/v1/system/diagnostics') {
     const denied = requireRole(['ADMIN']);
     if (denied) return denied;
@@ -5577,6 +5835,7 @@ export async function handleApiRequest(
         d1GdptSummariesCount = 0;
       }
     }
+    const geminiKey = (env.GEMINI_API_KEY || '').trim();
     return json({
       runtime: 'CLOUDFLARE_WORKERS',
       stateVersion: db.stateVersion || 1,
@@ -5595,6 +5854,14 @@ export async function handleApiRequest(
         scores: db.scores.length,
         tuition: db.tuition.length,
         auditLogs: (db.auditLogs || []).length,
+      },
+      security: {
+        sessionSecretConfigured: Boolean(env.SESSION_SECRET?.trim()),
+        geminiConfigured: Boolean(geminiKey && geminiKey !== 'MY_GEMINI_API_KEY'),
+        adminPasscodeConfigured: Boolean(env.ADMIN_PASSCODE?.trim() || db.adminPasscodeHash),
+        bankWebhookConfigured: Boolean(env.BANK_WEBHOOK_SECRET?.trim()),
+        productionMode: Boolean(db.productionMode),
+        firestoreDecoupled: true,
       },
       timestamp: new Date().toISOString(),
     });
@@ -5625,6 +5892,22 @@ export async function handleApiRequest(
           400,
         );
       }
+
+      // Automatic pre-restore safety snapshot to Cloudflare R2 before overwriting D1 + KV
+      let preRestoreBackupKey: string | undefined;
+      if (env.MEDIA_BUCKET) {
+        try {
+          const safetySnapshot = await buildDatabaseSnapshotPackage(db);
+          const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+          preRestoreBackupKey = `backups/pre-restore-${stamp}.json`;
+          await env.MEDIA_BUCKET.put(preRestoreBackupKey, JSON.stringify(safetySnapshot), {
+            httpMetadata: { contentType: 'application/json; charset=utf-8' },
+          });
+        } catch {
+          preRestoreBackupKey = undefined;
+        }
+      }
+
       if (!Array.isArray(parsedData.auditLogs)) parsedData.auditLogs = [];
       parsedData.auditLogs.unshift({
         id: `aud-${Date.now()}`,
@@ -5633,10 +5916,12 @@ export async function handleApiRequest(
         actorRole: user!.role,
         action: 'DATABASE_SNAPSHOT_RESTORED',
         targetLabel: `v${preview.incomingStateVersion} (${preview.exportedAt.slice(0, 16)})`,
-        detail: `Khôi phục toàn bộ CSDL từ bản sao lưu SHA-256 (${preview.checksumSha256.slice(0, 12)}...).`,
+        detail: `Khôi phục toàn bộ CSDL từ bản sao lưu SHA-256 (${preview.checksumSha256.slice(0, 12)}...)${
+          preRestoreBackupKey ? ` · Đã chụp bản an toàn R2: ${preRestoreBackupKey}` : ''
+        }.`,
       });
       const nextVersion = await saveState(env, parsedData);
-      return json({ restored: true, preview, stateVersion: nextVersion });
+      return json({ restored: true, preview, stateVersion: nextVersion, preRestoreBackupKey });
     } catch (err) {
       return json({ error: err instanceof Error ? err.message : 'Tệp sao lưu không hợp lệ.' }, 400);
     }

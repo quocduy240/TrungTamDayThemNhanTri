@@ -12,6 +12,7 @@ import type {
   GmailAccessBackupEntry,
   GmailAccessBackupSnapshot,
   PedagogicalNoteType,
+  RoleInviteDoc,
   SchoolInfo,
   SchoolLevel,
   ScoreExamType,
@@ -25,6 +26,8 @@ import type {
   Teacher,
   TeacherResourceCategory,
   TeacherResourceContribution,
+  UserProfileDoc,
+  UserRole,
 } from '../types.ts';
 import {
   DEFAULT_COMMUNITY_MODERATION_CONFIG,
@@ -136,6 +139,8 @@ export function ensureDomainCollections(db: DatabaseState): void {
     db.communityModerationConfig = sanitizeCommunityModerationConfig(db.communityModerationConfig);
   }
   if (!Array.isArray(db.gmailAccessBackups)) db.gmailAccessBackups = [];
+  if (!Array.isArray(db.roleInvites)) db.roleInvites = [];
+  if (!Array.isArray(db.registeredUsers)) db.registeredUsers = [];
 }
 
 function cleanEmail(input: unknown): string {
@@ -1958,5 +1963,233 @@ export function verifyOrReviewExamArchive(
 
   return { archive, score: linkedScore };
 }
+
+// ============================================================
+// CLOUDFLARE D1-BACKED GMAIL RBAC DIRECTORY (ZERO FIRESTORE)
+// ============================================================
+
+const VALID_ASSIGNABLE_ROLES: readonly UserRole[] = [
+  'SUPER_ADMIN',
+  'ADMIN',
+  'MANAGER',
+  'TEACHER',
+  'PARENT',
+  'STUDENT',
+];
+
+export function findD1RegisteredUser(
+  db: DatabaseState,
+  uid: string,
+  email: string,
+): UserProfileDoc | undefined {
+  ensureDomainCollections(db);
+  const normEmail = cleanEmail(email);
+  return (db.registeredUsers || []).find(
+    (u) => (uid && u.uid === uid) || (normEmail && u.email.toLowerCase() === normEmail),
+  );
+}
+
+export function findD1RoleInvite(
+  db: DatabaseState,
+  email: string,
+): RoleInviteDoc | undefined {
+  ensureDomainCollections(db);
+  const normEmail = cleanEmail(email);
+  if (!normEmail) return undefined;
+  return (db.roleInvites || []).find((inv) => inv.email.toLowerCase() === normEmail);
+}
+
+export function isD1RegisteredUserBlocked(
+  db: DatabaseState,
+  uid: string,
+  email: string,
+  superAdminEmail: string,
+): boolean {
+  const normEmail = cleanEmail(email);
+  if (normEmail && normEmail === superAdminEmail.toLowerCase()) return false;
+  const existing = findD1RegisteredUser(db, uid, normEmail);
+  return Boolean(existing && existing.active === false);
+}
+
+export function upsertD1RegisteredUserOnLogin(
+  db: DatabaseState,
+  input: {
+    uid: string;
+    email: string;
+    displayName: string;
+    photoURL?: string;
+    role: UserRole;
+    linkedStudentId?: string;
+    linkedStudentIds?: string[];
+    linkedTeacherId?: string;
+  },
+): UserProfileDoc {
+  ensureDomainCollections(db);
+  const normEmail = cleanEmail(input.email);
+  const nowIso = new Date().toISOString();
+  const list = db.registeredUsers!;
+  const idx = list.findIndex(
+    (u) => (input.uid && u.uid === input.uid) || (normEmail && u.email.toLowerCase() === normEmail),
+  );
+
+  if (idx >= 0) {
+    const prev = list[idx];
+    const next: UserProfileDoc = {
+      ...prev,
+      uid: input.uid || prev.uid,
+      email: normEmail || prev.email,
+      displayName: String(input.displayName || prev.displayName || normEmail.split('@')[0]).slice(0, 120),
+      photoURL: input.photoURL ? String(input.photoURL).slice(0, 500) : prev.photoURL,
+      role: input.role,
+      linkedStudentId: input.linkedStudentId ?? prev.linkedStudentId,
+      linkedStudentIds:
+        input.linkedStudentIds && input.linkedStudentIds.length > 0
+          ? input.linkedStudentIds
+          : prev.linkedStudentIds,
+      linkedTeacherId: input.linkedTeacherId ?? prev.linkedTeacherId,
+      updatedAt: nowIso,
+    };
+    list[idx] = next;
+    return next;
+  }
+
+  const created: UserProfileDoc = {
+    uid: input.uid || `usr-${Date.now().toString(36)}`,
+    email: normEmail,
+    displayName: String(input.displayName || normEmail.split('@')[0] || 'Người dùng Nhân Trí').slice(0, 120),
+    photoURL: input.photoURL ? String(input.photoURL).slice(0, 500) : undefined,
+    role: input.role,
+    active: true,
+    linkedStudentId: input.linkedStudentId,
+    linkedStudentIds: input.linkedStudentIds,
+    linkedTeacherId: input.linkedTeacherId,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  list.unshift(created);
+  return created;
+}
+
+export function upsertD1RoleInvite(
+  db: DatabaseState,
+  payload: Record<string, unknown>,
+  actor: AuthUser,
+  isSuperAdmin: boolean,
+): { invite?: RoleInviteDoc; error?: string } {
+  ensureDomainCollections(db);
+  const email = cleanEmail(payload.email);
+  if (!email) {
+    return { error: 'Địa chỉ Gmail không hợp lệ.' };
+  }
+  const role = String(payload.role || '').toUpperCase() as UserRole;
+  if (!VALID_ASSIGNABLE_ROLES.includes(role) || role === 'SUPER_ADMIN') {
+    return { error: 'Vai trò phân quyền không hợp lệ.' };
+  }
+  if (!isSuperAdmin && role === 'ADMIN') {
+    return { error: 'Chỉ SuperAdmin mới được cấp quyền Admin Vận hành.' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const nextInvite: RoleInviteDoc = {
+    email,
+    role,
+    displayName:
+      typeof payload.displayName === 'string' && payload.displayName.trim()
+        ? payload.displayName.trim().slice(0, 120)
+        : undefined,
+    linkedStudentId:
+      typeof payload.linkedStudentId === 'string' && payload.linkedStudentId.trim()
+        ? payload.linkedStudentId.trim().slice(0, 128)
+        : undefined,
+    linkedTeacherId:
+      typeof payload.linkedTeacherId === 'string' && payload.linkedTeacherId.trim()
+        ? payload.linkedTeacherId.trim().slice(0, 128)
+        : undefined,
+    createdBy: actor.email || actor.name,
+    createdAt: nowIso,
+  };
+
+  const list = db.roleInvites!;
+  const idx = list.findIndex((i) => i.email.toLowerCase() === email);
+  if (idx >= 0) {
+    list[idx] = nextInvite;
+  } else {
+    list.unshift(nextInvite);
+  }
+
+  // Also sync role immediately if this Gmail already logged in previously
+  const existingUser = (db.registeredUsers || []).find((u) => u.email.toLowerCase() === email);
+  if (existingUser && existingUser.role !== 'SUPER_ADMIN') {
+    if (isSuperAdmin || existingUser.role !== 'ADMIN') {
+      existingUser.role = role;
+      if (nextInvite.linkedStudentId) existingUser.linkedStudentId = nextInvite.linkedStudentId;
+      if (nextInvite.linkedTeacherId) existingUser.linkedTeacherId = nextInvite.linkedTeacherId;
+      existingUser.updatedAt = nowIso;
+    }
+  }
+
+  return { invite: nextInvite };
+}
+
+export function deleteD1RoleInvite(
+  db: DatabaseState,
+  rawEmail: string,
+  isSuperAdmin: boolean,
+): { deleted?: boolean; email?: string; error?: string } {
+  ensureDomainCollections(db);
+  const email = cleanEmail(rawEmail);
+  if (!email) return { error: 'Email không hợp lệ.' };
+  const existing = (db.roleInvites || []).find((i) => i.email.toLowerCase() === email);
+  if (!existing) return { error: 'Không tìm thấy lời mời phân quyền cho Gmail này.' };
+  if (!isSuperAdmin && existing.role === 'ADMIN') {
+    return { error: 'Chỉ SuperAdmin mới được thu hồi quyền Admin Vận hành.' };
+  }
+  db.roleInvites = (db.roleInvites || []).filter((i) => i.email.toLowerCase() !== email);
+  return { deleted: true, email };
+}
+
+export function updateD1RegisteredUser(
+  db: DatabaseState,
+  uid: string,
+  patch: Record<string, unknown>,
+  isSuperAdmin: boolean,
+  superAdminEmail: string,
+): { user?: UserProfileDoc; error?: string; status?: number } {
+  ensureDomainCollections(db);
+  const target = (db.registeredUsers || []).find((u) => u.uid === uid);
+  if (!target) {
+    return { error: 'Không tìm thấy tài khoản Gmail này trong hệ thống.', status: 404 };
+  }
+  if (target.email.toLowerCase() === superAdminEmail.toLowerCase()) {
+    return { error: 'Không thể chỉnh sửa hoặc khóa tài khoản SuperAdmin gốc.', status: 403 };
+  }
+  if (!isSuperAdmin && (target.role === 'SUPER_ADMIN' || target.role === 'ADMIN')) {
+    return { error: 'Chỉ SuperAdmin mới có quyền điều chỉnh tài khoản cấp Quản trị.', status: 403 };
+  }
+
+  if (patch.role !== undefined) {
+    const nextRole = String(patch.role || '').toUpperCase() as UserRole;
+    if (!VALID_ASSIGNABLE_ROLES.includes(nextRole)) {
+      return { error: 'Vai trò không hợp lệ.', status: 400 };
+    }
+    if (!isSuperAdmin && (nextRole === 'SUPER_ADMIN' || nextRole === 'ADMIN')) {
+      return { error: 'Chỉ SuperAdmin mới được nâng cấp lên vai trò Admin/SuperAdmin.', status: 403 };
+    }
+    target.role = nextRole;
+  }
+
+  if (typeof patch.active === 'boolean') {
+    target.active = patch.active;
+  }
+  if (typeof patch.linkedStudentId === 'string') {
+    target.linkedStudentId = patch.linkedStudentId.trim().slice(0, 128) || undefined;
+  }
+  if (typeof patch.linkedTeacherId === 'string') {
+    target.linkedTeacherId = patch.linkedTeacherId.trim().slice(0, 128) || undefined;
+  }
+  target.updatedAt = new Date().toISOString();
+  return { user: target };
+}
+
 
 

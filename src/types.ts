@@ -1152,6 +1152,8 @@ export interface DatabaseState {
   communityPosts?: CommunityPost[];
   communityModerationConfig?: CommunityModerationConfig;
   gmailAccessBackups?: GmailAccessBackupSnapshot[];
+  roleInvites?: RoleInviteDoc[];
+  registeredUsers?: UserProfileDoc[];
   reconciledTxRefs?: string[];
   timetableUpdatedAt?: string;
   timetableVersion?: number;

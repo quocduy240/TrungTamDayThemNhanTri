@@ -148,12 +148,16 @@ import {
   createTeacherResource,
   deleteCampus,
   deleteCommunityPost,
+  deleteD1RoleInvite,
   deletePedagogicalNote,
   deleteSchool,
   deleteTeacherResource,
   ensureDomainCollections,
   failExamArchiveJob,
   finalizeExamArchiveJob,
+  findD1RegisteredUser,
+  findD1RoleInvite,
+  isD1RegisteredUserBlocked,
   likeCommunityPost,
   moderateCommunityComment,
   moderateCommunityPost,
@@ -165,7 +169,10 @@ import {
   restoreGmailAccessBackup,
   updateCampus,
   updateCommunityModerationConfig,
+  updateD1RegisteredUser,
   updateSchool,
+  upsertD1RegisteredUserOnLogin,
+  upsertD1RoleInvite,
   verifyOrReviewExamArchive,
   type BulkMergeOperationInput,
 } from './src/lib/domainMutations.ts';
@@ -937,6 +944,26 @@ app.post('/api/v1/auth/firebase-bridge', async (req, res) => {
   const portalIntent = String(req.body?.portalIntent || 'AUTO').toUpperCase();
   const requestedStudentId = typeof req.body?.studentId === 'string' ? req.body.studentId.trim() : '';
 
+  if (isD1RegisteredUserBlocked(db, verified.uid, email, SUPER_ADMIN_EMAIL)) {
+    res.status(403).json({
+      error: `Tài khoản Gmail ${email} hiện đang bị tạm khóa bởi Quản trị viên. Vui lòng liên hệ Cô Tâm (0947 376 444).`,
+    });
+    return;
+  }
+
+  const recordLoginProfile = (u: AuthUser) => {
+    upsertD1RegisteredUserOnLogin(db, {
+      uid: verified.uid,
+      email,
+      displayName: u.name || verified.displayName,
+      photoURL: verified.photoURL,
+      role: u.role,
+      linkedStudentId: u.linkedStudentId,
+      linkedStudentIds: u.linkedStudentIds,
+      linkedTeacherId: u.linkedTeacherId,
+    });
+  };
+
   if (email === SUPER_ADMIN_EMAIL || isBootstrappedAdminEmail(email)) {
     const role: UserRole = email === SUPER_ADMIN_EMAIL ? 'SUPER_ADMIN' : 'ADMIN';
     const user: AuthUser = {
@@ -948,24 +975,70 @@ app.post('/api/v1/auth/firebase-bridge', async (req, res) => {
       authProvider: 'GOOGLE_FIREBASE',
       loginChannel: 'STAFF_GMAIL',
     };
+    recordLoginProfile(user);
+    saveDb(db);
     const token = signSessionToken(user);
     res.json({ token, user });
     return;
   }
 
-  // Auto-link Teacher by registered Gmail
-  const teacherMatch = db.teachers.find((t) => t.email && t.email.toLowerCase() === email);
-  if (teacherMatch && portalIntent !== 'PARENT' && portalIntent !== 'STUDENT') {
+  const registeredProfile = findD1RegisteredUser(db, verified.uid, email);
+  const invitedRoleDoc = findD1RoleInvite(db, email);
+
+  // Pre-assigned Admin / Manager staff via D1 RBAC directory
+  const staffInvitedRole =
+    registeredProfile && (registeredProfile.role === 'ADMIN' || registeredProfile.role === 'MANAGER')
+      ? registeredProfile.role
+      : invitedRoleDoc && (invitedRoleDoc.role === 'ADMIN' || invitedRoleDoc.role === 'MANAGER')
+        ? invitedRoleDoc.role
+        : null;
+
+  if (staffInvitedRole && portalIntent !== 'PARENT' && portalIntent !== 'STUDENT') {
     const user: AuthUser = {
       id: verified.uid,
-      name: teacherMatch.name,
+      name: invitedRoleDoc?.displayName || registeredProfile?.displayName || verified.displayName,
       email,
       photoURL: verified.photoURL,
-      role: 'TEACHER',
-      linkedTeacherId: teacherMatch.id,
+      role: staffInvitedRole,
       authProvider: 'GOOGLE_FIREBASE',
       loginChannel: 'STAFF_GMAIL',
     };
+    recordLoginProfile(user);
+    saveDb(db);
+    const token = signSessionToken(user);
+    res.json({ token, user });
+    return;
+  }
+
+  // Auto-link Teacher by registered Gmail or D1 RBAC invite
+  const teacherMatch = db.teachers.find((t) => t.email && t.email.toLowerCase() === email);
+  const teacherByInvite =
+    !teacherMatch &&
+    (registeredProfile?.role === 'TEACHER' || invitedRoleDoc?.role === 'TEACHER')
+      ? db.teachers.find(
+          (t) =>
+            t.id === (registeredProfile?.linkedTeacherId || invitedRoleDoc?.linkedTeacherId),
+        )
+      : undefined;
+
+  if (
+    (teacherMatch || teacherByInvite || registeredProfile?.role === 'TEACHER' || invitedRoleDoc?.role === 'TEACHER') &&
+    portalIntent !== 'PARENT' &&
+    portalIntent !== 'STUDENT'
+  ) {
+    const matchedTeacher = teacherMatch || teacherByInvite;
+    const user: AuthUser = {
+      id: verified.uid,
+      name: matchedTeacher?.name || invitedRoleDoc?.displayName || verified.displayName,
+      email,
+      photoURL: verified.photoURL,
+      role: 'TEACHER',
+      linkedTeacherId: matchedTeacher?.id || registeredProfile?.linkedTeacherId || invitedRoleDoc?.linkedTeacherId,
+      authProvider: 'GOOGLE_FIREBASE',
+      loginChannel: 'STAFF_GMAIL',
+    };
+    recordLoginProfile(user);
+    saveDb(db);
     const token = signSessionToken(user);
     res.json({ token, user });
     return;
@@ -1017,6 +1090,7 @@ app.post('/api/v1/auth/firebase-bridge', async (req, res) => {
       targetLabel: `${user.name} (${parentMatches.length} học sinh)`,
       detail: 'Phụ huynh đăng nhập bằng Gmail đã đăng ký.',
     });
+    recordLoginProfile(user);
     saveDb(db);
     const token = signSessionToken(user);
     res.json({ token, user });
@@ -1055,6 +1129,7 @@ app.post('/api/v1/auth/firebase-bridge', async (req, res) => {
         targetLabel: `${studentMatch.fullName} (${studentMatch.centerClass})`,
         detail: `Học sinh vào lớp bằng Gmail cá nhân (Lớp ${studentMatch.grade}).`,
       });
+      recordLoginProfile(user);
       saveDb(db);
       const token = signSessionToken(user);
       res.json({ token, user });
@@ -1116,7 +1191,7 @@ app.post('/api/v1/auth/firebase-bridge', async (req, res) => {
     return;
   }
 
-  // AUTO / Teacher / Firestore-invited role fallback
+  // AUTO / D1-invited role fallback
   if (parentMatches.length > 0) {
     const user: AuthUser = {
       id: verified.uid,
@@ -1129,6 +1204,8 @@ app.post('/api/v1/auth/firebase-bridge', async (req, res) => {
       authProvider: 'GOOGLE_FIREBASE',
       loginChannel: 'PARENT_GMAIL',
     };
+    recordLoginProfile(user);
+    saveDb(db);
     const token = signSessionToken(user);
     res.json({ token, user });
     return;
@@ -1146,20 +1223,30 @@ app.post('/api/v1/auth/firebase-bridge', async (req, res) => {
       authProvider: 'GOOGLE_FIREBASE',
       loginChannel: 'STUDENT_GMAIL',
     };
+    recordLoginProfile(user);
+    saveDb(db);
     const token = signSessionToken(user);
     res.json({ token, user });
     return;
   }
 
+  const fallbackRole: UserRole =
+    registeredProfile?.role || invitedRoleDoc?.role || 'STUDENT';
+  const fallbackLinkedStudentId =
+    registeredProfile?.linkedStudentId || invitedRoleDoc?.linkedStudentId;
   const user: AuthUser = {
     id: verified.uid,
-    name: verified.displayName,
+    name: invitedRoleDoc?.displayName || registeredProfile?.displayName || verified.displayName,
     email,
     photoURL: verified.photoURL,
-    role: 'STUDENT',
+    role: fallbackRole,
+    linkedStudentId: fallbackLinkedStudentId,
+    linkedStudentIds: fallbackLinkedStudentId ? [fallbackLinkedStudentId] : undefined,
     authProvider: 'GOOGLE_FIREBASE',
-    loginChannel: 'STUDENT_GMAIL',
+    loginChannel: fallbackRole === 'PARENT' ? 'PARENT_GMAIL' : 'STUDENT_GMAIL',
   };
+  recordLoginProfile(user);
+  saveDb(db);
   const token = signSessionToken(user);
   res.json({ token, user });
 });
@@ -5412,8 +5499,93 @@ app.get('/api/v1/system/data-health', requireAuth(['MANAGER']), (_req, res) => {
   res.json({ report });
 });
 
+app.get('/api/v1/rbac/directory', requireAuth(['ADMIN']), (_req, res) => {
+  const db = loadDb();
+  ensureDomainCollections(db);
+  res.json({
+    users: db.registeredUsers || [],
+    invites: db.roleInvites || [],
+  });
+});
+
+app.post('/api/v1/rbac/invites', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const isSuper = req.user!.role === 'SUPER_ADMIN';
+  const result = upsertD1RoleInvite(db, (req.body || {}) as Record<string, unknown>, req.user!, isSuper);
+  if (result.error) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  appendAuditLog(db, {
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'RBAC_INVITE_UPSERT',
+    targetLabel: `${result.invite!.email} (${result.invite!.role})`,
+    detail: 'Cấp/cập nhật lời mời phân quyền Gmail trên CSDL D1.',
+  });
+  saveDb(db);
+  res.json({
+    invite: result.invite,
+    users: db.registeredUsers || [],
+    invites: db.roleInvites || [],
+  });
+});
+
+app.delete('/api/v1/rbac/invites/:email', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const isSuper = req.user!.role === 'SUPER_ADMIN';
+  const result = deleteD1RoleInvite(db, decodeURIComponent(String(req.params.email || '')), isSuper);
+  if (result.error) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  appendAuditLog(db, {
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'RBAC_INVITE_DELETE',
+    targetLabel: result.email || '',
+    detail: 'Thu hồi lời mời phân quyền Gmail trên CSDL D1.',
+  });
+  saveDb(db);
+  res.json({
+    deleted: true,
+    users: db.registeredUsers || [],
+    invites: db.roleInvites || [],
+  });
+});
+
+app.patch('/api/v1/rbac/users/:uid', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const isSuper = req.user!.role === 'SUPER_ADMIN';
+  const result = updateD1RegisteredUser(
+    db,
+    decodeURIComponent(String(req.params.uid || '')),
+    (req.body || {}) as Record<string, unknown>,
+    isSuper,
+    SUPER_ADMIN_EMAIL,
+  );
+  if (result.error) {
+    res.status(result.status || 400).json({ error: result.error });
+    return;
+  }
+  appendAuditLog(db, {
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'RBAC_USER_UPDATE',
+    targetLabel: `${result.user!.email} (${result.user!.role})`,
+    detail: `Cập nhật tài khoản Gmail (active=${result.user!.active}).`,
+  });
+  saveDb(db);
+  res.json({
+    user: result.user,
+    users: db.registeredUsers || [],
+    invites: db.roleInvites || [],
+  });
+});
+
 app.get('/api/v1/system/diagnostics', requireAuth(['ADMIN']), (_req, res) => {
   const db = loadDb();
+  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
   res.json({
     runtime: 'NODE_EXPRESS',
     stateVersion: db.stateVersion || 1,
@@ -5432,6 +5604,14 @@ app.get('/api/v1/system/diagnostics', requireAuth(['ADMIN']), (_req, res) => {
       scores: db.scores.length,
       tuition: db.tuition.length,
       auditLogs: (db.auditLogs || []).length,
+    },
+    security: {
+      sessionSecretConfigured: Boolean(process.env.SESSION_SECRET?.trim()),
+      geminiConfigured: Boolean(geminiKey && geminiKey !== 'MY_GEMINI_API_KEY'),
+      adminPasscodeConfigured: Boolean(process.env.ADMIN_PASSCODE?.trim() || db.adminPasscodeHash),
+      bankWebhookConfigured: Boolean(process.env.BANK_WEBHOOK_SECRET?.trim()),
+      productionMode: Boolean(db.productionMode),
+      firestoreDecoupled: true,
     },
     timestamp: new Date().toISOString(),
   });

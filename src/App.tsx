@@ -15,10 +15,8 @@ import type {
   EducationLevelVisibilityConfig,
   FrontendMode,
   Language,
-  NationalExam,
   SiteConfig,
   Student,
-  TimetableSlot,
   UserRole,
 } from './types';
 import {
@@ -32,16 +30,9 @@ import {
 import { BrandLogo } from './components/BrandLogo';
 import {
   DEFAULT_SITE_CONFIG,
-  ensureUserProfileFromGmail,
-  readCloudLiveMeta,
-  readLiveDatabaseFromFirestore,
+  sanitizeSiteConfig,
   saveCourseToFirestore,
   saveSiteConfigPatch,
-  subscribeCourses,
-  subscribePublicExams,
-  subscribePublicTimetable,
-  subscribeSiteConfig,
-  syncLiveWorkspaceToFirestore,
 } from './lib/firestoreStore';
 import { DEFAULT_AUTH_POLICY } from './lib/identityPolicy';
 import {
@@ -172,9 +163,6 @@ export default function App() {
   const [bootstrapError, setBootstrapError] = useState('');
   const [workspace, setWorkspace] = useState<WorkspacePayload | null>(null);
   const [siteConfig, setSiteConfig] = useState<SiteConfig>(DEFAULT_SITE_CONFIG);
-  const [liveCourses, setLiveCourses] = useState<CoursePackage[]>([]);
-  const [liveTimetable, setLiveTimetable] = useState<TimetableSlot[]>([]);
-  const [liveExams, setLiveExams] = useState<NationalExam[]>([]);
 
   // Detect explicit /admin or /?view=frontend route intent
   const routeIntentRef = useRef<{ isAdminPath: boolean; forceFrontend: boolean }>({
@@ -203,8 +191,6 @@ export default function App() {
   const [staffPasscodeInput, setStaffPasscodeInput] = useState('');
   const [adminLoginPasscode, setAdminLoginPasscode] = useState('');
   const [needsAdminClaimSetup, setNeedsAdminClaimSetup] = useState(false);
-  const cloudHydratedRef = useRef(false);
-  const lastCloudSyncedVersionRef = useRef<number>(0);
 
   // 1-Click Visual Inline Editing State (SuperAdmin & Admin only)
   const [editMode, setEditMode] = useState(false);
@@ -413,23 +399,11 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [currentUser, workspace]);
 
-  const bootstrapFallbackRef = useRef<{
-    courses: CoursePackage[];
-    exams: NationalExam[];
-    timetable: TimetableSlot[];
-  }>({ courses: [], exams: [], timetable: [] });
-
   const loadBootstrap = useCallback(async () => {
     setBootstrapError('');
     try {
       const data = await apiRequest<BootstrapPayload>('/api/v1/bootstrap');
-      bootstrapFallbackRef.current = {
-        courses: data.courses || [],
-        exams: data.exams || [],
-        timetable: data.timetable || [],
-      };
       setBootstrap(data);
-      setLiveCourses((prev) => (prev.length > 0 ? prev : data.courses));
     } catch (err: unknown) {
       setBootstrapError(
         err instanceof Error
@@ -452,63 +426,19 @@ export default function App() {
     void loadBootstrap();
   }, [loadBootstrap]);
 
-  // Subscribe to live Firestore SiteConfig (keep guest landing strictly on NEW_CUSTOMER)
+  // Sync SiteConfig & SEO title strictly from Cloudflare D1 / API bootstrap
   useEffect(() => {
-    const unsub = subscribeSiteConfig((cfg) => {
-      setSiteConfig((prev) => ({
-        ...prev,
-        ...cfg,
-        ...(bootstrap?.siteConfigOverrides || {}),
-      }));
-      if (cfg.seoTitle) {
-        document.title = cfg.seoTitle;
-      }
+    const mergedCfg = sanitizeSiteConfig({
+      ...DEFAULT_SITE_CONFIG,
+      ...(bootstrap?.siteConfigOverrides || {}),
+      ...(bootstrap?.authPolicy ? { authPolicy: bootstrap.authPolicy } : {}),
+      ...(bootstrap?.levelVisibility ? { levelVisibility: bootstrap.levelVisibility } : {}),
     });
-    return () => unsub();
-  }, [bootstrap?.siteConfigOverrides]);
-
-  useEffect(() => {
-    if (bootstrap?.siteConfigOverrides) {
-      setSiteConfig((prev) => ({ ...prev, ...bootstrap.siteConfigOverrides }));
+    setSiteConfig(mergedCfg);
+    if (mergedCfg.seoTitle) {
+      document.title = mergedCfg.seoTitle;
     }
-  }, [bootstrap?.siteConfigOverrides]);
-
-  const bootstrapReady = Boolean(bootstrap);
-
-  // Subscribe to live Firestore Courses & Exams (public catalog — stable across bootstrap refreshes)
-  useEffect(() => {
-    if (!bootstrapReady) return;
-    const unsubCourses = subscribeCourses(bootstrapFallbackRef.current.courses, setLiveCourses);
-    const unsubExams = subscribePublicExams(bootstrapFallbackRef.current.exams, setLiveExams);
-    return () => {
-      unsubCourses();
-      unsubExams();
-    };
-  }, [bootstrapReady]);
-
-  // Subscribe to Firestore timetable ONLY when authenticated (strict privacy for guests)
-  useEffect(() => {
-    if (!bootstrapReady || !currentUser) {
-      setLiveTimetable([]);
-      return;
-    }
-    const unsubTimetable = subscribePublicTimetable(
-      bootstrapFallbackRef.current.timetable,
-      setLiveTimetable,
-      true,
-    );
-    return () => unsubTimetable();
-  }, [bootstrapReady, currentUser]);
-
-  const mergedBootstrap = useMemo<BootstrapPayload | null>(() => {
-    if (!bootstrap) return null;
-    return {
-      ...bootstrap,
-      courses: liveCourses.length > 0 ? liveCourses : bootstrap.courses,
-      timetable: liveTimetable.length > 0 ? liveTimetable : bootstrap.timetable,
-      exams: liveExams.length > 0 ? liveExams : bootstrap.exams,
-    };
-  }, [bootstrap, liveCourses, liveTimetable, liveExams]);
+  }, [bootstrap?.siteConfigOverrides, bootstrap?.authPolicy, bootstrap?.levelVisibility]);
 
   const activeAuthPolicy = useMemo<AuthPolicy>(
     () =>
@@ -535,72 +465,6 @@ export default function App() {
     () => (workspace ? buildWorkspaceIndexes(workspace) : null),
     [workspace],
   );
-
-  // Automatic Live Cloud Firestore Hydration & Continuous Background Persistence (Verified Admin Gmail)
-  useEffect(() => {
-    if (
-      !bootstrap ||
-      !workspace ||
-      !currentUser ||
-      currentUser.authProvider !== 'GOOGLE_FIREBASE' ||
-      !isAdminOrSuper(currentUser.role)
-    ) {
-      return;
-    }
-
-    const currentVersion = workspace.stateVersion || 1;
-    const isLocalOperationalEmpty =
-      workspace.students.length === 0 &&
-      workspace.teachers.length === 0 &&
-      workspace.timetable.length === 0;
-
-    if (!cloudHydratedRef.current) {
-      cloudHydratedRef.current = true;
-      lastCloudSyncedVersionRef.current = currentVersion;
-      if (isLocalOperationalEmpty) {
-        void (async () => {
-          const meta = await readCloudLiveMeta();
-          if (
-            meta &&
-            (meta.counts.students > 0 ||
-              meta.counts.teachers > 0 ||
-              meta.counts.timetable > 0 ||
-              meta.counts.scores > 0)
-          ) {
-            const cloudData = await readLiveDatabaseFromFirestore();
-            const res = await apiRequest<{ hydrated: boolean; applied: string[]; stateVersion?: number }>(
-              '/api/v1/system/hydrate-from-cloud',
-              {
-                method: 'POST',
-                body: JSON.stringify(cloudData),
-              },
-            );
-            if (res.hydrated) {
-              if (res.stateVersion) {
-                lastCloudSyncedVersionRef.current = res.stateVersion;
-              }
-              await Promise.all([loadBootstrap(), refreshWorkspace()]);
-              showToast(`Đã tự động đồng bộ dữ liệu chính thức từ Cloud Firestore (${res.applied.length} bảng).`);
-            }
-          }
-        })().catch(() => {});
-      }
-      return;
-    }
-
-    if (currentVersion <= lastCloudSyncedVersionRef.current) return;
-
-    const timer = window.setTimeout(() => {
-      lastCloudSyncedVersionRef.current = currentVersion;
-      void syncLiveWorkspaceToFirestore(workspace, bootstrap, siteConfig, currentUser.email).catch(
-        (err) => {
-          console.warn('Background Cloud Firestore sync deferred:', err);
-        },
-      );
-    }, 1800);
-
-    return () => window.clearTimeout(timer);
-  }, [bootstrap, workspace, currentUser, siteConfig, loadBootstrap, refreshWorkspace, showToast]);
 
   // Guard against duplicate bridge calls when interactive popup login is active
   const interactiveAuthInFlightRef = useRef(false);
@@ -638,7 +502,6 @@ export default function App() {
         authProvider: 'GOOGLE_FIREBASE',
       });
       setSessionExpiredReason(null);
-      ensureUserProfileFromGmail(fbUser).catch(() => {});
       return bridged.token;
     } catch {
       return null;
@@ -704,7 +567,6 @@ export default function App() {
               setViewShell('FRONTEND');
             }
           }
-          ensureUserProfileFromGmail(fbUser).catch(() => {});
         }
       } catch (err) {
         console.error('Firebase auth sync error:', err);
@@ -764,9 +626,6 @@ export default function App() {
       const ws = await apiRequest<WorkspacePayload>('/api/v1/workspace');
       setWorkspace({ ...ws, user: resolvedUser });
       setShowRoleModal(false);
-
-      // Sync Firestore profile non-blocking in the background
-      ensureUserProfileFromGmail(fbUser).catch(() => {});
 
       if (portalIntent === 'PARENT') {
         setFrontendMode('PARENT');
@@ -1051,8 +910,6 @@ export default function App() {
     setWorkspace(null);
     setEditMode(false);
     setViewShell('FRONTEND');
-    cloudHydratedRef.current = false;
-    lastCloudSyncedVersionRef.current = 0;
     showToast('Đã đăng xuất an toàn.');
   }
 
@@ -1063,23 +920,15 @@ export default function App() {
       patch,
       currentUser.email,
       isSuperAdminRole(currentUser.role),
-      { syncFirestore: currentUser.authProvider === 'GOOGLE_FIREBASE' },
     );
     setSiteConfig(saved);
     await loadBootstrap();
-    showToast(
-      currentUser.authProvider === 'GOOGLE_FIREBASE'
-        ? 'Đã lưu thay đổi vào Cơ sở dữ liệu & Cloud Firestore.'
-        : 'Đã lưu thay đổi vào Cơ sở dữ liệu chính thức.',
-    );
+    showToast('Đã lưu thay đổi trực tiếp vào Cơ sở dữ liệu Cloudflare D1.');
   }
 
   async function handleQuickSaveCourse(updatedCourse: CoursePackage) {
     if (!currentUser || !isAdminOrSuper(currentUser.role)) return;
-    await saveCourseToFirestore(updatedCourse, {
-      syncFirestore: currentUser.authProvider === 'GOOGLE_FIREBASE',
-    });
-    setLiveCourses((prev) => prev.map((c) => (c.id === updatedCourse.id ? updatedCourse : c)));
+    await saveCourseToFirestore(updatedCourse);
     await loadBootstrap();
     showToast(`Đã lưu khóa học "${updatedCourse.title}" vào Cơ sở dữ liệu.`);
   }
@@ -1244,12 +1093,12 @@ export default function App() {
     <>
       {viewShell === 'FRONTEND' || !workspace || !currentUser ? (
         <FrontendPortal
-          bootstrap={mergedBootstrap || bootstrap}
+          bootstrap={bootstrap}
           workspace={workspace}
           siteConfig={siteConfig}
           authPolicy={activeAuthPolicy}
           levelVisibility={activeLevelVisibility}
-          courses={liveCourses.length > 0 ? liveCourses : bootstrap.courses}
+          courses={bootstrap.courses}
           currentUser={currentUser}
           frontendMode={frontendMode}
           onChangeFrontendMode={setFrontendMode}
@@ -1383,8 +1232,8 @@ export default function App() {
                     auditLogs={workspace.auditLogs || []}
                     archivedStudents={workspace.archivedStudents || []}
                     archivedTeachers={workspace.archivedTeachers || []}
-                    courses={liveCourses.length > 0 ? liveCourses : bootstrap.courses}
-                    bootstrap={mergedBootstrap || bootstrap}
+                    courses={bootstrap.courses}
+                    bootstrap={bootstrap}
                     onConfigSaved={(next) => {
                       setSiteConfig(next);
                       void loadBootstrap();
