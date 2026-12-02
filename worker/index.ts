@@ -635,8 +635,6 @@ export async function handleApiRequest(
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
           ETag: etag,
-          'X-State-Version': String(cached.version),
-          'X-Edge-Cache': 'KV-HIT',
           ...SECURITY_HEADERS,
         },
       });
@@ -650,14 +648,27 @@ export async function handleApiRequest(
     const visibleExams = (db.exams || []).filter((ex) => isGradePublished(ex.grade, levelVis));
     const visibleTeachers = (db.teachers || [])
       .filter((t) => isTeacherPublishedForLevels(t, levelVis))
-      .map(({ phone: _omitPhone, email: _omitEmail, ...pub }) => ({
-        ...pub,
+      .map((t) => ({
+        id: t.id,
+        name: t.name,
+        shortName: t.shortName,
+        teacherGroup: t.teacherGroup,
+        subjects: t.subjects,
+        teachableGrades: t.teachableGrades,
+        campuses: t.campuses,
+        multiSubjectSupport: t.multiSubjectSupport,
+        degree: t.degree,
+        experienceYears: t.experienceYears,
+        roomDefault: t.roomDefault,
+        status: t.status,
         phone: '',
       }));
     const visibleActiveStudentsCount = (db.students || []).filter(
       (s) => s.status === 'ACTIVE' && isStudentPublished(s, levelVis),
     ).length;
     const ov = db.siteConfigOverrides || {};
+    const { updatedBy: _omitSiteUpdatedBy, ...publicSiteOverrides } = ov;
+    const { updatedBy: _omitLevelUpdatedBy, ...publicLevelVis } = levelVis;
     const activeCampuses = (db.campuses || []).filter((c) => c.active !== false);
     const campusLabels =
       activeCampuses.length > 0
@@ -718,22 +729,30 @@ export async function handleApiRequest(
       },
       security: {
         adminPasscodeConfigured: hasEnvPass || Boolean(db.adminPasscodeHash),
-        usingEnvPasscode: hasEnvPass,
       },
       authPolicy: getPolicy(db),
-      levelVisibility: levelVis,
+      levelVisibility: publicLevelVis,
       subjectCatalog: sanitizeSubjectCatalog(db.subjectCatalog),
       socialChannels: (db.socialChannels || []).filter((c) => c.active),
       socialPosts: (db.socialPosts || []).filter((p) => p.visible),
-      editorialArticles: (db.editorialArticles || []).filter((a) => a.status === 'PUBLISHED'),
-      promoBanners: (db.promoBanners || []).filter((b) => b.active),
-      timetableSpecialBlocks: (db.timetableSpecialBlocks || []).filter((b) => b.active),
+      editorialArticles: (db.editorialArticles || [])
+        .filter((a) => a.status === 'PUBLISHED')
+        .map(({ authorEmail: _ae, ...pub }) => ({ ...pub, authorEmail: '' })),
+      promoBanners: (db.promoBanners || [])
+        .filter((b) => b.active)
+        .map(({ updatedBy: _u, ...pub }) => pub),
+      timetableSpecialBlocks: (db.timetableSpecialBlocks || [])
+        .filter((b) => b.active)
+        .map(({ updatedBy: _u, ...pub }) => pub),
       notificationLeadMinutes: db.notificationConfig?.leadMinutes || 10,
-      siteConfigOverrides: db.siteConfigOverrides || undefined,
+      siteConfigOverrides: db.siteConfigOverrides ? publicSiteOverrides : undefined,
       campuses: db.campuses || [],
       schools: sanitizeSchoolCatalog(db.schools),
       communityPosts: projectPublicCommunityPosts(db),
-      teacherResources: (db.teacherResources || []).filter((r) => r.status === 'PUBLISHED').slice(0, 60),
+      teacherResources: (db.teacherResources || [])
+        .filter((r) => r.status === 'PUBLISHED')
+        .slice(0, 60)
+        .map(({ contributorEmail: _ce, ...pub }) => pub),
       productionMode: true,
     };
     const serializedBootstrap = JSON.stringify(bootstrapPayload);
@@ -750,8 +769,6 @@ export async function handleApiRequest(
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
         ETag: etag,
-        'X-State-Version': String(ver),
-        'X-Edge-Cache': 'D1-FILL',
         ...SECURITY_HEADERS,
       },
     });

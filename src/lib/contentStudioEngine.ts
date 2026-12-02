@@ -761,7 +761,7 @@ export const DEFAULT_PROMO_BANNERS: PromoBanner[] = [
     id: 'bnr-admissions-main',
     active: true,
     updatedAt: '2026-11-27T00:00:00.000Z',
-    updatedBy: 'duyweb5@gmail.com',
+    updatedBy: 'Ban Quản Trị',
   },
   {
     ...BANNER_TEMPLATES[6].defaults,
@@ -778,7 +778,7 @@ export const DEFAULT_PROMO_BANNERS: PromoBanner[] = [
     active: true,
     priority: 12,
     updatedAt: '2026-11-27T00:00:00.000Z',
-    updatedBy: 'duyweb5@gmail.com',
+    updatedBy: 'Ban Quản Trị',
   },
 ];
 
@@ -796,7 +796,7 @@ export const DEFAULT_EDITORIAL_ARTICLES: EditorialArticle[] = [
       DEFAULT_REUSABLE_BLOCKS[2].htmlContent +
       DEFAULT_REUSABLE_BLOCKS[0].htmlContent,
     authorName: 'Ban Quản Trị Nhân Trí',
-    authorEmail: 'duyweb5@gmail.com',
+    authorEmail: '',
     status: 'PUBLISHED',
     featured: true,
     createdAt: '2026-11-20T08:00:00.000Z',

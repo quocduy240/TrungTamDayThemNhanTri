@@ -292,15 +292,15 @@ export const CloudflareEdgeCenter: React.FC<CloudflareEdgeCenterProps> = ({
 
   return (
     <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-      <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
-        <div className="flex items-center gap-2.5">
-          <Cpu className="w-5 h-5 text-blue-900" />
-          <div>
+      <div className="px-4 sm:px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Cpu className="w-5 h-5 text-blue-900 shrink-0" />
+          <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-950">
-              Trung tâm Điều hành Cloudflare Edge &amp; AI (Clean Architecture)
+              Trung tâm Điều hành Hạ tầng &amp; AI
             </h3>
             <p className="text-xs text-slate-500">
-              D1 SQL trực tiếp · Edge Cache Tag · Signed R2 · Hàng đợi tác vụ · Email/PDF A4 · Durable Object Realtime · Workers AI
+              Truy vấn SQL · Bộ nhớ đệm · Lưu trữ bảo mật · Tác vụ nền · Email/PDF A4 · Realtime &amp; AI
             </p>
           </div>
         </div>
@@ -308,19 +308,19 @@ export const CloudflareEdgeCenter: React.FC<CloudflareEdgeCenterProps> = ({
           type="button"
           onClick={() => void loadTelemetry()}
           disabled={loadingTelemetry}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap shrink-0"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loadingTelemetry ? 'animate-spin' : ''}`} />
           <span>Làm mới</span>
         </button>
       </div>
 
-      {/* Sub-navigation */}
-      <div className="px-5 pt-3 border-b border-slate-200 flex flex-wrap gap-2 bg-white">
+      {/* Sub-navigation: Single-row horizontal scroll on smartphones */}
+      <div className="px-4 sm:px-5 pt-2 border-b border-slate-200 flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar flex-nowrap bg-white">
         {[
-          { id: 'd1-shield' as const, label: 'Giai đoạn 1: D1 SQL & Edge Cache', icon: Database },
-          { id: 'jobs-email-pdf' as const, label: 'Giai đoạn 2: Tác vụ nền, Email & PDF A4', icon: Mail },
-          { id: 'realtime-ai' as const, label: 'Giai đoạn 3: Realtime DO & Workers AI', icon: Sparkles },
+          { id: 'd1-shield' as const, label: 'Dữ liệu SQL & Cache', icon: Database },
+          { id: 'jobs-email-pdf' as const, label: 'Tác vụ nền, Email & PDF A4', icon: Mail },
+          { id: 'realtime-ai' as const, label: 'Realtime & Trợ lý AI', icon: Sparkles },
         ].map((t) => {
           const Icon = t.icon;
           const active = activeTab === t.id;
@@ -329,20 +329,20 @@ export const CloudflareEdgeCenter: React.FC<CloudflareEdgeCenterProps> = ({
               key={t.id}
               type="button"
               onClick={() => setActiveTab(t.id)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 min-h-[42px] px-3 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 active
                   ? 'border-blue-900 text-blue-900'
                   : 'border-transparent text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className="w-3.5 h-3.5 shrink-0" />
               <span>{t.label}</span>
             </button>
           );
         })}
       </div>
 
-      <div className="p-5 space-y-5">
+      <div className="p-4 sm:p-5 space-y-5">
         {notice && (
           <div className="px-3.5 py-2.5 text-xs font-medium text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" />

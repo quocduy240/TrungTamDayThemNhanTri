@@ -384,7 +384,6 @@ export interface BootstrapPayload {
   };
   security: {
     adminPasscodeConfigured: boolean;
-    usingEnvPasscode: boolean;
   };
   authPolicy?: AuthPolicy;
   levelVisibility?: EducationLevelVisibilityConfig;

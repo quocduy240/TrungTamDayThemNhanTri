@@ -710,24 +710,24 @@ export const ClassroomAuthGate: React.FC<ClassroomAuthGateProps> = ({
           /* Teacher / Staff Sign-In Tab */
           <div className="space-y-4">
             <p className="text-xs text-slate-600 leading-relaxed">
-              Giáo viên bộ môn, Admin Vận hành và SuperAdmin sử dụng tài khoản Gmail đã được cấp quyền trên hệ thống để mở Thời khóa biểu đứng lớp, điểm danh tự động và quản trị học vụ CMS.
+              Giáo viên và Ban Quản trị sử dụng tài khoản Google đã được Trung tâm cấp quyền để mở Thời khóa biểu đứng lớp, điểm danh và quản lý học vụ.
             </p>
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 disabled={authBusy}
                 onClick={handleTeacherGmailClick}
-                className="inline-flex items-center gap-2 px-5 h-10 text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 disabled:opacity-60 rounded-lg cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-2 px-5 min-h-[44px] w-full sm:w-auto text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 disabled:opacity-60 rounded-lg cursor-pointer whitespace-nowrap"
               >
-                <LogIn className="w-4 h-4" />
-                <span>{authBusy ? 'Đang mở xác thực Google...' : 'Đăng nhập Gmail Giáo viên / Quản trị'}</span>
+                <LogIn className="w-4 h-4 shrink-0" />
+                <span>{authBusy ? 'Đang mở xác thực Google...' : 'Đăng nhập tài khoản Giáo viên / Quản trị'}</span>
               </button>
               {policy.allowDemoPreview && onQuickPreviewRole && (
                 <button
                   type="button"
                   disabled={authBusy}
                   onClick={() => onQuickPreviewRole('TEACHER')}
-                  className="inline-flex items-center gap-1.5 px-4 h-10 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] w-full sm:w-auto text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer whitespace-nowrap"
                 >
                   <span>Xem thử vai trò Giáo viên</span>
                 </button>

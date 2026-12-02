@@ -328,7 +328,7 @@ export const CmsCommandPalette: React.FC<CmsCommandPaletteProps> = ({
             </span>
             <span className="hidden sm:inline">↑↓ di chuyển · Enter để mở · Esc để đóng</span>
           </div>
-          <span className="font-mono-num text-slate-400">Cloudflare D1 Live Search</span>
+          <span className="text-slate-400">Tìm kiếm nhanh toàn hệ thống</span>
         </div>
       </div>
     </div>

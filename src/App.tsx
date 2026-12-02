@@ -20,12 +20,9 @@ import type {
   UserRole,
 } from './types';
 import {
-  ADMIN_EMAIL,
-  ADMIN_EMAIL_SECONDARY,
   auth,
   signInWithGmailPopup,
   signOutGmail,
-  SUPER_ADMIN_EMAIL,
 } from './lib/firebase';
 import { BrandLogo } from './components/BrandLogo';
 import {
@@ -198,6 +195,7 @@ export default function App() {
   const [staffPasscodeInput, setStaffPasscodeInput] = useState('');
   const [adminLoginPasscode, setAdminLoginPasscode] = useState('');
   const [needsAdminClaimSetup, setNeedsAdminClaimSetup] = useState(false);
+  const [showAdminPasscodeForm, setShowAdminPasscodeForm] = useState(false);
 
   // 1-Click Visual Inline Editing State (SuperAdmin & Admin only)
   const [editMode, setEditMode] = useState(false);
@@ -898,7 +896,7 @@ export default function App() {
       setAdminLoginPasscode('');
       setNeedsAdminClaimSetup(false);
       setViewShell('CMS');
-      showToast('Đã thiết lập mật khẩu Quản trị viên và vào hệ thống CMS.');
+      showToast('Đã thiết lập mật khẩu quản trị và mở không gian quản trị.');
     } catch (err: unknown) {
       setAuthError(err instanceof Error ? err.message : 'Không thể thiết lập mật khẩu quản trị.');
     } finally {
@@ -956,14 +954,14 @@ export default function App() {
     );
     setSiteConfig(saved);
     await loadBootstrap();
-    showToast('Đã lưu thay đổi trực tiếp vào Cơ sở dữ liệu Cloudflare D1.');
+    showToast('Đã lưu thay đổi thành công.');
   }
 
   async function handleQuickSaveCourse(updatedCourse: CoursePackage) {
     if (!currentUser || !isAdminOrSuper(currentUser.role)) return;
     await saveCourseToFirestore(updatedCourse);
     await loadBootstrap();
-    showToast(`Đã lưu khóa học "${updatedCourse.title}" vào Cơ sở dữ liệu.`);
+    showToast(`Đã lưu khóa học "${updatedCourse.title}" thành công.`);
   }
 
   async function handleReadAllNotifications() {
@@ -1418,48 +1416,43 @@ export default function App() {
         </div>
       )}
 
-      {/* Gmail Sign-In & Role Preview Modal */}
+      {/* Unified Clean Account Sign-In Modal (Zero exposed internal emails or backend jargon) */}
       {showRoleModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-5">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl max-w-md w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 pb-safe space-y-5 shadow-2xl">
             <div className="flex items-start justify-between gap-4">
-              <div>
+              <div className="min-w-0">
                 <p className="text-xs font-semibold text-blue-900 flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>Đăng nhập Gmail &amp; Phân quyền RBAC · {siteConfig.domain}</span>
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{siteConfig.shortName} · Đăng nhập tài khoản</span>
                 </p>
-                <h2 className="text-lg font-bold text-slate-950 mt-0.5">
-                  Đăng nhập tài khoản Trung Tâm Nhân Trí
+                <h2 className="text-lg font-bold text-slate-950 mt-1">
+                  Đăng nhập hệ thống
                 </h2>
               </div>
               <button
                 type="button"
                 onClick={() => setShowRoleModal(false)}
-                className="text-slate-400 hover:text-slate-900 cursor-pointer"
+                aria-label="Đóng cửa sổ đăng nhập"
+                className="min-h-[44px] min-w-[44px] -mr-2 -mt-2 inline-flex items-center justify-center text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-lg cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {authError && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+              <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800 leading-relaxed">
                 {authError}
               </div>
             )}
 
-            <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl space-y-3">
+            <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl space-y-3.5">
               <div className="flex items-start gap-3">
                 <BrandLogo size="sm" />
                 <div className="text-xs text-slate-700 space-y-1 min-w-0">
-                  <p className="font-bold text-blue-950">Đăng nhập chính thức bằng Gmail (Firebase Auth)</p>
-                  <p className="truncate">
-                    SuperAdmin: <span className="font-mono-num font-semibold">{SUPER_ADMIN_EMAIL}</span>
-                  </p>
-                  <p className="truncate">
-                    Admin Vận hành: <span className="font-mono-num font-semibold">{ADMIN_EMAIL}</span>
-                  </p>
-                  <p className="truncate">
-                    Admin Vận hành 2: <span className="font-mono-num font-semibold">{ADMIN_EMAIL_SECONDARY}</span>
+                  <p className="font-bold text-blue-950">Đăng nhập bằng tài khoản Google</p>
+                  <p className="text-slate-600 leading-relaxed">
+                    Dành cho Giáo viên, Ban Quản trị, Phụ huynh và Học sinh đã được Trung tâm cấp quyền truy cập.
                   </p>
                 </div>
               </div>
@@ -1469,57 +1462,81 @@ export default function App() {
                 onClick={() => {
                   handleSignInGmail('AUTO').catch(() => {});
                 }}
-                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 disabled:opacity-60 rounded-lg cursor-pointer"
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 disabled:opacity-60 rounded-lg cursor-pointer transition-colors"
               >
-                <LogIn className="w-4 h-4" />
+                <LogIn className="w-4 h-4 shrink-0" />
                 <span>{authBusy ? 'Đang mở xác thực Google...' : 'Tiếp tục với tài khoản Gmail'}</span>
               </button>
             </div>
 
-            {/* Official Production Admin Passcode Sign-In (Works independently of Demo Mode) */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!adminLoginPasscode.trim()) return;
-                if (!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup) {
-                  void handleClaimFirstAdminPasscode(adminLoginPasscode.trim());
-                } else {
-                  void handleAdminPasscodeLogin(adminLoginPasscode.trim());
-                }
-              }}
-              className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5"
-            >
-              <p className="text-xs font-bold text-slate-900">
-                {!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup
-                  ? 'Thiết lập Mật khẩu Quản trị viên lần đầu (dự phòng khi không dùng Gmail)'
-                  : 'Đăng nhập Quản trị viên bằng Mật khẩu nội bộ'}
-              </p>
-              <div className="flex gap-2">
-                <input
-                  type="password"
-                  value={adminLoginPasscode}
-                  onChange={(e) => setAdminLoginPasscode(e.target.value)}
-                  placeholder={
-                    !bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup
-                      ? 'Tạo mật khẩu quản trị (≥ 6 ký tự)'
-                      : 'Nhập mật khẩu Quản trị viên...'
+            <div className="text-xs text-slate-500 leading-relaxed">
+              Phụ huynh &amp; Học sinh cũng có thể đăng nhập nhanh bằng <strong>Số điện thoại</strong> hoặc <strong>Mã học sinh</strong> trực tiếp tại cổng Phụ huynh / Vào lớp.
+            </div>
+
+            {/* Secondary Admin Passcode Fallback (Collapsed by default for clean public UX) */}
+            {(!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup || showAdminPasscodeForm) ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!adminLoginPasscode.trim()) return;
+                  if (!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup) {
+                    void handleClaimFirstAdminPasscode(adminLoginPasscode.trim());
+                  } else {
+                    void handleAdminPasscodeLogin(adminLoginPasscode.trim());
                   }
-                  className="flex-1 h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
-                />
+                }}
+                className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-slate-900">
+                    {!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup
+                      ? 'Thiết lập mật khẩu quản trị lần đầu'
+                      : 'Đăng nhập quản trị dự phòng'}
+                  </p>
+                  {bootstrap.security.adminPasscodeConfigured && !needsAdminClaimSetup && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAdminPasscodeForm(false)}
+                      className="text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+                    >
+                      Thu gọn
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="password"
+                    value={adminLoginPasscode}
+                    onChange={(e) => setAdminLoginPasscode(e.target.value)}
+                    placeholder={
+                      !bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup
+                        ? 'Tạo mật khẩu quản trị (≥ 6 ký tự)'
+                        : 'Nhập mật khẩu quản trị...'
+                    }
+                    className="flex-1 min-h-[44px] px-3 text-base sm:text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+                  />
+                  <button
+                    type="submit"
+                    disabled={authBusy || adminLoginPasscode.trim().length < 6}
+                    className="min-h-[44px] px-4 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
+                  >
+                    {!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup
+                      ? 'Thiết lập & Vào'
+                      : 'Đăng nhập'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="pt-1 border-t border-slate-100 flex justify-center">
                 <button
-                  type="submit"
-                  disabled={authBusy || adminLoginPasscode.trim().length < 6}
-                  className="h-9 px-3.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
+                  type="button"
+                  onClick={() => setShowAdminPasscodeForm(true)}
+                  className="min-h-[40px] px-3 text-xs font-medium text-slate-500 hover:text-blue-900 transition-colors cursor-pointer"
                 >
-                  {!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup
-                    ? 'Thiết lập & Vào'
-                    : 'Đăng nhập Admin'}
+                  Đăng nhập quản trị viên dự phòng
                 </button>
               </div>
-              <p className="text-[11px] text-slate-500">
-                Phụ huynh &amp; Học sinh vui lòng đăng nhập trực tiếp tại cổng Phụ huynh / Cổng Học sinh bằng SĐT, Mã HS hoặc Gmail đã đăng ký.
-              </p>
-            </form>
+            )}
 
             {activeAuthPolicy.allowDemoPreview && (
               <div className="space-y-2.5 pt-2 border-t border-slate-200">

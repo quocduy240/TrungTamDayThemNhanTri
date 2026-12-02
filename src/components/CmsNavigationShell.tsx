@@ -558,7 +558,7 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
               }`}
             >
               <Home className="w-3.5 h-3.5" />
-              <span>Frontend</span>
+              <span>Trang chủ</span>
             </button>
           </div>
           <PWAInstallButton variant="sidebar" />
@@ -579,7 +579,7 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
                   <BrandLogo size="sm" />
                   <div className="min-w-0">
                     <span className="font-extrabold text-sm text-blue-950 block truncate">
-                      Nhân Trí CMS
+                      Nhân Trí · Quản trị
                     </span>
                     <span className="text-[11px] font-semibold text-blue-900 block truncate">
                       {roleLabel(currentUser.role, lang)}
@@ -694,19 +694,39 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
                     setMobileMenuOpen(false);
                     onSwitchToFrontend(false);
                   }}
-                  className={`min-h-[42px] inline-flex items-center justify-center gap-1 px-2 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg cursor-pointer ${
+                  className={`min-h-[44px] inline-flex items-center justify-center gap-1 px-2 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg cursor-pointer ${
                     isAdminOrSuper(currentUser.role) ? '' : 'col-span-2'
                   }`}
                 >
                   <Home className="w-3.5 h-3.5" />
-                  <span>Frontend</span>
+                  <span>Trang chủ</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenNotifPrefs();
+                  }}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2 text-xs font-semibold text-amber-900 bg-amber-50 rounded-lg cursor-pointer"
+                >
+                  <BellRing className="w-3.5 h-3.5 text-amber-700" />
+                  <span>Nhắc lịch 10p</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onToggleLang}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg cursor-pointer"
+                >
+                  <span>Ngôn ngữ: {lang === 'vi' ? 'VI' : 'EN'}</span>
                 </button>
               </div>
               <PWAInstallButton variant="sidebar" />
               <button
                 type="button"
                 onClick={onLogout}
-                className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-red-700 bg-red-50 rounded-lg cursor-pointer"
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-red-700 bg-red-50 rounded-lg cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>Đăng xuất</span>
@@ -724,7 +744,7 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Mở menu điều hướng"
-              className="lg:hidden min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer shrink-0"
+              className="lg:hidden min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -852,16 +872,16 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
               }
               target="_blank"
               rel="noopener noreferrer"
-              title="Mở giao diện Frontend trong tab trình duyệt mới"
-              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] min-w-[38px] sm:min-w-0 px-2 sm:px-3 py-1.5 text-xs font-semibold text-blue-950 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap"
+              title="Mở trang chủ trung tâm trong tab mới"
+              className="hidden md:inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-semibold text-blue-950 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
             >
-              <ExternalLink className="w-3.5 h-3.5 text-blue-900" />
-              <span className="hidden sm:inline">Mở Frontend</span>
+              <ExternalLink className="w-3.5 h-3.5 text-blue-900 shrink-0" />
+              <span>Xem trang chủ</span>
             </a>
             <button
               type="button"
               onClick={onToggleLang}
-              className="hidden sm:inline-flex items-center justify-center min-h-[38px] px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer whitespace-nowrap"
+              className="hidden md:inline-flex items-center justify-center min-h-[38px] px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
             >
               {lang === 'vi' ? 'EN' : 'VI'}
             </button>
@@ -869,18 +889,18 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
               type="button"
               onClick={onOpenNotifPrefs}
               title="Cài đặt nhắc lịch học trước 10 phút"
-              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] min-w-[38px] sm:min-w-0 px-2 sm:px-3 py-1.5 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg cursor-pointer whitespace-nowrap"
+              className="hidden md:inline-flex items-center justify-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
             >
-              <BellRing className="w-3.5 h-3.5 text-amber-700" />
+              <BellRing className="w-3.5 h-3.5 text-amber-700 shrink-0" />
               <span className="hidden xl:inline">Nhắc trước 10p</span>
             </button>
             <button
               type="button"
               onClick={onOpenNotifDrawer}
               title="Thông báo hệ thống"
-              className="relative inline-flex items-center justify-center gap-1.5 min-h-[38px] min-w-[38px] sm:min-w-0 px-2 sm:px-3 py-1.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer whitespace-nowrap"
+              className="relative inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[38px] min-w-[40px] sm:min-w-0 px-2 sm:px-3 py-1.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Bell className="w-4 h-4 text-blue-900" />
+              <Bell className="w-4 h-4 text-blue-900 shrink-0" />
               <span className="hidden sm:inline">Thông báo</span>
               {unreadCount > 0 && (
                 <span className="font-mono-num text-[11px] text-red-700 font-bold">
@@ -891,12 +911,12 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
           </div>
         </header>
 
-        {/* Tablet & Mobile Compact Grouped Hub Ribbon — Only 6-7 clean hub buttons, 100% visible */}
+        {/* Tablet Single-Row Scrollable Hub Ribbon (Hidden on smartphones where Bottom Nav + Drawer handle navigation cleanly) */}
         <nav
-          aria-label="Menu nhóm phân hệ CMS"
-          className="lg:hidden bg-white border-b border-slate-200 px-3 py-2"
+          aria-label="Menu nhóm phân hệ quản trị"
+          className="hidden md:block lg:hidden bg-white border-b border-slate-200 px-4 py-2"
         >
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-nowrap">
             {allNavHubs.map((hub) => {
               const isActive = hub.children.some((c) => c.id === activeTab);
               return (
@@ -906,7 +926,7 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
                   onClick={() => {
                     if (!isActive) onSelectTab(hub.defaultTab);
                   }}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     isActive
                       ? 'bg-blue-900 text-white'
                       : 'bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100'
@@ -931,7 +951,7 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
 
         {/* 1-Click School-Level Visibility Bar (Cấp 1: 1–5 · Cấp 2: 6–9 · Cấp 3: 10–12) for Managers & Admins */}
         {isTimetableManager(activeRole) && (
-          <div className="bg-slate-50/90 border-b border-slate-200 px-3 sm:px-5 lg:px-8 py-1.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="bg-slate-50/90 border-b border-slate-200 px-3 sm:px-5 lg:px-8 py-1.5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
             <LevelVisibilityControl
               variant="compact"
               visibility={activeLevelVisibility}
@@ -940,17 +960,17 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
               onChange={onUpdateLevelVisibility}
               onOpenDetail={onOpenLevelVisDetail}
             />
-            <span className="text-[11px] text-slate-500 hidden md:inline">
+            <span className="text-[11px] text-slate-500 hidden lg:inline whitespace-nowrap shrink-0">
               Bật/tắt 1 chạm để công khai hoặc tạm ẩn toàn khối trong từng cấp học
             </span>
           </div>
         )}
 
         <main className="flex-1 p-3.5 sm:p-5 lg:p-8 pb-24 lg:pb-8 max-w-[1360px] w-full mx-auto min-w-0">
-          {/* In-Page Grouped Hub Sub-Navigation Bar (when active Hub has 2+ related workspaces) */}
+          {/* In-Page Grouped Hub Sub-Navigation Bar (Single-row scroll on mobile, clean wrap on desktop) */}
           {activeHub && activeHub.children.length > 1 && (
-            <div className="mb-4 bg-white border border-slate-200 rounded-xl p-1.5 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1">
+            <div className="mb-4 bg-white border border-slate-200 rounded-xl p-1.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar flex-nowrap sm:flex-wrap min-w-0">
                 {activeHub.children.map((child) => {
                   const isActiveChild = activeTab === child.id;
                   return (
@@ -958,7 +978,7 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
                       key={child.id}
                       type="button"
                       onClick={() => onSelectTab(child.id)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                         isActiveChild
                           ? 'bg-blue-900 text-white shadow-xs'
                           : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
@@ -979,7 +999,7 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
                   );
                 })}
               </div>
-              <span className="text-[11px] text-slate-400 px-2 hidden md:inline whitespace-nowrap">
+              <span className="text-[11px] text-slate-400 px-2 hidden md:inline whitespace-nowrap shrink-0">
                 Nhóm: <strong className="text-slate-600">{activeHub.label}</strong>
               </span>
             </div>
@@ -989,10 +1009,10 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
 
         {/* Mobile Fixed Bottom Navigation Bar (Thumb-Zone Ergonomics for Smartphones) */}
         <nav
-          aria-label="Điều hướng nhanh CMS trên điện thoại"
+          aria-label="Điều hướng nhanh quản trị trên điện thoại"
           className="lg:hidden fixed inset-x-0 bottom-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 pb-safe shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
         >
-          <div className="grid grid-cols-5 h-14">
+          <div className="grid grid-cols-5 h-16">
             {[
               {
                 id: (activeRole === 'TEACHER' ? 'teacher-portal' : 'overview') as CmsTab,
@@ -1026,10 +1046,13 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => onSelectTab(tab.id)}
-                  className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+                  className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer ${
                     isActive ? 'text-blue-900' : 'text-slate-500 hover:text-slate-900'
                   }`}
                 >
+                  {isActive && (
+                    <span aria-hidden="true" className="absolute top-0 inset-x-3 h-0.5 bg-blue-900 rounded-b-full" />
+                  )}
                   <span
                     className={`p-1 rounded-lg ${isActive ? 'bg-blue-50 text-blue-900' : ''}`}
                   >
