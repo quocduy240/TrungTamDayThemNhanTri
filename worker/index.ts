@@ -7164,12 +7164,35 @@ export default {
     }
     if (env.ASSETS) {
       const assetRes = await env.ASSETS.fetch(request);
+      const contentType = (assetRes.headers.get('content-type') || '').toLowerCase();
+      if (
+        url.pathname.startsWith('/assets/') &&
+        (!assetRes.ok || contentType.includes('text/html'))
+      ) {
+        return new Response('Asset not found', {
+          status: 404,
+          headers: {
+            ...SECURITY_HEADERS,
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Cache-Control': 'no-store',
+          },
+        });
+      }
       const headers = new Headers(assetRes.headers);
       for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
         headers.set(k, v);
       }
       if (url.pathname.startsWith('/assets/')) {
         headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+      } else if (
+        url.pathname === '/' ||
+        url.pathname === '/index.html' ||
+        url.pathname === '/sw.js' ||
+        url.pathname === '/registerSW.js' ||
+        url.pathname === '/manifest.webmanifest' ||
+        contentType.includes('text/html')
+      ) {
+        headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
       }
       return new Response(assetRes.body, {
         status: assetRes.status,
