@@ -632,17 +632,17 @@ export async function handleApiRequest(
     const db = await loadState(env);
     const levelVis = sanitizeLevelVisibility(db.levelVisibility);
     const hasEnvPass = Boolean(env.ADMIN_PASSCODE && env.ADMIN_PASSCODE.trim());
-    const visibleCourses = db.courses
+    const visibleCourses = (db.courses || [])
       .map((c) => applyVisibilityToCourse(c, levelVis))
       .filter((c): c is NonNullable<typeof c> => Boolean(c));
-    const visibleExams = db.exams.filter((ex) => isGradePublished(ex.grade, levelVis));
-    const visibleTeachers = db.teachers
+    const visibleExams = (db.exams || []).filter((ex) => isGradePublished(ex.grade, levelVis));
+    const visibleTeachers = (db.teachers || [])
       .filter((t) => isTeacherPublishedForLevels(t, levelVis))
       .map(({ phone: _omitPhone, email: _omitEmail, ...pub }) => ({
         ...pub,
         phone: '',
       }));
-    const visibleActiveStudentsCount = db.students.filter(
+    const visibleActiveStudentsCount = (db.students || []).filter(
       (s) => s.status === 'ACTIVE' && isStudentPublished(s, levelVis),
     ).length;
     const ov = db.siteConfigOverrides || {};
@@ -695,7 +695,7 @@ export async function handleApiRequest(
           curriculumStandard,
           difficulty,
           attemptsCount,
-          questionCount: questions.length,
+          questionCount: Array.isArray(questions) ? questions.length : 0,
         }),
       ),
       stats: {

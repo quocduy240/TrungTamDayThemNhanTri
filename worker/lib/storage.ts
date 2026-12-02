@@ -30,7 +30,8 @@ const KV_STATE_KEY = 'nhantri:state';
 const KV_BOOTSTRAP_CACHE_KEY = 'nhantri:bootstrap:public:v1';
 
 let isolateMemoryDb: DatabaseState | null = null;
-let d1SchemaReady = false;
+let d1StateTableReady = false;
+let d1RelationalTablesReady = false;
 
 export function getIsolateStateVersion(): number | null {
   return isolateMemoryDb && typeof isolateMemoryDb.stateVersion === 'number'
@@ -39,143 +40,49 @@ export function getIsolateStateVersion(): number | null {
 }
 
 /**
- * Ensures all core Cloudflare D1 tables exist idempotently on first cold start.
- * Allows GitHub -> Cloudflare auto-deploys to work immediately without manual wrangler d1 execute.
+ * Ensures the primary `nhantri_state` table exists using Cloudflare D1 `prepare().run()`
+ * (NEVER `db.exec()` with multi-line SQL, which throws D1_ERROR in Cloudflare Workers runtime).
  */
-export async function ensureD1CoreSchema(db: D1Database): Promise<void> {
-  if (d1SchemaReady) return;
-  const statements = [
-    `CREATE TABLE IF NOT EXISTS nhantri_state (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL,
-      version INTEGER NOT NULL DEFAULT 1,
-      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-    )`,
-    `CREATE TABLE IF NOT EXISTS teachers (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      short_name TEXT NOT NULL,
-      subjects_json TEXT NOT NULL,
-      degree TEXT NOT NULL,
-      experience_years INTEGER DEFAULT 5,
-      phone TEXT,
-      room_default TEXT,
-      status TEXT DEFAULT 'ACTIVE'
-    )`,
-    `CREATE TABLE IF NOT EXISTS students (
-      id TEXT PRIMARY KEY,
-      code TEXT UNIQUE NOT NULL,
-      student_code TEXT,
-      full_name TEXT NOT NULL,
-      date_of_birth TEXT,
-      current_class_id INTEGER,
-      grade INTEGER NOT NULL,
-      level TEXT NOT NULL,
-      center_class TEXT NOT NULL,
-      school_class TEXT,
-      school TEXT,
-      homeroom_teacher TEXT,
-      room TEXT,
-      parent_name TEXT,
-      parent_phone TEXT,
-      parent_zalo TEXT,
-      package_type TEXT NOT NULL,
-      has_boarding INTEGER DEFAULT 0,
-      has_shuttle INTEGER DEFAULT 0,
-      annual_prepaid INTEGER DEFAULT 0,
-      pe_conflict_day TEXT,
-      pe_conflict_shift TEXT,
-      evening_makeup_slot TEXT,
-      enrolled_subjects_json TEXT NOT NULL,
-      status TEXT DEFAULT 'ACTIVE',
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    )`,
-    `CREATE TABLE IF NOT EXISTS timetable_slots (
-      id TEXT PRIMARY KEY,
-      week_label TEXT NOT NULL,
-      period TEXT NOT NULL,
-      shift TEXT NOT NULL,
-      time_range TEXT NOT NULL,
-      day TEXT NOT NULL,
-      center_class TEXT NOT NULL,
-      subject TEXT NOT NULL,
-      teacher_id TEXT,
-      teacher_name TEXT NOT NULL,
-      room TEXT NOT NULL,
-      slot_type TEXT NOT NULL,
-      status TEXT DEFAULT 'SCHEDULED',
-      note TEXT
-    )`,
-    `CREATE TABLE IF NOT EXISTS score_records (
-      id TEXT PRIMARY KEY,
-      student_id TEXT NOT NULL,
-      subject TEXT NOT NULL,
-      exam_type TEXT NOT NULL,
-      score REAL NOT NULL,
-      max_score REAL DEFAULT 10.0,
-      exam_date TEXT NOT NULL,
-      school TEXT,
-      source TEXT NOT NULL,
-      verified INTEGER DEFAULT 0,
-      ai_summary TEXT,
-      strengths_json TEXT,
-      improvements_json TEXT,
-      image_url TEXT
-    )`,
-    `CREATE TABLE IF NOT EXISTS attendance_records (
-      id TEXT PRIMARY KEY,
-      attendance_date TEXT NOT NULL,
-      student_id TEXT NOT NULL,
-      center_class TEXT NOT NULL,
-      shift_label TEXT NOT NULL,
-      status TEXT NOT NULL,
-      note TEXT,
-      parent_notified INTEGER DEFAULT 1
-    )`,
-    `CREATE TABLE IF NOT EXISTS tuition_records (
-      id TEXT PRIMARY KEY,
-      student_id TEXT NOT NULL,
-      month_label TEXT NOT NULL,
-      base_amount INTEGER NOT NULL,
-      boarding_amount INTEGER DEFAULT 0,
-      shuttle_amount INTEGER DEFAULT 0,
-      discount_amount INTEGER DEFAULT 0,
-      total_amount INTEGER NOT NULL,
-      paid_amount INTEGER DEFAULT 0,
-      due_date TEXT NOT NULL,
-      status TEXT NOT NULL,
-      payment_method TEXT,
-      paid_at TEXT,
-      reminders_sent INTEGER DEFAULT 0
-    )`,
-    `CREATE TABLE IF NOT EXISTS feedback_tickets (
-      id TEXT PRIMARY KEY,
-      created_at TEXT NOT NULL,
-      author_name TEXT NOT NULL,
-      author_role TEXT NOT NULL,
-      phone TEXT,
-      category TEXT NOT NULL,
-      subject TEXT NOT NULL,
-      message TEXT NOT NULL,
-      status TEXT DEFAULT 'OPEN',
-      reply TEXT
-    )`,
+export async function ensureD1StateTable(db: D1Database): Promise<void> {
+  if (d1StateTableReady) return;
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS nhantri_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1)',
+    )
+    .run();
+  try {
+    await db.prepare('ALTER TABLE nhantri_state ADD COLUMN version INTEGER NOT NULL DEFAULT 1').run();
+  } catch {
+    // Column `version` already exists
+  }
+  d1StateTableReady = true;
+}
+
+/**
+ * Ensures the 7 operational relational SQL tables exist using single-line `prepare().run()`.
+ * Called lazily during background relational sync or admin diagnostics (never blocks public bootstrap).
+ */
+export async function ensureD1RelationalSchema(db: D1Database): Promise<void> {
+  if (d1RelationalTablesReady) return;
+  const ddlStatements = [
+    'CREATE TABLE IF NOT EXISTS teachers (id TEXT PRIMARY KEY, name TEXT NOT NULL, short_name TEXT NOT NULL, subjects_json TEXT NOT NULL, degree TEXT NOT NULL, experience_years INTEGER DEFAULT 5, phone TEXT, room_default TEXT, status TEXT DEFAULT \'ACTIVE\')',
+    'CREATE TABLE IF NOT EXISTS students (id TEXT PRIMARY KEY, code TEXT UNIQUE NOT NULL, student_code TEXT, full_name TEXT NOT NULL, date_of_birth TEXT, current_class_id INTEGER, grade INTEGER NOT NULL, level TEXT NOT NULL, center_class TEXT NOT NULL, school_class TEXT, school TEXT, homeroom_teacher TEXT, room TEXT, parent_name TEXT, parent_phone TEXT, parent_zalo TEXT, package_type TEXT NOT NULL, has_boarding INTEGER DEFAULT 0, has_shuttle INTEGER DEFAULT 0, annual_prepaid INTEGER DEFAULT 0, pe_conflict_day TEXT, pe_conflict_shift TEXT, evening_makeup_slot TEXT, enrolled_subjects_json TEXT NOT NULL, status TEXT DEFAULT \'ACTIVE\', created_at DATETIME DEFAULT CURRENT_TIMESTAMP)',
+    'CREATE TABLE IF NOT EXISTS timetable_slots (id TEXT PRIMARY KEY, week_label TEXT NOT NULL, period TEXT NOT NULL, shift TEXT NOT NULL, time_range TEXT NOT NULL, day TEXT NOT NULL, center_class TEXT NOT NULL, subject TEXT NOT NULL, teacher_id TEXT, teacher_name TEXT NOT NULL, room TEXT NOT NULL, slot_type TEXT NOT NULL, status TEXT DEFAULT \'SCHEDULED\', note TEXT)',
+    'CREATE TABLE IF NOT EXISTS score_records (id TEXT PRIMARY KEY, student_id TEXT NOT NULL, subject TEXT NOT NULL, exam_type TEXT NOT NULL, score REAL NOT NULL, max_score REAL DEFAULT 10.0, exam_date TEXT NOT NULL, school TEXT, source TEXT NOT NULL, verified INTEGER DEFAULT 0, ai_summary TEXT, strengths_json TEXT, improvements_json TEXT, image_url TEXT)',
+    'CREATE TABLE IF NOT EXISTS attendance_records (id TEXT PRIMARY KEY, attendance_date TEXT NOT NULL, student_id TEXT NOT NULL, center_class TEXT NOT NULL, shift_label TEXT NOT NULL, status TEXT NOT NULL, note TEXT, parent_notified INTEGER DEFAULT 1)',
+    'CREATE TABLE IF NOT EXISTS tuition_records (id TEXT PRIMARY KEY, student_id TEXT NOT NULL, month_label TEXT NOT NULL, base_amount INTEGER NOT NULL, boarding_amount INTEGER DEFAULT 0, shuttle_amount INTEGER DEFAULT 0, discount_amount INTEGER DEFAULT 0, total_amount INTEGER NOT NULL, paid_amount INTEGER DEFAULT 0, due_date TEXT NOT NULL, status TEXT NOT NULL, payment_method TEXT, paid_at TEXT, reminders_sent INTEGER DEFAULT 0)',
+    'CREATE TABLE IF NOT EXISTS feedback_tickets (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, author_name TEXT NOT NULL, author_role TEXT NOT NULL, phone TEXT, category TEXT NOT NULL, subject TEXT NOT NULL, message TEXT NOT NULL, status TEXT DEFAULT \'OPEN\', reply TEXT)',
+    'CREATE INDEX IF NOT EXISTS idx_tt_lookup ON timetable_slots(day, period, shift, teacher_id, room)',
   ];
 
-  for (const sql of statements) {
-    await db.exec(sql);
+  for (const sql of ddlStatements) {
+    try {
+      await db.prepare(sql).run();
+    } catch {
+      // Table or index already exists with compatible schema
+    }
   }
-  try {
-    await db.exec('ALTER TABLE nhantri_state ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
-  } catch {
-    // Column already exists
-  }
-  try {
-    await db.exec('CREATE INDEX IF NOT EXISTS idx_tt_lookup ON timetable_slots(day, period, shift, teacher_id, room)');
-  } catch {
-    // Ignore if already exists
-  }
-  d1SchemaReady = true;
+  d1RelationalTablesReady = true;
 }
 
 export function normalizeWorkerState(parsed: DatabaseState): DatabaseState {
@@ -191,24 +98,41 @@ export function normalizeWorkerState(parsed: DatabaseState): DatabaseState {
   if (!Array.isArray(parsed.rooms)) {
     parsed.rooms = structuredClone(INITIAL_DB.rooms);
   }
+  if (!Array.isArray(parsed.courses)) {
+    parsed.courses = structuredClone(INITIAL_DB.courses);
+  }
   if (!Array.isArray(parsed.teacherLeaves)) {
     parsed.teacherLeaves = [];
   }
   if (!Array.isArray(parsed.families)) {
     parsed.families = [];
   }
+  if (!Array.isArray(parsed.scores)) {
+    parsed.scores = [];
+  }
+  if (!Array.isArray(parsed.attendance)) {
+    parsed.attendance = [];
+  }
+  if (!Array.isArray(parsed.tuition)) {
+    parsed.tuition = [];
+  }
+  if (!Array.isArray(parsed.tickets)) {
+    parsed.tickets = [];
+  }
 
   parsed.teachers = (parsed.teachers || []).map((t) => {
+    const subjects = Array.isArray(t.subjects) ? t.subjects : [];
     const teacherGroup =
       t.teacherGroup ||
-      (t.subjects.some((s) => s.toLowerCase().includes('trả bài')) ? 'TUTOR_REVIEW' : 'SUBJECT');
+      (subjects.some((s) => String(s).toLowerCase().includes('trả bài')) ? 'TUTOR_REVIEW' : 'SUBJECT');
     const multiSubjectSupport =
       typeof t.multiSubjectSupport === 'boolean'
         ? t.multiSubjectSupport
         : teacherGroup === 'TUTOR_REVIEW' ||
-          (t.subjects || []).some((s) => s.toLowerCase().includes('nhiều môn'));
+          subjects.some((s) => String(s).toLowerCase().includes('nhiều môn'));
     return {
       ...t,
+      subjects,
       teacherGroup,
       teachableGrades: sanitizeTeachableGrades(t.teachableGrades),
       campuses: sanitizeCampuses(t.campuses),
@@ -273,7 +197,7 @@ export function normalizeWorkerState(parsed: DatabaseState): DatabaseState {
 
   if (Array.isArray(parsed.courses)) {
     parsed.courses = parsed.courses.map((c) => {
-      if (c.level === 'CAP_1' && !c.grades.includes('Lớp 1')) {
+      if (c.level === 'CAP_1' && typeof c.grades === 'string' && !c.grades.includes('Lớp 1')) {
         const seedCap1 = INITIAL_DB.courses.find((sc) => sc.level === 'CAP_1');
         return {
           ...c,
@@ -324,45 +248,40 @@ export function normalizeWorkerState(parsed: DatabaseState): DatabaseState {
 
 /**
  * Projects operational entities into Cloudflare D1 relational SQL tables
- * so SQL analytics, exports, and D1 Studio queries always reflect real live data.
+ * using FK-safe upsert order (no PRAGMA or destructive DELETE that could violate existing FKs).
  */
 export async function syncRelationalD1Tables(
   db: D1Database,
   state: DatabaseState,
 ): Promise<D1RelationalSyncCounts> {
-  await ensureD1CoreSchema(db);
+  await ensureD1RelationalSchema(db);
 
-  const runBatched = async (stmts: D1PreparedStatement[], chunkSize = 40) => {
+  const runBatchedSafe = async (stmts: D1PreparedStatement[], chunkSize = 35): Promise<number> => {
+    let synced = 0;
     for (let i = 0; i < stmts.length; i += chunkSize) {
-      await db.batch(stmts.slice(i, i + chunkSize));
+      const chunk = stmts.slice(i, i + chunkSize);
+      try {
+        await db.batch(chunk);
+        synced += chunk.length;
+      } catch {
+        for (const stmt of chunk) {
+          try {
+            await stmt.run();
+            synced += 1;
+          } catch {
+            // Skip individual row constraint mismatch without aborting entire sync
+          }
+        }
+      }
     }
+    return synced;
   };
 
-  // Clear dependent tables safely in reverse FK order, then upsert current truth
-  try {
-    await db.exec('PRAGMA foreign_keys = OFF');
-  } catch {
-    // D1 may ignore PRAGMA in remote sessions; continue safely
-  }
-
-  const clearStmts = [
-    db.prepare('DELETE FROM score_records'),
-    db.prepare('DELETE FROM attendance_records'),
-    db.prepare('DELETE FROM tuition_records'),
-    db.prepare('DELETE FROM timetable_slots'),
-    db.prepare('DELETE FROM feedback_tickets'),
-    db.prepare('DELETE FROM students'),
-    db.prepare('DELETE FROM teachers'),
-  ];
-  await db.batch(clearStmts);
-
-  // 1. Teachers
+  // 1. Teachers (parent table)
   const teacherStmts = (state.teachers || []).map((t) =>
     db
       .prepare(
-        `INSERT OR REPLACE INTO teachers
-         (id, name, short_name, subjects_json, degree, experience_years, phone, room_default, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        'INSERT OR REPLACE INTO teachers (id, name, short_name, subjects_json, degree, experience_years, phone, room_default, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .bind(
         t.id,
@@ -376,18 +295,13 @@ export async function syncRelationalD1Tables(
         t.status || 'ACTIVE',
       ),
   );
-  if (teacherStmts.length > 0) await runBatched(teacherStmts);
+  const teachersSynced = await runBatchedSafe(teacherStmts);
 
-  // 2. Students
+  // 2. Students (parent table)
   const studentStmts = (state.students || []).map((st) =>
     db
       .prepare(
-        `INSERT OR REPLACE INTO students
-         (id, code, student_code, full_name, grade, level, center_class, school_class, school,
-          homeroom_teacher, room, parent_name, parent_phone, parent_zalo, package_type,
-          has_boarding, has_shuttle, annual_prepaid, pe_conflict_day, pe_conflict_shift,
-          evening_makeup_slot, enrolled_subjects_json, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        'INSERT OR REPLACE INTO students (id, code, student_code, full_name, grade, level, center_class, school_class, school, homeroom_teacher, room, parent_name, parent_phone, parent_zalo, package_type, has_boarding, has_shuttle, annual_prepaid, pe_conflict_day, pe_conflict_shift, evening_makeup_slot, enrolled_subjects_json, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .bind(
         st.id,
@@ -395,7 +309,7 @@ export async function syncRelationalD1Tables(
         st.code,
         st.fullName,
         Number(st.grade || 6),
-        st.level || 'CAP_2',
+        ['CAP_1', 'CAP_2', 'CAP_3'].includes(st.level) ? st.level : 'CAP_2',
         st.centerClass || '',
         st.schoolClass || '',
         st.school || '',
@@ -417,16 +331,13 @@ export async function syncRelationalD1Tables(
         st.status || 'ACTIVE',
       ),
   );
-  if (studentStmts.length > 0) await runBatched(studentStmts);
+  const studentsSynced = await runBatchedSafe(studentStmts);
 
   // 3. Timetable slots
   const ttStmts = (state.timetable || []).map((sl) =>
     db
       .prepare(
-        `INSERT OR REPLACE INTO timetable_slots
-         (id, week_label, period, shift, time_range, day, center_class, subject,
-          teacher_id, teacher_name, room, slot_type, status, note)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        'INSERT OR REPLACE INTO timetable_slots (id, week_label, period, shift, time_range, day, center_class, subject, teacher_id, teacher_name, room, slot_type, status, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .bind(
         sl.id,
@@ -445,16 +356,13 @@ export async function syncRelationalD1Tables(
         sl.note || null,
       ),
   );
-  if (ttStmts.length > 0) await runBatched(ttStmts);
+  const timetableSynced = await runBatchedSafe(ttStmts);
 
   // 4. Score records
   const scoreStmts = (state.scores || []).map((sc) =>
     db
       .prepare(
-        `INSERT OR REPLACE INTO score_records
-         (id, student_id, subject, exam_type, score, max_score, exam_date, school, source,
-          verified, ai_summary, strengths_json, improvements_json, image_url)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        'INSERT OR REPLACE INTO score_records (id, student_id, subject, exam_type, score, max_score, exam_date, school, source, verified, ai_summary, strengths_json, improvements_json, image_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .bind(
         sc.id,
@@ -465,7 +373,7 @@ export async function syncRelationalD1Tables(
         Number(sc.maxScore || 10),
         sc.date || '',
         sc.school || '',
-        sc.source || 'TEACHER_ENTRY',
+        sc.source || 'TEACHER',
         sc.verified ? 1 : 0,
         sc.aiSummary || null,
         JSON.stringify(sc.strengths || []),
@@ -473,15 +381,13 @@ export async function syncRelationalD1Tables(
         sc.imageUrl || null,
       ),
   );
-  if (scoreStmts.length > 0) await runBatched(scoreStmts);
+  const scoresSynced = await runBatchedSafe(scoreStmts);
 
   // 5. Attendance records
   const attStmts = (state.attendance || []).map((a) =>
     db
       .prepare(
-        `INSERT OR REPLACE INTO attendance_records
-         (id, attendance_date, student_id, center_class, shift_label, status, note, parent_notified)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        'INSERT OR REPLACE INTO attendance_records (id, attendance_date, student_id, center_class, shift_label, status, note, parent_notified) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .bind(
         a.id,
@@ -494,16 +400,13 @@ export async function syncRelationalD1Tables(
         a.parentNotified ? 1 : 0,
       ),
   );
-  if (attStmts.length > 0) await runBatched(attStmts);
+  const attSynced = await runBatchedSafe(attStmts);
 
   // 6. Tuition records
   const tuitionStmts = (state.tuition || []).map((tu) =>
     db
       .prepare(
-        `INSERT OR REPLACE INTO tuition_records
-         (id, student_id, month_label, base_amount, boarding_amount, shuttle_amount,
-          discount_amount, total_amount, paid_amount, due_date, status, payment_method, paid_at, reminders_sent)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        'INSERT OR REPLACE INTO tuition_records (id, student_id, month_label, base_amount, boarding_amount, shuttle_amount, discount_amount, total_amount, paid_amount, due_date, status, payment_method, paid_at, reminders_sent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .bind(
         tu.id,
@@ -522,15 +425,13 @@ export async function syncRelationalD1Tables(
         Number(tu.remindersSent || 0),
       ),
   );
-  if (tuitionStmts.length > 0) await runBatched(tuitionStmts);
+  const tuitionSynced = await runBatchedSafe(tuitionStmts);
 
   // 7. Feedback tickets
   const fbStmts = (state.tickets || []).map((fb) =>
     db
       .prepare(
-        `INSERT OR REPLACE INTO feedback_tickets
-         (id, created_at, author_name, author_role, phone, category, subject, message, status, reply)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        'INSERT OR REPLACE INTO feedback_tickets (id, created_at, author_name, author_role, phone, category, subject, message, status, reply) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .bind(
         fb.id,
@@ -545,26 +446,30 @@ export async function syncRelationalD1Tables(
         fb.reply || null,
       ),
   );
-  if (fbStmts.length > 0) await runBatched(fbStmts);
+  const fbSynced = await runBatchedSafe(fbStmts);
 
   return {
-    teachers: teacherStmts.length,
-    students: studentStmts.length,
-    timetableSlots: ttStmts.length,
-    scoreRecords: scoreStmts.length,
-    attendanceRecords: attStmts.length,
-    tuitionRecords: tuitionStmts.length,
-    feedbackTickets: fbStmts.length,
+    teachers: teachersSynced,
+    students: studentsSynced,
+    timetableSlots: timetableSynced,
+    scoreRecords: scoresSynced,
+    attendanceRecords: attSynced,
+    tuitionRecords: tuitionSynced,
+    feedbackTickets: fbSynced,
     syncedAt: new Date().toISOString(),
   };
 }
 
 export async function getD1RelationalCounts(db: D1Database): Promise<D1RelationalSyncCounts | null> {
   try {
-    await ensureD1CoreSchema(db);
+    await ensureD1RelationalSchema(db);
     const countOf = async (table: string): Promise<number> => {
-      const r = await db.prepare(`SELECT COUNT(*) AS cnt FROM ${table}`).first<{ cnt: number }>();
-      return Number(r?.cnt || 0);
+      try {
+        const r = await db.prepare(`SELECT COUNT(*) AS cnt FROM ${table}`).first<{ cnt: number }>();
+        return Number(r?.cnt || 0);
+      } catch {
+        return 0;
+      }
     };
     const [teachers, students, timetableSlots, scoreRecords, attendanceRecords, tuitionRecords, feedbackTickets] =
       await Promise.all([
@@ -639,75 +544,91 @@ export async function invalidateKvBootstrapCache(env: WorkerEnv): Promise<void> 
 }
 
 /**
- * Loads authoritative database state:
+ * Loads authoritative database state with zero-downtime resilience:
  * 1) Cloudflare D1 (`nhantri_state`) — primary truth
  * 2) If D1 is empty, migrates automatically from `NHANTRI_KV` if present (prevents data loss!)
- * 3) If both D1 and KV are empty, performs ONE-TIME migration of `INITIAL_DB` into D1 + KV + D1 SQL tables
- *    and immediately locks `productionMode: true`, `allowDemoPreview: false`.
+ * 3) If both D1 and KV are empty, performs ONE-TIME migration of `INITIAL_DB` into D1 + KV
+ * 4) If D1 encounters a transient read error, gracefully falls back to KV / memory so the site never 500s.
  */
 export async function loadState(
   env: WorkerEnv,
   ctx?: WorkerExecutionContext,
 ): Promise<DatabaseState> {
   if (env.DB) {
-    await ensureD1CoreSchema(env.DB);
-    const row = await env.DB.prepare('SELECT value, version FROM nhantri_state WHERE key = ?')
-      .bind('main')
-      .first<{ value: string; version?: number }>();
-
-    if (row?.value) {
-      const rawParsed = JSON.parse(row.value) as DatabaseState;
-      const needsProductionLock =
-        rawParsed.productionMode !== true || rawParsed.authPolicy?.allowDemoPreview === true;
-      const parsed = normalizeWorkerState(rawParsed);
-      parsed.stateVersion =
-        typeof row.version === 'number' && row.version >= 1
-          ? row.version
-          : typeof parsed.stateVersion === 'number' && parsed.stateVersion >= 1
-            ? parsed.stateVersion
-            : 1;
-      isolateMemoryDb = parsed;
-      if (needsProductionLock) {
-        await saveState(env, parsed, undefined, ctx);
-      }
-      return parsed;
-    }
-
-    // D1 is empty -> Check if NHANTRI_KV already has live data to migrate without losing anything!
-    if (env.NHANTRI_KV) {
+    try {
+      await ensureD1StateTable(env.DB);
+      let row: { value: string; version?: number } | null = null;
       try {
-        const kvRaw = await env.NHANTRI_KV.get(KV_STATE_KEY);
-        if (kvRaw) {
-          const kvParsed = normalizeWorkerState(JSON.parse(kvRaw) as DatabaseState);
-          kvParsed.stateVersion = Math.max(1, Number(kvParsed.stateVersion || 1));
-          await saveState(env, kvParsed, undefined, ctx);
-          return kvParsed;
-        }
+        row = await env.DB.prepare('SELECT value, version FROM nhantri_state WHERE key = ?')
+          .bind('main')
+          .first<{ value: string; version?: number }>();
       } catch {
-        // Proceed to initial one-time seed migration
+        row = await env.DB.prepare('SELECT value FROM nhantri_state WHERE key = ?')
+          .bind('main')
+          .first<{ value: string }>();
       }
-    }
 
-    // One-time migration of existing center data into Cloudflare D1 (stops mockdata mode permanently)
-    const fresh = normalizeWorkerState(structuredClone(INITIAL_DB));
-    fresh.stateVersion = 1;
-    await saveState(env, fresh, undefined, ctx);
-    return fresh;
+      if (row?.value) {
+        const rawParsed = JSON.parse(row.value) as DatabaseState;
+        const needsProductionLock =
+          rawParsed.productionMode !== true || rawParsed.authPolicy?.allowDemoPreview === true;
+        const parsed = normalizeWorkerState(rawParsed);
+        parsed.stateVersion =
+          typeof row.version === 'number' && row.version >= 1
+            ? row.version
+            : typeof parsed.stateVersion === 'number' && parsed.stateVersion >= 1
+              ? parsed.stateVersion
+              : 1;
+        isolateMemoryDb = parsed;
+        if (needsProductionLock) {
+          const lockTask = saveState(env, parsed, undefined, ctx).catch(() => null);
+          if (ctx?.waitUntil) ctx.waitUntil(lockTask);
+          else await lockTask;
+        }
+        return parsed;
+      }
+
+      // D1 is empty -> Check if NHANTRI_KV already has live data to migrate without losing anything!
+      if (env.NHANTRI_KV) {
+        try {
+          const kvRaw = await env.NHANTRI_KV.get(KV_STATE_KEY);
+          if (kvRaw) {
+            const kvParsed = normalizeWorkerState(JSON.parse(kvRaw) as DatabaseState);
+            kvParsed.stateVersion = Math.max(1, Number(kvParsed.stateVersion || 1));
+            await saveState(env, kvParsed, undefined, ctx).catch(() => null);
+            return kvParsed;
+          }
+        } catch {
+          // Proceed to initial one-time seed migration
+        }
+      }
+
+      // One-time migration of existing center data into Cloudflare D1
+      const fresh = normalizeWorkerState(structuredClone(INITIAL_DB));
+      fresh.stateVersion = 1;
+      await saveState(env, fresh, undefined, ctx).catch(() => null);
+      return fresh;
+    } catch {
+      // Resilient fallback to KV / memory if D1 is temporarily unreachable during read
+    }
   }
 
-  // Fallback when running without D1 binding (KV only)
   if (env.NHANTRI_KV) {
-    const raw = await env.NHANTRI_KV.get(KV_STATE_KEY);
-    if (raw) {
-      const parsed = normalizeWorkerState(JSON.parse(raw) as DatabaseState);
-      if (typeof parsed.stateVersion !== 'number' || parsed.stateVersion < 1) parsed.stateVersion = 1;
-      isolateMemoryDb = parsed;
-      return parsed;
+    try {
+      const raw = await env.NHANTRI_KV.get(KV_STATE_KEY);
+      if (raw) {
+        const parsed = normalizeWorkerState(JSON.parse(raw) as DatabaseState);
+        if (typeof parsed.stateVersion !== 'number' || parsed.stateVersion < 1) parsed.stateVersion = 1;
+        isolateMemoryDb = parsed;
+        return parsed;
+      }
+      const fresh = normalizeWorkerState(structuredClone(INITIAL_DB));
+      fresh.stateVersion = 1;
+      await saveState(env, fresh, undefined, ctx).catch(() => null);
+      return fresh;
+    } catch {
+      // Fallback to memory
     }
-    const fresh = normalizeWorkerState(structuredClone(INITIAL_DB));
-    fresh.stateVersion = 1;
-    await saveState(env, fresh, undefined, ctx);
-    return fresh;
   }
 
   if (!isolateMemoryDb) {
@@ -718,9 +639,8 @@ export async function loadState(
 }
 
 /**
- * Atomically persists database state to Cloudflare D1 (strict — never silently drops writes),
- * mirrors to Cloudflare KV, invalidates public bootstrap edge cache, and triggers non-blocking
- * D1 relational SQL table projection via ctx.waitUntil().
+ * Atomically persists database state to Cloudflare D1, mirrors to Cloudflare KV,
+ * invalidates public bootstrap edge cache, and schedules non-blocking D1 relational SQL sync.
  */
 export async function saveState(
   env: WorkerEnv,
@@ -748,7 +668,7 @@ export async function saveState(
   const serialized = JSON.stringify(state);
 
   if (env.DB) {
-    await ensureD1CoreSchema(env.DB);
+    await ensureD1StateTable(env.DB);
     if (typeof expectedVersion === 'number' && Number.isFinite(expectedVersion) && expectedVersion > 0) {
       const upd = await env.DB.prepare(
         'UPDATE nhantri_state SET value = ?, version = ? WHERE key = ? AND version = ?',
@@ -759,8 +679,16 @@ export async function saveState(
         const latest = await env.DB.prepare('SELECT version FROM nhantri_state WHERE key = ?')
           .bind('main')
           .first<{ version?: number }>();
-        state.stateVersion = latest?.version || currentVersion;
-        throw new WorkerStateConflictError(latest?.version || currentVersion);
+        if (latest) {
+          state.stateVersion = latest.version || currentVersion;
+          throw new WorkerStateConflictError(latest.version || currentVersion);
+        }
+        // Row didn't exist yet -> insert it cleanly
+        await env.DB.prepare(
+          'INSERT INTO nhantri_state (key, value, version) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, version = excluded.version',
+        )
+          .bind('main', serialized, nextVersion)
+          .run();
       }
     } else {
       await env.DB.prepare(
