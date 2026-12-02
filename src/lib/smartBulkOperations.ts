@@ -834,6 +834,7 @@ export function recordQrAttendanceCheckIn(
   const statusVn: Record<AttendanceRecord['status'], string> = {
     PRESENT: 'Đã có mặt vào lớp',
     LATE: 'Đến lớp muộn',
+    ABSENT: 'Vắng không phép',
     EXCUSED: 'Nghỉ có phép',
     MAKEUP_EVENING: 'Học bù ca tối',
   };

@@ -82,6 +82,10 @@ import { QuickClassBanner } from './QuickClassHub';
 import { SocialActivityLibrary } from './SocialActivityLibrary';
 import { ShareMenu } from './ShareMenu';
 import { FrontendBannerSlot, FrontendEditorialFeed } from './FrontendPromoLayer';
+import {
+  MicroRemediationChallenge,
+  StudentProgressStreakCard,
+} from './SmartLearningRetentionWidgets';
 import { isBannerVisibleNow, sanitizeSafeUrl } from '../lib/contentStudioEngine';
 
 const BrandedPrintModal = lazy(() =>
@@ -1284,6 +1288,19 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                 </section>
               )}
 
+              {currentUser?.role === 'STUDENT' && workspace && workspace.students?.[0] && (
+                <section className="bg-slate-50 border-b border-slate-200">
+                  <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4">
+                    <StudentProgressStreakCard
+                      student={workspace.students[0]}
+                      attendance={workspace.attendance || []}
+                      scores={workspace.scores || []}
+                      viewerMode="STUDENT"
+                    />
+                  </div>
+                </section>
+              )}
+
               {currentUser?.role === 'TEACHER' && (
                 <section className="bg-blue-950 text-white border-b border-blue-900">
                   <div className="max-w-7xl mx-auto px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -1721,6 +1738,9 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                         </button>
                       )}
                     </div>
+                    {examResult && (
+                      <MicroRemediationChallenge exam={activeExam} answers={examAnswers} />
+                    )}
                     <Suspense
                       fallback={
                         <div className="p-4 text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl">
@@ -2113,6 +2133,14 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
 
                   {focusedStudent && (
                     <div className="space-y-6">
+                      {workspace && (
+                        <StudentProgressStreakCard
+                          student={focusedStudent}
+                          attendance={workspace.attendance || []}
+                          scores={workspace.scores || []}
+                          viewerMode="PARENT"
+                        />
+                      )}
                       {currentUser && workspace && (
                         <Suspense
                           fallback={

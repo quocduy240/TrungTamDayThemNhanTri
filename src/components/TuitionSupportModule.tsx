@@ -32,6 +32,10 @@ import type { MonthlyBillingResult, TeacherPayrollSummary } from '../lib/operati
 import { getStudentsInFamily } from '../lib/tuitionCalculator';
 import { buildTuitionTransferMemo, buildVietQrUrl } from '../lib/vietqr';
 import { buildTuitionReceiptDocumentHtml } from '../lib/brandedDocumentExporter';
+import {
+  buildBatchTuitionZaloMessage,
+  findRenewalCandidates,
+} from '../lib/smartAutomationEngine';
 import { BrandedPrintModal } from './BrandedPrintModal';
 import type { QuickDrawerTarget } from './EntityQuickDrawer';
 
@@ -77,6 +81,7 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
 
   // Phase 4: Teacher Payroll & P&L Engine
   const [showPayrollPanel, setShowPayrollPanel] = useState(false);
+  const [showBatchDispatch, setShowBatchDispatch] = useState(false);
   const [payrollMonth, setPayrollMonth] = useState(defaultMonthLabel);
   const [payrollWeeks, setPayrollWeeks] = useState(4);
   const [subjectRate, setSubjectRate] = useState(180000);
@@ -379,23 +384,151 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setShowBatchDispatch((v) => !v)}
+              className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border cursor-pointer whitespace-nowrap ${
+                showBatchDispatch
+                  ? 'bg-emerald-700 text-white border-emerald-700'
+                  : 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100'
+              }`}
+            >
+              <Send className="w-4 h-4 shrink-0" />
+              <span>Gửi lô Zalo VietQR &amp; Tái tục</span>
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 const next = !showPayrollPanel;
                 setShowPayrollPanel(next);
                 if (next && !payrollSummary) void handleCalculatePayroll();
               }}
-              className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border cursor-pointer ${
+              className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border cursor-pointer whitespace-nowrap ${
                 showPayrollPanel
                   ? 'bg-amber-900 text-white border-amber-900'
                   : 'bg-amber-50 text-amber-950 border-amber-200 hover:bg-amber-100'
               }`}
             >
-              <Calculator className="w-4 h-4" />
+              <Calculator className="w-4 h-4 shrink-0" />
               <span>Chấm công &amp; Thù lao GV</span>
             </button>
           </div>
         )}
       </div>
+
+      {/* Giai đoạn 2: Gửi nhắc phí Zalo VietQR 1 chạm theo lô & Nhắc tái tục gói đóng trước */}
+      {isAdmin && showBatchDispatch && (() => {
+        const unpaidRecords = workspace.tuition.filter((t) => t.status !== 'PAID');
+        const renewalList = findRenewalCandidates(workspace.students, workspace.tuition);
+        const origin = typeof window !== 'undefined' ? window.location.origin : '';
+        return (
+          <div className="bg-white border border-emerald-200 rounded-xl p-4 sm:p-5 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-slate-950 flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>Gửi nhắc học phí Zalo + VietQR 1 chạm theo lô ({unpaidRecords.length} phiếu)</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Tự động ghép đúng số tiền còn lại, số tài khoản, nội dung chuyển khoản và hạn đóng cho từng phụ huynh.
+                </p>
+              </div>
+              {unpaidRecords.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allText = unpaidRecords
+                      .map((r) => buildBatchTuitionZaloMessage(r, siteConfig, origin))
+                      .join('\n\n----------------\n\n');
+                    navigator.clipboard?.writeText(allText);
+                    setNotice(`Đã sao chép toàn bộ ${unpaidRecords.length} tin nhắn Zalo nhắc học phí kèm thông tin VietQR.`);
+                  }}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer whitespace-nowrap"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Chép cả {unpaidRecords.length} tin gửi lô</span>
+                </button>
+              )}
+            </div>
+
+            {unpaidRecords.length === 0 ? (
+              <p className="text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg p-3">
+                Tuyệt vời — Toàn bộ học phí hiện tại đã được thanh toán đủ!
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg max-h-72 overflow-y-auto scroll-touch">
+                {unpaidRecords.map((rec) => {
+                  const due = Math.max(0, rec.totalAmount - rec.paidAmount);
+                  return (
+                    <div
+                      key={rec.id}
+                      className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-950 truncate">
+                          {rec.studentName}{' '}
+                          <span className="font-normal text-slate-500">
+                            · {rec.centerClass} · {rec.monthLabel}
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-slate-600 mt-0.5">
+                          Còn cần đóng:{' '}
+                          <strong className="font-mono-num text-red-700">{formatVnd(due)}</strong> · Hạn{' '}
+                          {rec.dueDate} · PH {rec.parentPhone}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const msg = buildBatchTuitionZaloMessage(rec, siteConfig, origin);
+                          navigator.clipboard?.writeText(msg);
+                          setNotice(`Đã chép tin Zalo nhắc phí VietQR cho em ${rec.studentName}.`);
+                        }}
+                        className="min-h-[36px] px-3 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 rounded-lg inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Chép tin Zalo + VietQR</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {renewalList.length > 0 && (
+              <div className="pt-3 border-t border-slate-200 space-y-2.5">
+                <p className="text-xs font-bold text-slate-900">
+                  Nhắc tái tục sớm gói đóng trước ({renewalList.length} hồ sơ ưu tiên)
+                </p>
+                <div className="grid sm:grid-cols-2 gap-2.5">
+                  {renewalList.slice(0, 6).map(({ student, lastRecord, reason }) => (
+                    <div
+                      key={student.id}
+                      className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-950 truncate">
+                          {student.fullName} · {student.centerClass}
+                        </p>
+                        <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{reason}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const txt = `Kính chào Quý Phụ huynh ${student.parentName} của em ${student.fullName} (${student.centerClass}),\nCảm ơn gia đình đã đồng hành cùng ${siteConfig.shortName || 'Trung Tâm Nhân Trí'} theo gói ${lastRecord.billingCycle === 'ANNUAL_12M' ? 'Đóng trước 12 tháng' : `Đóng gộp ${lastRecord.monthsCount || 3} tháng`}. Trung tâm xin gửi lời mời gia hạn sớm kỳ mới để giữ nguyên suất lớp và ưu đãi học phí -${siteConfig.annualDiscountPercent ?? 10}% dành riêng cho học viên gắn bó!`;
+                          navigator.clipboard?.writeText(txt);
+                          setNotice(`Đã chép lời mời tái tục cho phụ huynh em ${student.fullName}.`);
+                        }}
+                        className="min-h-[34px] px-2.5 text-[11px] font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Chép mời tái tục
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {filteredStudentObj && (
         <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">

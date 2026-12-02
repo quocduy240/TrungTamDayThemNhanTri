@@ -28,6 +28,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import type {
   AuthUser,
@@ -69,8 +70,10 @@ import { BrandedPrintModal } from './BrandedPrintModal';
 import { TeacherPedagogicalPanel } from './TeacherPedagogicalPanel';
 import { TeacherLibraryPanel, TeacherProposalsPanel } from './TeacherLibraryAndProposalsPanel';
 import { CommunitySocialFeed } from './CommunitySocialFeed';
+import { TeacherClassClosingPanel } from './TeacherClassClosingPanel';
 
 type SubTab =
+  | 'close-session'
   | 'schedule'
   | 'classes'
   | 'library'
@@ -1148,8 +1151,9 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
       )}
 
       {/* Navigation Tabs */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-200">
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 border-b border-slate-200">
         {[
+          { id: 'close-session' as const, label: 'Đóng ca 30 giây', icon: Zap },
           { id: 'schedule' as const, label: 'Lịch TKB của tôi', icon: Calendar, count: activeSlots.length },
           {
             id: 'classes' as const,
@@ -1171,7 +1175,7 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setSubTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-t-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap min-h-[44px] border-b-2 ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-t-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 min-h-[44px] border-b-2 ${
                 active
                   ? 'border-blue-900 text-blue-950 bg-white'
                   : 'border-transparent text-slate-600 hover:text-slate-950 hover:bg-slate-100/70'
@@ -1186,6 +1190,15 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
           );
         })}
       </div>
+
+      {/* TAB 0: 30-SECOND CLASS CLOSING MODE */}
+      {subTab === 'close-session' && (
+        <TeacherClassClosingPanel
+          teacherSlots={activeSlots}
+          students={students}
+          onRefresh={onRefresh}
+        />
+      )}
 
       {/* TAB 1: PERSONAL SCHEDULE + EXPORT/SHARE + AUTO-CHANGE NOTIFY CHANNELS */}
       {subTab === 'schedule' && (

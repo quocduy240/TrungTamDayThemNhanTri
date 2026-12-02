@@ -18,9 +18,15 @@ import { getRequestUser, SECURITY_HEADERS } from './security.ts';
 import { getD1RelationalCounts } from './storage.ts';
 import { getTurnstilePublicConfig } from './turnstile.ts';
 import type { EdgeJobType, WorkerEnv, WorkerExecutionContext } from './types.ts';
+import { generateProgressReportsBatch } from '../../src/lib/lifecycleEngine.ts';
+import {
+  executeClassClosingSession,
+  type ClassClosingPayload,
+} from '../../src/lib/smartAutomationEngine.ts';
 
 export interface EdgeRouteDeps {
   loadState: (env: WorkerEnv, ctx?: WorkerExecutionContext) => Promise<DatabaseState>;
+  saveState: (env: WorkerEnv, db: DatabaseState) => Promise<unknown>;
   json: (data: unknown, status?: number) => Response;
 }
 
@@ -430,6 +436,145 @@ export async function handleEdgePlatformRoutes(
     } catch (err) {
       return deps.json({ error: err instanceof Error ? err.message : 'Không thể tạo nhận xét AI.' }, 400);
     }
+  }
+
+  // 13. Smart Automation Phase 1: 30-Second Class Closing (Exception-first attendance + Quick tags + Instant Absence Alert)
+  if (pathname === '/api/v1/automation/close-session' && method === 'POST') {
+    if (!isStaffRole(user.role)) {
+      return deps.json({ error: 'Chỉ giáo viên và ban quản trị được chốt ca học.' }, 403);
+    }
+    const body = (await request.json().catch(() => ({}))) as Partial<ClassClosingPayload>;
+    if (!body.centerClass || !Array.isArray(body.entries) || body.entries.length === 0) {
+      return deps.json({ error: 'Vui lòng chọn lớp học và ít nhất 1 học sinh để chốt ca.' }, 400);
+    }
+    const db = await deps.loadState(env, ctx);
+    const result = executeClassClosingSession(
+      db,
+      {
+        centerClass: String(body.centerClass),
+        shiftLabel: String(body.shiftLabel || 'Ca học chính'),
+        date: String(body.date || new Date().toISOString().slice(0, 10)),
+        subject: body.subject ? String(body.subject) : undefined,
+        entries: body.entries,
+      },
+      user,
+    );
+    await deps.saveState(env, db);
+    if (ctx?.waitUntil) {
+      ctx.waitUntil(
+        appendAuditLogD1(env.DB, {
+          actorName: user.name,
+          actorRole: user.role,
+          action: 'AUTOMATION_CLOSE_SESSION',
+          targetType: 'attendance',
+          targetId: String(body.centerClass),
+          detail: `Chốt ca 30s lớp ${body.centerClass}: ${result.presentCount} có mặt, ${result.unexcusedAbsentCount} vắng KP, ${result.createdNotesCount} nhận xét`,
+          ipAddress: getClientIp(request),
+        }),
+      );
+    }
+    if (result.unexcusedAbsentCount > 0) {
+      publishRealtimeEvent(
+        env,
+        {
+          channel: 'attendance',
+          type: 'ADMIN_BROADCAST',
+          title: `Cảnh báo vắng không phép (${result.unexcusedAbsentCount} HS) · ${body.centerClass}`,
+          detail: result.unexcusedStudents.map((s) => s.name).join(', '),
+          actor: user.name,
+        },
+        ctx,
+      );
+    }
+    return deps.json({ ok: true, result });
+  }
+
+  // 14. Smart Automation Phase 2: Retention Radar Care Log
+  if (pathname === '/api/v1/automation/care-log' && method === 'POST') {
+    if (!isStaffRole(user.role)) {
+      return deps.json({ error: 'Không đủ quyền ghi nhật ký chăm sóc.' }, 403);
+    }
+    const body = (await request.json().catch(() => ({}))) as {
+      studentId?: string;
+      channel?: 'ZALO' | 'PHONE' | 'MEETING';
+      note?: string;
+    };
+    const db = await deps.loadState(env, ctx);
+    const student = (db.students || []).find((s) => s.id === body.studentId);
+    if (!student) {
+      return deps.json({ error: 'Không tìm thấy học sinh để ghi nhận chăm sóc.' }, 404);
+    }
+    const channel = body.channel || 'ZALO';
+    const noteText =
+      String(body.note || '').trim().slice(0, 400) ||
+      `Đã liên hệ chăm sóc phụ huynh qua ${channel} từ Radar Giữ chân.`;
+    if (!Array.isArray(db.pedagogicalNotes)) db.pedagogicalNotes = [];
+    db.pedagogicalNotes.unshift({
+      id: `care-${Date.now().toString(36)}`,
+      studentId: student.id,
+      studentCode: student.code,
+      studentName: student.fullName,
+      centerClass: student.centerClass,
+      grade: student.grade,
+      subject: 'Chăm sóc học viên',
+      type: 'PRAISE',
+      priority: 'NORMAL',
+      content: `[Chăm sóc ${channel}] ${noteText}`,
+      authorName: user.name,
+      authorRole: user.role,
+      createdAt: new Date().toISOString(),
+      resolvedByTutor: true,
+    });
+    await deps.saveState(env, db);
+    return deps.json({
+      ok: true,
+      message: `Đã ghi nhận lịch sử chăm sóc phụ huynh em ${student.fullName} qua ${channel}.`,
+    });
+  }
+
+  // 15. Smart Automation Phase 3: 1-Click No-Login Weekly Parent Digest Link
+  if (pathname === '/api/v1/automation/weekly-digest-link' && method === 'POST') {
+    if (!isStaffRole(user.role)) {
+      return deps.json({ error: 'Không đủ quyền tạo bản tin Sổ Liên Lạc.' }, 403);
+    }
+    const body = (await request.json().catch(() => ({}))) as {
+      studentId?: string;
+      periodLabel?: string;
+      customComment?: string;
+    };
+    const studentId = String(body.studentId || '').trim();
+    if (!studentId) {
+      return deps.json({ error: 'Vui lòng chọn học sinh.' }, 400);
+    }
+    const db = await deps.loadState(env, ctx);
+    const now = new Date();
+    const defaultPeriod = `Tuần ${Math.ceil(now.getDate() / 7)} · Tháng ${now.getMonth() + 1}/${now.getFullYear()}`;
+    const batch = generateProgressReportsBatch(
+      db,
+      {
+        periodLabel: String(body.periodLabel || '').trim() || defaultPeriod,
+        studentIds: [studentId],
+        defaultComment: body.customComment ? String(body.customComment).trim() : undefined,
+      },
+      { email: user.email, role: user.role },
+    );
+    const report = batch.reports[0];
+    if (!report) {
+      return deps.json({ error: 'Không tìm thấy học sinh để tạo Bản tin cuối tuần.' }, 404);
+    }
+    await deps.saveState(env, db);
+    const origin = url.origin;
+    const shareUrl = `${origin}/?report=${encodeURIComponent(report.shareToken)}`;
+    const zaloMessage = [
+      `Kính chào Quý Phụ huynh của em ${report.studentName} (${report.centerClass}),`,
+      `Trung Tâm Nhân Trí gửi Bản tin Tiến bộ ${report.periodLabel}:`,
+      `- Chuyên cần: ${report.attendancePresent} buổi đi học${report.attendanceLate > 0 ? `, ${report.attendanceLate} trễ` : ''}.`,
+      report.avgScore !== null ? `- Điểm TB gần nhất: ${report.avgScore.toFixed(1)}/10.` : '',
+      `- Xem chi tiết trong 15 giây (không cần đăng nhập): ${shareUrl}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    return deps.json({ ok: true, report, shareUrl, zaloMessage });
   }
 
   return null;

@@ -580,6 +580,7 @@ export async function handleApiRequest(
   // Clean Architecture Edge Platform Routes (Phase 1 D1 SQL/Cache/Turnstile, Phase 2 Jobs/Email/Signed R2/PDF, Phase 3 DO Realtime/Workers AI)
   const edgePlatformResponse = await handleEdgePlatformRoutes(request, env, ctx, pathname, {
     loadState: (e, c) => loadStateFromEdge(e, c ?? ctx),
+    saveState: (e, db) => saveState(e, db),
     json,
   });
   if (edgePlatformResponse) {

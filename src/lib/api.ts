@@ -787,3 +787,61 @@ export async function generateEdgeAiStudentEvaluation(studentId: string): Promis
   });
 }
 
+export async function submitClassClosingSession(input: {
+  centerClass: string;
+  shiftLabel: string;
+  date: string;
+  subject?: string;
+  entries: {
+    studentId: string;
+    status: 'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED' | 'MAKEUP_EVENING';
+    tags?: string[];
+    note?: string;
+  }[];
+}): Promise<{
+  ok: boolean;
+  result: {
+    savedAttendanceCount: number;
+    presentCount: number;
+    lateCount: number;
+    excusedCount: number;
+    unexcusedAbsentCount: number;
+    unexcusedStudents: { id: string; name: string; code: string; parentPhone: string }[];
+    createdNotesCount: number;
+    parentSummaryText: string;
+  };
+}> {
+  return apiRequest('/api/v1/automation/close-session', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function logRetentionCareAction(input: {
+  studentId: string;
+  channel: 'ZALO' | 'PHONE' | 'MEETING';
+  note?: string;
+}): Promise<{ ok: boolean; message: string }> {
+  return apiRequest('/api/v1/automation/care-log', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function createWeeklyDigestLink(input: {
+  studentId: string;
+  periodLabel?: string;
+  customComment?: string;
+}): Promise<{
+  ok: boolean;
+  report: { id: string; shareToken: string; studentName: string; periodLabel: string };
+  shareUrl: string;
+  zaloMessage: string;
+}> {
+  return apiRequest('/api/v1/automation/weekly-digest-link', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+

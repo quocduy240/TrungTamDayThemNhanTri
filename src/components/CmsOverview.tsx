@@ -8,10 +8,31 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { AlertTriangle, ArrowRight, BookOpenCheck, Calendar, FileCheck2, GraduationCap, MessageSquareHeart, Wallet } from 'lucide-react';
-import { canManageFinance, formatVnd, type WorkspacePayload } from '../lib/api';
+import {
+  AlertTriangle,
+  ArrowRight,
+  BookOpenCheck,
+  Calendar,
+  Check,
+  CheckCircle2,
+  Copy,
+  FileCheck2,
+  GraduationCap,
+  Link2,
+  MessageSquareHeart,
+  Sparkles,
+  Wallet,
+} from 'lucide-react';
+import {
+  canManageFinance,
+  createWeeklyDigestLink,
+  formatVnd,
+  logRetentionCareAction,
+  type WorkspacePayload,
+} from '../lib/api';
 import { isNumericAcademicScore } from '../lib/gdpt2018ScoreEngine';
-import { computeRetentionRadar } from '../lib/lifecycleEngine';
+import { computeRetentionRadar, type RetentionRiskItem } from '../lib/lifecycleEngine';
+import { buildContextualZaloCareMessage } from '../lib/smartAutomationEngine';
 import { QuickClassBanner } from './QuickClassHub';
 
 interface CmsOverviewProps {
@@ -29,6 +50,12 @@ export const CmsOverview: React.FC<CmsOverviewProps> = ({
   onOpenNotificationPrefs,
   onRefresh,
 }) => {
+  const [copiedCareId, setCopiedCareId] = React.useState<string>('');
+  const [busyDigestId, setBusyDigestId] = React.useState<string>('');
+  const [busyCareId, setBusyCareId] = React.useState<string>('');
+  const [caredStudentIds, setCaredStudentIds] = React.useState<Record<string, boolean>>({});
+  const [actionNotice, setActionNotice] = React.useState<string>('');
+
   const numericScores = useMemo(
     () => workspace.scores.filter((sc) => isNumericAcademicScore(sc)),
     [workspace.scores],
@@ -162,6 +189,94 @@ export const CmsOverview: React.FC<CmsOverviewProps> = ({
           onJumpToAttendance={onJumpToAttendance}
           onOpenNotificationPrefs={onOpenNotificationPrefs}
         />
+      )}
+
+      {/* Giai đoạn 1: Hàng đợi hành động mỗi sáng (Morning Action Inbox) */}
+      {isStaff && (
+        <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-950 flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-blue-900 shrink-0" />
+                <span>Việc cần ưu tiên hôm nay (Hàng đợi thông minh)</span>
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Tự động gom các đầu việc quan trọng nhất để xử lý trong 5 phút mỗi sáng.
+              </p>
+            </div>
+            {actionNotice && (
+              <span className="text-xs font-semibold text-emerald-700">{actionNotice}</span>
+            )}
+          </div>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <a
+              href="#retention-radar-panel"
+              className="p-3.5 rounded-lg border border-slate-200 hover:border-blue-900 hover:bg-blue-50/40 transition-colors block"
+            >
+              <p className="text-[11px] font-medium text-slate-500">Học sinh cần hỏi thăm</p>
+              <p
+                className={`font-mono-num text-xl font-bold mt-1 ${
+                  retentionRisks.length > 0 ? 'text-red-700' : 'text-emerald-700'
+                }`}
+              >
+                {retentionRisks.filter((r) => !caredStudentIds[r.studentId]).length} em
+              </p>
+              <p className="text-[11px] text-blue-900 font-semibold mt-1">Chăm sóc Zalo 1 chạm →</p>
+            </a>
+
+            {canSeeFinance ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('tuition')}
+                className="text-left p-3.5 rounded-lg border border-slate-200 hover:border-blue-900 hover:bg-blue-50/40 transition-colors cursor-pointer"
+              >
+                <p className="text-[11px] font-medium text-slate-500">Phiếu học phí cần nhắc</p>
+                <p
+                  className={`font-mono-num text-xl font-bold mt-1 ${
+                    stats.overdueCount > 0 ? 'text-amber-700' : 'text-emerald-700'
+                  }`}
+                >
+                  {workspace.tuition.filter((t) => t.status !== 'PAID').length} phiếu
+                </p>
+                <p className="text-[11px] text-blue-900 font-semibold mt-1">Gửi lô VietQR →</p>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onNavigate('teacher-portal')}
+                className="text-left p-3.5 rounded-lg border border-slate-200 hover:border-blue-900 hover:bg-blue-50/40 transition-colors cursor-pointer"
+              >
+                <p className="text-[11px] font-medium text-slate-500">Đóng ca 30 giây</p>
+                <p className="font-mono-num text-xl font-bold text-blue-950 mt-1">1 chạm</p>
+                <p className="text-[11px] text-blue-900 font-semibold mt-1">Điểm danh &amp; Nhận xét →</p>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onNavigate('teacher-portal')}
+              className="text-left p-3.5 rounded-lg border border-slate-200 hover:border-blue-900 hover:bg-blue-50/40 transition-colors cursor-pointer"
+            >
+              <p className="text-[11px] font-medium text-slate-500">Cần GV Trả bài kèm thêm</p>
+              <p className="font-mono-num text-xl font-bold text-slate-950 mt-1">
+                {openRemedialNotes.length} ghi chú
+              </p>
+              <p className="text-[11px] text-blue-900 font-semibold mt-1">Mở danh sách kèm →</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('support')}
+              className="text-left p-3.5 rounded-lg border border-slate-200 hover:border-blue-900 hover:bg-blue-50/40 transition-colors cursor-pointer"
+            >
+              <p className="text-[11px] font-medium text-slate-500">Phản hồi phụ huynh mở</p>
+              <p className="font-mono-num text-xl font-bold text-slate-950 mt-1">
+                {workspace.tickets.filter((t) => t.status !== 'RESOLVED').length} yêu cầu
+              </p>
+              <p className="text-[11px] text-blue-900 font-semibold mt-1">Phản hồi ngay →</p>
+            </button>
+          </div>
+        </section>
       )}
 
       {/* KPI Strip — Flat 1px hairline containers, tabular numerals */}
@@ -370,17 +485,17 @@ export const CmsOverview: React.FC<CmsOverviewProps> = ({
         )}
       </div>
 
-      {/* Retention Radar: Early Churn Warning for Staff */}
+      {/* Retention Radar: Early Churn Warning with 1-Click Contextual Zalo Care & Weekly Digest Link */}
       {isStaff && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <div id="retention-radar-panel" className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-4 sm:px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold text-slate-950 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-600" />
-                <span>Cảnh báo sớm nguy cơ nghỉ học (Retention Radar)</span>
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Radar Giữ chân Học sinh (Cảnh báo sớm &amp; Chăm sóc 1 chạm)</span>
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Tự động quét tín hiệu vắng/trễ, điểm giảm sâu, học phí quá hạn và bài tập chưa hoàn tất.
+                Tự động quét tín hiệu vắng/trễ, điểm giảm sâu, học phí quá hạn — soạn sẵn tin nhắn Zalo và link Sổ Liên Lạc tuần không cần đăng nhập.
               </p>
             </div>
             <button
@@ -388,7 +503,7 @@ export const CmsOverview: React.FC<CmsOverviewProps> = ({
               onClick={() => onNavigate('operations')}
               className="text-xs font-semibold text-blue-900 hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
             >
-              <span>Gửi Sổ Liên Lạc</span>
+              <span>Quản lý Sổ Liên Lạc</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -398,42 +513,119 @@ export const CmsOverview: React.FC<CmsOverviewProps> = ({
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
-              {retentionRisks.slice(0, 6).map((risk) => (
-                <div
-                  key={risk.studentId}
-                  className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                >
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span
-                        className={`font-bold ${
-                          risk.riskLevel === 'HIGH' ? 'text-red-700' : 'text-amber-700'
-                        }`}
-                      >
-                        {risk.riskLevel === 'HIGH' ? 'Ưu tiên cao' : 'Cần theo dõi'}
-                      </span>
-                      <span className="text-slate-300">·</span>
-                      <span className="font-bold text-slate-950">{risk.studentName}</span>
-                      <span className="text-slate-400 font-mono-num">({risk.studentCode})</span>
-                      <span className="text-slate-300">·</span>
-                      <span className="text-slate-600">{risk.centerClass}</span>
+              {retentionRisks.slice(0, 8).map((risk: RetentionRiskItem) => {
+                const isCared = Boolean(caredStudentIds[risk.studentId]);
+                return (
+                  <div
+                    key={risk.studentId}
+                    className={`px-4 sm:px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs ${
+                      isCared ? 'bg-emerald-50/40' : ''
+                    }`}
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span
+                          className={`font-bold ${
+                            isCared
+                              ? 'text-emerald-700'
+                              : risk.riskLevel === 'HIGH'
+                                ? 'text-red-700'
+                                : 'text-amber-700'
+                          }`}
+                        >
+                          {isCared
+                            ? 'Đã chăm sóc'
+                            : risk.riskLevel === 'HIGH'
+                              ? 'Ưu tiên cao'
+                              : 'Cần theo dõi'}
+                        </span>
+                        <span className="text-slate-300">·</span>
+                        <span className="font-bold text-slate-950">{risk.studentName}</span>
+                        <span className="text-slate-400 font-mono-num">({risk.studentCode})</span>
+                        <span className="text-slate-300">·</span>
+                        <span className="text-slate-600">{risk.centerClass}</span>
+                      </div>
+                      <p className="text-slate-600">{risk.signals.join(' · ')}</p>
+                      <p className="text-[11px] text-blue-900 font-medium">
+                        Gợi ý: {risk.recommendedAction} · PH: {risk.parentName} ({risk.parentPhone})
+                      </p>
                     </div>
-                    <p className="text-slate-600">{risk.signals.join(' · ')}</p>
-                    <p className="text-[11px] text-blue-900 font-medium">
-                      Gợi ý: {risk.recommendedAction} · PH: {risk.parentName} ({risk.parentPhone})
-                    </p>
+                    <div className="shrink-0 flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const msg = buildContextualZaloCareMessage(risk);
+                          navigator.clipboard?.writeText(msg);
+                          setCopiedCareId(risk.studentId);
+                          setActionNotice(`Đã sao chép tin nhắn Zalo chăm sóc em ${risk.studentName}.`);
+                          setTimeout(() => setCopiedCareId(''), 2200);
+                        }}
+                        className="min-h-[38px] px-3 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 rounded-lg inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        {copiedCareId === risk.studentId ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-700" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {copiedCareId === risk.studentId ? 'Đã chép Zalo' : 'Chép tin Zalo'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busyDigestId === risk.studentId}
+                        onClick={async () => {
+                          setBusyDigestId(risk.studentId);
+                          try {
+                            const res = await createWeeklyDigestLink({ studentId: risk.studentId });
+                            navigator.clipboard?.writeText(res.zaloMessage);
+                            setActionNotice(
+                              `Đã tạo & sao chép link Sổ Liên Lạc tuần không cần đăng nhập cho em ${risk.studentName}.`,
+                            );
+                          } catch {
+                            setActionNotice('Không thể tạo link Sổ Liên Lạc tuần.');
+                          } finally {
+                            setBusyDigestId('');
+                          }
+                        }}
+                        className="min-h-[38px] px-3 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-lg inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                        <span>
+                          {busyDigestId === risk.studentId ? 'Đang tạo...' : 'Link Tuần 1 chạm'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busyCareId === risk.studentId || isCared}
+                        onClick={async () => {
+                          setBusyCareId(risk.studentId);
+                          try {
+                            const res = await logRetentionCareAction({
+                              studentId: risk.studentId,
+                              channel: 'ZALO',
+                              note: `Liên hệ phụ huynh (${risk.signals.join('; ')})`,
+                            });
+                            setCaredStudentIds((prev) => ({ ...prev, [risk.studentId]: true }));
+                            setActionNotice(res.message);
+                            await onRefresh?.();
+                          } catch {
+                            setActionNotice('Không thể lưu nhật ký chăm sóc.');
+                          } finally {
+                            setBusyCareId('');
+                          }
+                        }}
+                        className="min-h-[38px] px-3 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 rounded-lg inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>{isCared ? 'Đã lưu' : 'Đã liên hệ'}</span>
+                      </button>
+                    </div>
                   </div>
-                  <div className="shrink-0 flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('operations')}
-                      className="min-h-[34px] px-3 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 rounded-lg cursor-pointer whitespace-nowrap"
-                    >
-                      Chăm sóc ngay
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -473,6 +665,7 @@ export const CmsOverview: React.FC<CmsOverviewProps> = ({
                   <td className="py-3 px-4 text-xs font-semibold">
                     {a.status === 'PRESENT' && <span className="text-emerald-700">Có mặt</span>}
                     {a.status === 'LATE' && <span className="text-amber-700">Đi trễ</span>}
+                    {a.status === 'ABSENT' && <span className="text-red-700">Vắng không phép</span>}
                     {a.status === 'EXCUSED' && <span className="text-slate-600">Nghỉ có phép</span>}
                     {a.status === 'MAKEUP_EVENING' && <span className="text-blue-900">Học bù tối</span>}
                   </td>

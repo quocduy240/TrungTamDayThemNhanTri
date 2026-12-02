@@ -587,7 +587,7 @@ export interface AttendanceRecord {
   studentName: string;
   centerClass: string;
   shiftLabel: string;
-  status: 'PRESENT' | 'LATE' | 'EXCUSED' | 'MAKEUP_EVENING';
+  status: 'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED' | 'MAKEUP_EVENING';
   note?: string;
   parentNotified: boolean;
 }

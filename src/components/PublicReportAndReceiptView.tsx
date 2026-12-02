@@ -121,7 +121,31 @@ export const PublicProgressReportView: React.FC<{
               </p>
             </div>
 
-            <div className="p-6 space-y-6">
+            <div className="p-5 sm:p-6 space-y-6">
+              {/* 15-Second Visual Attendance & Milestone Summary */}
+              {(() => {
+                const total = report.attendancePresent + report.attendanceLate + report.attendanceAbsent;
+                const rate = total > 0 ? Math.round(((report.attendancePresent + report.attendanceLate) / total) * 100) : 100;
+                return (
+                  <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-blue-950">
+                        Tóm tắt nhanh 15 giây · Chuyên cần {rate}%
+                      </span>
+                      <span className="font-mono-num text-blue-900 font-semibold">
+                        {report.attendancePresent}/{total || report.attendancePresent} buổi đúng giờ
+                      </span>
+                    </div>
+                    <div className="w-full h-2 bg-white border border-blue-200 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-600 rounded-full transition-all"
+                        style={{ width: `${rate}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                 <div className="p-3.5 rounded-lg border border-slate-200">
                   <div className="text-slate-500">Đi học đầy đủ</div>
@@ -182,9 +206,19 @@ export const PublicProgressReportView: React.FC<{
                 </div>
               </div>
 
-              <div className="border-t border-slate-100 pt-4 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+              <div className="border-t border-slate-100 pt-4 flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-500">
                 <span>Trao tri thức – Gửi yêu thương</span>
-                <span className="font-mono-num">Lượt phụ huynh xem: {report.parentViewCount}</span>
+                <div className="flex items-center gap-3">
+                  <span className="font-mono-num">Lượt phụ huynh xem: {report.parentViewCount}</span>
+                  <a
+                    href="https://zalo.me/0947376444"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="print:hidden inline-flex items-center min-h-[34px] px-3 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg"
+                  >
+                    Nhắn Zalo trao đổi với Cô Tâm
+                  </a>
+                </div>
               </div>
             </div>
           </article>

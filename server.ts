@@ -30,6 +30,10 @@ import { createSignedR2MediaUrl } from './worker/lib/r2Media.ts';
 import { getTurnstilePublicConfig } from './worker/lib/turnstile.ts';
 import type { EdgeJobType, WorkerEnv } from './worker/lib/types.ts';
 import {
+  executeClassClosingSession,
+  type ClassClosingPayload,
+} from './src/lib/smartAutomationEngine.ts';
+import {
   ADMIN_EMAIL,
   DEMO_ACCOUNTS,
   extractAuth,
@@ -7805,6 +7809,105 @@ app.post('/api/v1/ai/student-evaluation', requireAuth(['ADMIN', 'MANAGER', 'TEAC
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Không thể tạo nhận xét.' });
   }
+});
+
+// Smart Automation Phase 1-3 Routes (Local Express Parity)
+app.post('/api/v1/automation/close-session', requireAuth(['ADMIN', 'MANAGER', 'TEACHER']), (req: AuthedRequest, res) => {
+  const user = req.user!;
+  const body = (req.body || {}) as Partial<ClassClosingPayload>;
+  if (!body.centerClass || !Array.isArray(body.entries) || body.entries.length === 0) {
+    res.status(400).json({ error: 'Vui lòng chọn lớp học và ít nhất 1 học sinh để chốt ca.' });
+    return;
+  }
+  const db = loadDb();
+  const result = executeClassClosingSession(
+    db,
+    {
+      centerClass: String(body.centerClass),
+      shiftLabel: String(body.shiftLabel || 'Ca học chính'),
+      date: String(body.date || new Date().toISOString().slice(0, 10)),
+      subject: body.subject ? String(body.subject) : undefined,
+      entries: body.entries,
+    },
+    user,
+  );
+  saveDb(db);
+  res.json({ ok: true, result });
+});
+
+app.post('/api/v1/automation/care-log', requireAuth(['ADMIN', 'MANAGER', 'TEACHER']), (req: AuthedRequest, res) => {
+  const user = req.user!;
+  const db = loadDb();
+  const student = (db.students || []).find((s) => s.id === req.body?.studentId);
+  if (!student) {
+    res.status(404).json({ error: 'Không tìm thấy học sinh để ghi nhận chăm sóc.' });
+    return;
+  }
+  const channel = req.body?.channel || 'ZALO';
+  const noteText =
+    String(req.body?.note || '').trim().slice(0, 400) ||
+    `Đã liên hệ chăm sóc phụ huynh qua ${channel} từ Radar Giữ chân.`;
+  if (!Array.isArray(db.pedagogicalNotes)) db.pedagogicalNotes = [];
+  db.pedagogicalNotes.unshift({
+    id: `care-${Date.now().toString(36)}`,
+    studentId: student.id,
+    studentCode: student.code,
+    studentName: student.fullName,
+    centerClass: student.centerClass,
+    grade: student.grade,
+    subject: 'Chăm sóc học viên',
+    type: 'PRAISE',
+    priority: 'NORMAL',
+    content: `[Chăm sóc ${channel}] ${noteText}`,
+    authorName: user.name,
+    authorRole: user.role,
+    createdAt: new Date().toISOString(),
+    resolvedByTutor: true,
+  });
+  saveDb(db);
+  res.json({
+    ok: true,
+    message: `Đã ghi nhận lịch sử chăm sóc phụ huynh em ${student.fullName} qua ${channel}.`,
+  });
+});
+
+app.post('/api/v1/automation/weekly-digest-link', requireAuth(['ADMIN', 'MANAGER', 'TEACHER']), (req: AuthedRequest, res) => {
+  const user = req.user!;
+  const studentId = String(req.body?.studentId || '').trim();
+  if (!studentId) {
+    res.status(400).json({ error: 'Vui lòng chọn học sinh.' });
+    return;
+  }
+  const db = loadDb();
+  const now = new Date();
+  const defaultPeriod = `Tuần ${Math.ceil(now.getDate() / 7)} · Tháng ${now.getMonth() + 1}/${now.getFullYear()}`;
+  const batch = generateProgressReportsBatch(
+    db,
+    {
+      periodLabel: String(req.body?.periodLabel || '').trim() || defaultPeriod,
+      studentIds: [studentId],
+      defaultComment: req.body?.customComment ? String(req.body.customComment).trim() : undefined,
+    },
+    { email: user.email, role: user.role },
+  );
+  const report = batch.reports[0];
+  if (!report) {
+    res.status(404).json({ error: 'Không tìm thấy học sinh để tạo Bản tin cuối tuần.' });
+    return;
+  }
+  saveDb(db);
+  const origin = `${req.protocol}://${req.get('host')}`;
+  const shareUrl = `${origin}/?report=${encodeURIComponent(report.shareToken)}`;
+  const zaloMessage = [
+    `Kính chào Quý Phụ huynh của em ${report.studentName} (${report.centerClass}),`,
+    `Trung Tâm Nhân Trí gửi Bản tin Tiến bộ ${report.periodLabel}:`,
+    `- Chuyên cần: ${report.attendancePresent} buổi đi học${report.attendanceLate > 0 ? `, ${report.attendanceLate} trễ` : ''}.`,
+    report.avgScore !== null ? `- Điểm TB gần nhất: ${report.avgScore.toFixed(1)}/10.` : '',
+    `- Xem chi tiết trong 15 giây (không cần đăng nhập): ${shareUrl}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+  res.json({ ok: true, report, shareUrl, zaloMessage });
 });
 
 // Global JSON body syntax error & unexpected API error handler (never leaks HTML stack traces)
