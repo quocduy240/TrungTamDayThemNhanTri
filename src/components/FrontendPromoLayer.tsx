@@ -343,7 +343,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({ ar
   return (
     <div className="space-y-8">
       {/* Cổng Tra cứu Điểm số & Học bạ Chuẩn GDPT 2018 (Lớp 6–12) */}
-      <Gdpt2018FrontendTranscriptLookup />
+      <Gdpt2018FrontendTranscriptLookup layoutVariant="HORIZONTAL_BAR" />
 
       {published.length > 0 && (
         <section className="space-y-5">

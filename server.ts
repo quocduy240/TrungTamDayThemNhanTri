@@ -252,11 +252,14 @@ import {
   calculateTeacherPayrollSummary,
   convertTicketToStudentAndTuition,
   generateMonthlyTuitionBatch,
+  lookupProspectStatus,
   postPayrollToExpenses,
+  registerProspectLead,
   restoreArchivedStudent,
   restoreArchivedTeacher,
   validateSnapshotPackage,
   type ConvertTicketInput,
+  type ProspectRegisterInput,
 } from './src/lib/operationsEngine.ts';
 import {
   adjustStudentCredits,
@@ -1616,6 +1619,55 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
 });
 
 // ============================================================
+// PUBLIC PROSPECT REGISTRATION & 2-FACTOR APPROVAL STATUS
+// ============================================================
+
+app.post('/api/v1/public/prospect-register', (req, res) => {
+  const clientIp = req.ip || 'local';
+  if (isRateLimited(clientIp, 'prospect-register', 10, 60_000)) {
+    res.status(429).json({ error: 'Bạn thao tác quá nhanh. Vui lòng thử lại sau 1 phút.' });
+    return;
+  }
+  const db = loadDb();
+  try {
+    const input = (req.body || {}) as ProspectRegisterInput;
+    const { ticket, prospect } = registerProspectLead(db, input);
+    saveDb(db);
+    res.status(201).json({
+      ok: true,
+      ticketId: ticket.id,
+      trackingCode: prospect.trackingCode,
+      prospect,
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Không thể gửi đăng ký tài khoản mới.',
+    });
+  }
+});
+
+app.post('/api/v1/public/prospect-status', (req, res) => {
+  const clientIp = req.ip || 'local';
+  if (isRateLimited(clientIp, 'prospect-status', 20, 60_000)) {
+    res.status(429).json({ error: 'Bạn tra cứu quá nhanh. Vui lòng thử lại sau 1 phút.' });
+    return;
+  }
+  const trackingCode = String(req.body?.trackingCode || '').trim().toUpperCase();
+  const phoneLast4 = String(req.body?.phoneLast4 || '').replace(/\D/g, '').slice(-4);
+  if (!trackingCode || phoneLast4.length !== 4) {
+    res.status(400).json({ error: 'Vui lòng nhập Mã đăng ký (DK-...) và đúng 4 số cuối điện thoại.' });
+    return;
+  }
+  const db = loadDb();
+  const status = lookupProspectStatus(db, trackingCode, phoneLast4);
+  if (!status) {
+    res.status(404).json({ error: 'Không tìm thấy hồ sơ khớp Mã đăng ký và 4 số cuối SĐT.' });
+    return;
+  }
+  res.json({ ok: true, status });
+});
+
+// ============================================================
 // COURSE ENROLLMENT (PUBLIC -> CREATES STUDENT + 12M/SIBLING TUITION)
 // ============================================================
 
@@ -1637,6 +1689,7 @@ app.post('/api/v1/enrollments', (req, res) => {
     hasShuttle,
     annualPrepaid,
     peConflictDay,
+    trackingCode,
   } = req.body || {};
 
   if (!studentName || typeof studentName !== 'string' || studentName.trim().length < 2) {
@@ -1789,21 +1842,73 @@ app.post('/api/v1/enrollments', (req, res) => {
     remindersSent: 0,
   };
 
-  const newTicket: FeedbackTicket = {
-    id: `tk-${Date.now()}`,
-    createdAt: nowFormatted(),
-    authorName: `${newStudent.parentName} (PH em ${newStudent.fullName})`.slice(0, 120),
-    authorRole: 'GUEST',
-    phone: newStudent.parentPhone,
-    category: 'CONSULTATION',
-    subject: `Đăng ký khóa ${course.title}`.slice(0, 180),
-    message: `Đăng ký lớp ${centerClass}, môn: ${subjectsArray.join(', ')}. Bán trú: ${hasBoarding ? 'Có' : 'Không'}, Đưa rước: ${hasShuttle ? 'Có' : 'Không'}, Chu kỳ: ${billingCycle === 'ANNUAL_12M' ? 'Nguyên năm 12 tháng (-10% HP chính)' : 'Theo tháng'}.`,
-    status: 'OPEN',
-  };
+  const cleanTrackingCode =
+    typeof trackingCode === 'string' ? trackingCode.trim().toUpperCase().slice(0, 20) : '';
+  const existingProspectTicket = cleanTrackingCode
+    ? db.tickets.find(
+        (t) =>
+          t.prospectMeta &&
+          t.prospectMeta.trackingCode.toUpperCase() === cleanTrackingCode &&
+          t.prospectMeta.approvalStatus !== 'APPROVED',
+      )
+    : undefined;
 
   db.students.unshift(newStudent);
   db.tuition.unshift(newTuition);
-  db.tickets.unshift(newTicket);
+
+  if (existingProspectTicket && existingProspectTicket.prospectMeta) {
+    existingProspectTicket.prospectMeta = {
+      ...existingProspectTicket.prospectMeta,
+      studentName: newStudent.fullName,
+      parentName: newStudent.parentName,
+      parentPhone: newStudent.parentPhone,
+      grade: numericGrade,
+      school: newStudent.school,
+      courseId: course.id,
+      courseTitle: course.title,
+      selectedSubjects: subjectsArray,
+      hasBoarding: Boolean(hasBoarding),
+      hasShuttle: Boolean(hasShuttle),
+      annualPrepaid: Boolean(annualPrepaid),
+      convertedStudentId: newStudent.id,
+      convertedStudentCode: newStudent.code,
+      convertedCenterClass: newStudent.centerClass,
+    };
+    existingProspectTicket.subject = `[Đăng ký khóa · ${cleanTrackingCode}] ${newStudent.fullName} — ${course.title}`.slice(0, 180);
+    existingProspectTicket.message = `${existingProspectTicket.message} | Đã chọn khóa ${course.title} (${centerClass}, môn: ${subjectsArray.join(', ')}, dự kiến ${calc.totalAmount.toLocaleString('vi-VN')}đ).`;
+  } else {
+    const newTicket: FeedbackTicket = {
+      id: `tk-${Date.now()}`,
+      createdAt: nowFormatted(),
+      authorName: `${newStudent.parentName} (PH em ${newStudent.fullName})`.slice(0, 120),
+      authorRole: 'GUEST',
+      phone: newStudent.parentPhone,
+      category: 'CONSULTATION',
+      subject: `Đăng ký khóa ${course.title}`.slice(0, 180),
+      message: `Đăng ký lớp ${centerClass}, môn: ${subjectsArray.join(', ')}. Bán trú: ${hasBoarding ? 'Có' : 'Không'}, Đưa rước: ${hasShuttle ? 'Có' : 'Không'}, Chu kỳ: ${billingCycle === 'ANNUAL_12M' ? 'Nguyên năm 12 tháng (-10% HP chính)' : 'Theo tháng'}.`,
+      status: 'OPEN',
+      prospectMeta: {
+        trackingCode: `DK-${Date.now().toString(36).toUpperCase().slice(-6)}`,
+        applicantRole: 'PARENT',
+        studentName: newStudent.fullName,
+        parentName: newStudent.parentName,
+        parentPhone: newStudent.parentPhone,
+        grade: numericGrade,
+        school: newStudent.school,
+        courseId: course.id,
+        courseTitle: course.title,
+        selectedSubjects: subjectsArray,
+        hasBoarding: Boolean(hasBoarding),
+        hasShuttle: Boolean(hasShuttle),
+        annualPrepaid: Boolean(annualPrepaid),
+        approvalStatus: 'PENDING',
+        convertedStudentId: newStudent.id,
+        convertedStudentCode: newStudent.code,
+        convertedCenterClass: newStudent.centerClass,
+      },
+    };
+    db.tickets.unshift(newTicket);
+  }
   db.notifications.unshift({
     id: `ntf-${Date.now()}`,
     createdAt: nowFormatted(),
@@ -1815,7 +1920,11 @@ app.post('/api/v1/enrollments', (req, res) => {
   });
 
   saveDb(db);
-  res.status(201).json({ student: newStudent, tuition: newTuition });
+  res.status(201).json({
+    student: newStudent,
+    tuition: newTuition,
+    trackingCode: existingProspectTicket?.prospectMeta?.trackingCode || cleanTrackingCode || undefined,
+  });
 });
 
 // ============================================================

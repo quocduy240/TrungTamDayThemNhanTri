@@ -1,13 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Award,
+  BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   FileSpreadsheet,
   GraduationCap,
   RefreshCw,
   Save,
   Search,
+  ShieldCheck,
   UserCheck,
   Users,
   X,
@@ -1580,6 +1585,7 @@ export const Gdpt2018BackendScorebookPanel: React.FC<Gdpt2018BackendScorebookPan
               transcript={selectedStudentTranscript}
               students={gdptEligibleStudents}
               onSelectStudentId={onSelectStudentId}
+              allowStudentSwitcher={true}
             />
           )}
 
@@ -1643,32 +1649,90 @@ export const GdptStudentTranscriptCard: React.FC<{
   transcript: ReturnType<typeof buildStudentFullTranscript>;
   students?: Student[];
   onSelectStudentId?: (id: string) => void;
-}> = ({ transcript, students, onSelectStudentId }) => {
+  allowStudentSwitcher?: boolean;
+  compactHeader?: boolean;
+}> = ({
+  transcript,
+  students,
+  onSelectStudentId,
+  allowStudentSwitcher = false,
+  compactHeader = false,
+}) => {
   const { student, gradeLevel, academicYear, subjects, overallStats } = transcript;
+  const [semesterTab, setSemesterTab] = useState<'FULL_YEAR' | 'HK1' | 'HK2'>('FULL_YEAR');
+  const [showFormula, setShowFormula] = useState(false);
+
+  const formatTxList = (
+    sub: (typeof subjects)[number],
+    row: GdptSemesterInputRow,
+  ): string => {
+    if (sub.evaluationType === 'SCORE') {
+      const vals = row.txScores
+        .slice(0, sub.requiredTxCount)
+        .map((v) => (typeof v === 'number' ? v.toFixed(1) : '–'));
+      if (sub.hasStudyTopic && typeof row.chuyenDeScore === 'number') {
+        vals.push(`CĐ ${row.chuyenDeScore.toFixed(1)}`);
+      }
+      return vals.join(' · ');
+    }
+    return row.txPass
+      .slice(0, sub.requiredTxCount)
+      .map((v) => (v === 'DAT' ? 'Đ' : v === 'CHUA_DAT' ? 'CĐ' : '–'))
+      .join(' · ');
+  };
+
+  const formatGkCk = (
+    sub: (typeof subjects)[number],
+    row: GdptSemesterInputRow,
+  ): string => {
+    if (sub.evaluationType === 'SCORE') {
+      const gk = typeof row.gkScore === 'number' ? row.gkScore.toFixed(1) : '–';
+      const ck = typeof row.ckScore === 'number' ? row.ckScore.toFixed(1) : '–';
+      return `${gk} / ${ck}`;
+    }
+    const gk = row.gkPass === 'DAT' ? 'Đ' : row.gkPass === 'CHUA_DAT' ? 'CĐ' : '–';
+    const ck = row.ckPass === 'DAT' ? 'Đ' : row.ckPass === 'CHUA_DAT' ? 'CĐ' : '–';
+    return `${gk} / ${ck}`;
+  };
+
+  const formatMetricCell = (
+    sub: (typeof subjects)[number],
+    avgScore: number | null,
+    passStatus: GdptPassStatus | null,
+  ): string => {
+    if (sub.evaluationType === 'SCORE') {
+      return typeof avgScore === 'number' ? avgScore.toFixed(1) : '—';
+    }
+    if (passStatus === 'DAT') return 'Đạt';
+    if (passStatus === 'CHUA_DAT') return 'Chưa đạt';
+    return '—';
+  };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs space-y-4 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h3 className="text-base font-extrabold text-slate-950">
-              Bảng điểm Học bạ Chuẩn GDPT 2018 · {student.fullName} ({student.code})
-            </h3>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-900 text-white">
-              Khối {gradeLevel} · Lớp {student.centerClass} · Năm học {academicYear}
-            </span>
+    <div className="bg-white border border-slate-200 rounded-xl overflow-hidden space-y-4 p-4 sm:p-5">
+      {/* Header identity strip */}
+      {!compactHeader && (
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3.5 border-b border-slate-200">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <h3 className="text-base font-bold text-slate-950 tracking-tight">
+                {student.fullName}
+              </h3>
+              <span className="font-mono-num text-xs font-semibold text-blue-900">
+                {student.code}
+              </span>
+            </div>
+            <p className="text-xs text-slate-600">
+              Khối {gradeLevel} · {student.centerClass} · {student.school || 'THCS/THPT Long Xuyên'} · Năm học{' '}
+              <span className="font-mono-num font-medium text-slate-800">{academicYear}</span>
+            </p>
           </div>
-          <p className="text-xs text-slate-600 mt-0.5">
-            Trường: {student.school || 'THCS/THPT Long Xuyên'} · Công thức Thông tư 22/2021/TT-BGDĐT: ĐTBmhk = (∑TX + CĐ + 2×GK + 3×CK) / (N_tx + N_cđ + 5) · ĐTBmcn = (ĐTB_HK1 + 2×ĐTB_HK2) / 3
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {students && students.length > 1 && onSelectStudentId && (
+          {allowStudentSwitcher && students && students.length > 1 && onSelectStudentId && (
             <select
               value={student.id}
               onChange={(e) => onSelectStudentId(e.target.value)}
-              className="px-3 py-1.5 text-xs font-bold border border-slate-300 rounded-lg bg-white text-slate-950"
+              className="min-h-[40px] px-3 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-950 focus:outline-none focus:border-blue-900"
             >
               {students.map((st) => (
                 <option key={st.id} value={st.id}>
@@ -1677,151 +1741,255 @@ export const GdptStudentTranscriptCard: React.FC<{
               ))}
             </select>
           )}
+        </div>
+      )}
 
-          <div className="flex items-center gap-2 text-xs">
-            <span className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 font-bold text-blue-950">
-              HK1: {overallStats.hk1AvgAllScoreSubjects?.toFixed(1) ?? '—'} (
-              {overallStats.academicPerformanceHK1})
-            </span>
-            <span className="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 font-bold text-indigo-950">
-              HK2: {overallStats.hk2AvgAllScoreSubjects?.toFixed(1) ?? '—'} (
-              {overallStats.academicPerformanceHK2})
-            </span>
-            <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 font-extrabold text-emerald-950">
-              Cả năm: {overallStats.fullYearAvgAllScoreSubjects?.toFixed(1) ?? '—'} (
-              {overallStats.academicPerformanceFullYear})
-            </span>
+      {/* 4-Column Academic Summary Strip (Single Elevation, Tabular Numerals) */}
+      {!compactHeader && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 border border-slate-200 rounded-xl bg-slate-50/70 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 overflow-hidden">
+          <div className="p-3.5 space-y-1">
+            <p className="text-[11px] font-medium text-slate-500">Học lực Cả năm</p>
+            <p className="text-sm font-bold text-slate-950 flex items-center gap-1.5">
+              <Award className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span>{overallStats.academicPerformanceFullYear || 'Đang cập nhật'}</span>
+            </p>
+          </div>
+          <div className="p-3.5 space-y-1">
+            <p className="text-[11px] font-medium text-slate-500">ĐTB Học kỳ 1</p>
+            <div className="flex items-baseline gap-2">
+              <span className="font-mono-num text-lg font-extrabold text-slate-950">
+                {overallStats.hk1AvgAllScoreSubjects?.toFixed(1) ?? '—'}
+              </span>
+              <span className="text-xs font-medium text-slate-600">
+                {overallStats.academicPerformanceHK1}
+              </span>
+            </div>
+          </div>
+          <div className="p-3.5 space-y-1">
+            <p className="text-[11px] font-medium text-slate-500">ĐTB Học kỳ 2</p>
+            <div className="flex items-baseline gap-2">
+              <span className="font-mono-num text-lg font-extrabold text-slate-950">
+                {overallStats.hk2AvgAllScoreSubjects?.toFixed(1) ?? '—'}
+              </span>
+              <span className="text-xs font-medium text-slate-600">
+                {overallStats.academicPerformanceHK2}
+              </span>
+            </div>
+          </div>
+          <div className="p-3.5 space-y-1 bg-blue-50/50">
+            <p className="text-[11px] font-semibold text-blue-900">ĐTB Cả năm</p>
+            <div className="flex items-baseline gap-2">
+              <span className="font-mono-num text-lg font-extrabold text-blue-950">
+                {overallStats.fullYearAvgAllScoreSubjects?.toFixed(1) ?? '—'}
+              </span>
+              <span className="text-xs font-medium text-blue-900">
+                ({subjects.length} môn)
+              </span>
+            </div>
           </div>
         </div>
+      )}
+
+      {/* Semester Tab Bar + Expandable TT22 Formula Disclosure */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="inline-flex p-1 bg-slate-100 border border-slate-200 rounded-lg">
+          {(
+            [
+              { id: 'FULL_YEAR', label: 'Tổng kết Cả năm' },
+              { id: 'HK1', label: 'Chi tiết HK1' },
+              { id: 'HK2', label: 'Chi tiết HK2' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setSemesterTab(tab.id)}
+              className={`min-h-[36px] px-3 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                semesterTab === tab.id
+                  ? 'bg-white text-blue-950 shadow-xs border border-slate-200'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setShowFormula((v) => !v)}
+          className="inline-flex items-center gap-1 min-h-[36px] px-2.5 text-xs font-medium text-slate-600 hover:text-blue-900 cursor-pointer"
+        >
+          <BookOpen className="w-3.5 h-3.5" />
+          <span>Công thức TT22/2021</span>
+          {showFormula ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+        </button>
       </div>
 
-      <div className="overflow-x-auto">
+      {showFormula && (
+        <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 leading-relaxed">
+          <strong className="text-slate-900">Thông tư 22/2021/TT-BGDĐT:</strong>{' '}
+          <span className="font-mono-num">
+            ĐTBmhk = (∑ĐĐGtx + ĐĐG_cđ + 2×ĐĐGgk + 3×ĐĐGck) / (N_tx + N_cđ + 5)
+          </span>{' '}
+          ·{' '}
+          <span className="font-mono-num">ĐTBmcn = (ĐTBmhk1 + 2×ĐTBmhk2) / 3</span>.
+        </div>
+      )}
+
+      {/* Desktop Clean 5-Column Score Table */}
+      <div className="hidden md:block overflow-x-auto border border-slate-200 rounded-xl">
         <table className="w-full text-left text-xs border-collapse">
-          <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
-            <tr>
-              <th className="py-2.5 px-3 font-bold">Môn học</th>
-              <th className="py-2.5 px-2 font-bold text-center">Phân loại</th>
-              <th className="py-2.5 px-2 font-bold text-center bg-blue-50/60">
-                ĐĐGtx HK1
-              </th>
-              <th className="py-2.5 px-2 font-bold text-center bg-blue-50/60">GK / CK HK1</th>
-              <th className="py-2.5 px-2 font-extrabold text-center bg-blue-100/70 text-blue-950">
-                ĐTB HK1
-              </th>
-              <th className="py-2.5 px-2 font-bold text-center bg-indigo-50/60">
-                ĐĐGtx HK2
-              </th>
-              <th className="py-2.5 px-2 font-bold text-center bg-indigo-50/60">GK / CK HK2</th>
-              <th className="py-2.5 px-2 font-extrabold text-center bg-indigo-100/70 text-indigo-950">
-                ĐTB HK2
-              </th>
-              <th className="py-2.5 px-3 font-extrabold text-center bg-emerald-100/80 text-emerald-950">
-                CẢ NĂM
-              </th>
-              <th className="py-2.5 px-3 font-bold">Nhận xét chuyên môn</th>
-            </tr>
+          <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+            {semesterTab === 'FULL_YEAR' ? (
+              <tr>
+                <th className="py-2.5 px-3.5 font-semibold">Môn học</th>
+                <th className="py-2.5 px-3 font-semibold text-right w-24">ĐTB HK1</th>
+                <th className="py-2.5 px-3 font-semibold text-right w-24">ĐTB HK2</th>
+                <th className="py-2.5 px-3.5 font-bold text-right w-28 text-blue-950 bg-blue-50/40">
+                  Cả năm
+                </th>
+                <th className="py-2.5 px-3.5 font-semibold">Nhận xét chuyên môn</th>
+              </tr>
+            ) : (
+              <tr>
+                <th className="py-2.5 px-3.5 font-semibold">Môn học</th>
+                <th className="py-2.5 px-3 font-semibold text-center">
+                  ĐĐGtx ({semesterTab === 'HK1' ? 'HK1' : 'HK2'})
+                </th>
+                <th className="py-2.5 px-3 font-semibold text-center w-28">Giữa kì / Cuối kì</th>
+                <th className="py-2.5 px-3.5 font-bold text-right w-28 text-blue-950 bg-blue-50/40">
+                  ĐTB {semesterTab === 'HK1' ? 'HK1' : 'HK2'}
+                </th>
+                <th className="py-2.5 px-3.5 font-semibold">Nhận xét</th>
+              </tr>
+            )}
           </thead>
           <tbody className="divide-y divide-slate-200">
             {subjects.map((sub) => {
-              const formatTxList = (row: GdptSemesterInputRow) => {
-                if (sub.evaluationType === 'SCORE') {
-                  const vals = row.txScores
-                    .slice(0, sub.requiredTxCount)
-                    .map((v) => (typeof v === 'number' ? v.toFixed(1) : '–'));
-                  if (sub.hasStudyTopic && typeof row.chuyenDeScore === 'number') {
-                    vals.push(`CĐ:${row.chuyenDeScore.toFixed(1)}`);
-                  }
-                  return vals.join(' · ');
-                }
-                const vals = row.txPass
-                  .slice(0, sub.requiredTxCount)
-                  .map((v) => (v === 'DAT' ? 'Đ' : v === 'CHUA_DAT' ? 'CĐ' : '–'));
-                return vals.join(' · ');
-              };
-
-              const formatGkCk = (row: GdptSemesterInputRow) => {
-                if (sub.evaluationType === 'SCORE') {
-                  const gk = typeof row.gkScore === 'number' ? row.gkScore.toFixed(1) : '–';
-                  const ck = typeof row.ckScore === 'number' ? row.ckScore.toFixed(1) : '–';
-                  return `${gk} / ${ck}`;
-                }
-                const gk = row.gkPass === 'DAT' ? 'Đ' : row.gkPass === 'CHUA_DAT' ? 'CĐ' : '–';
-                const ck = row.ckPass === 'DAT' ? 'Đ' : row.ckPass === 'CHUA_DAT' ? 'CĐ' : '–';
-                return `${gk} / ${ck}`;
-              };
-
+              const activeSem = semesterTab === 'HK1' ? sub.hk1 : sub.hk2;
               return (
-                <tr key={sub.subjectCode} className="hover:bg-slate-50">
-                  <td className="py-2.5 px-3">
-                    <div className="font-bold text-slate-950">
-                      {sub.subjectName}{' '}
-                      <span className="font-mono-num text-[11px] text-slate-500">
-                        ({sub.subjectCode})
-                      </span>
-                    </div>
-                    <div className="text-[10px] text-slate-500">
-                      {sub.periodsPerYear} tiết/năm · {sub.requiredTxCount} cột ĐĐGtx
-                      {sub.hasStudyTopic ? ' · Có Chuyên đề' : ''}
+                <tr key={sub.subjectCode} className="hover:bg-slate-50/80 transition-colors">
+                  <td className="py-2.5 px-3.5">
+                    <div className="font-semibold text-slate-950">{sub.subjectName}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {sub.requirementType === 'MANDATORY' ? 'Bắt buộc' : 'Lựa chọn'} ·{' '}
+                      <span className="font-mono-num">{sub.requiredTxCount}</span> cột TX
+                      {sub.hasStudyTopic ? ' · Chuyên đề' : ''}
                     </div>
                   </td>
-                  <td className="py-2 px-2 text-center">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        sub.requirementType === 'MANDATORY'
-                          ? 'bg-slate-100 text-slate-800'
-                          : 'bg-amber-100 text-amber-900'
-                      }`}
-                    >
-                      {sub.requirementType === 'MANDATORY' ? 'Bắt buộc' : 'Lựa chọn'}
-                    </span>
-                  </td>
-                  <td className="py-2 px-2 text-center font-mono-num text-slate-700 bg-blue-50/20">
-                    {formatTxList(sub.hk1.row)}
-                  </td>
-                  <td className="py-2 px-2 text-center font-mono-num text-slate-700 bg-blue-50/20">
-                    {formatGkCk(sub.hk1.row)}
-                  </td>
-                  <td className="py-2 px-2 text-center font-mono-num font-extrabold bg-blue-50/60 text-blue-950">
-                    {sub.evaluationType === 'SCORE'
-                      ? sub.hk1.avgScore?.toFixed(1) ?? '—'
-                      : sub.hk1.passStatus === 'DAT'
-                        ? 'Đạt'
-                        : sub.hk1.passStatus === 'CHUA_DAT'
-                          ? 'Chưa đạt'
-                          : '—'}
-                  </td>
-                  <td className="py-2 px-2 text-center font-mono-num text-slate-700 bg-indigo-50/20">
-                    {formatTxList(sub.hk2.row)}
-                  </td>
-                  <td className="py-2 px-2 text-center font-mono-num text-slate-700 bg-indigo-50/20">
-                    {formatGkCk(sub.hk2.row)}
-                  </td>
-                  <td className="py-2 px-2 text-center font-mono-num font-extrabold bg-indigo-50/60 text-indigo-950">
-                    {sub.evaluationType === 'SCORE'
-                      ? sub.hk2.avgScore?.toFixed(1) ?? '—'
-                      : sub.hk2.passStatus === 'DAT'
-                        ? 'Đạt'
-                        : sub.hk2.passStatus === 'CHUA_DAT'
-                          ? 'Chưa đạt'
-                          : '—'}
-                  </td>
-                  <td className="py-2 px-3 text-center font-mono-num font-extrabold bg-emerald-50/70 text-emerald-950">
-                    {sub.evaluationType === 'SCORE'
-                      ? sub.fullYear.avgScore?.toFixed(1) ?? '—'
-                      : sub.fullYear.passStatus === 'DAT'
-                        ? 'Đạt (Đ)'
-                        : sub.fullYear.passStatus === 'CHUA_DAT'
-                          ? 'Chưa đạt'
-                          : '—'}
-                  </td>
-                  <td className="py-2 px-3 text-slate-600">
-                    {sub.fullYear.teacherComment || 'Chăm chỉ, thực hiện đầy đủ nhiệm vụ học tập.'}
-                  </td>
+
+                  {semesterTab === 'FULL_YEAR' ? (
+                    <>
+                      <td className="py-2.5 px-3 text-right font-mono-num font-semibold text-slate-800">
+                        {formatMetricCell(sub, sub.hk1.avgScore, sub.hk1.passStatus)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono-num font-semibold text-slate-800">
+                        {formatMetricCell(sub, sub.hk2.avgScore, sub.hk2.passStatus)}
+                      </td>
+                      <td className="py-2.5 px-3.5 text-right font-mono-num font-extrabold text-blue-950 bg-blue-50/30">
+                        {formatMetricCell(sub, sub.fullYear.avgScore, sub.fullYear.passStatus)}
+                      </td>
+                      <td className="py-2.5 px-3.5 text-slate-600 leading-relaxed">
+                        {sub.fullYear.teacherComment || 'Thực hiện đầy đủ nhiệm vụ học tập.'}
+                      </td>
+                    </>
+                  ) : (
+                    <>
+                      <td className="py-2.5 px-3 text-center font-mono-num text-slate-700">
+                        {formatTxList(sub, activeSem.row)}
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono-num font-medium text-slate-800">
+                        {formatGkCk(sub, activeSem.row)}
+                      </td>
+                      <td className="py-2.5 px-3.5 text-right font-mono-num font-extrabold text-blue-950 bg-blue-50/30">
+                        {formatMetricCell(sub, activeSem.avgScore, activeSem.passStatus)}
+                      </td>
+                      <td className="py-2.5 px-3.5 text-slate-600 leading-relaxed">
+                        {sub.fullYear.teacherComment || 'Thực hiện đầy đủ nhiệm vụ học tập.'}
+                      </td>
+                    </>
+                  )}
                 </tr>
               );
             })}
           </tbody>
         </table>
+      </div>
+
+      {/* Dedicated Mobile Stacked Subject Cards (Zero horizontal table overflow) */}
+      <div className="md:hidden space-y-2.5">
+        {subjects.map((sub) => {
+          const activeSem = semesterTab === 'HK1' ? sub.hk1 : sub.hk2;
+          const headlineVal =
+            semesterTab === 'FULL_YEAR'
+              ? formatMetricCell(sub, sub.fullYear.avgScore, sub.fullYear.passStatus)
+              : formatMetricCell(sub, activeSem.avgScore, activeSem.passStatus);
+          return (
+            <div
+              key={sub.subjectCode}
+              className="p-3.5 bg-slate-50/70 border border-slate-200 rounded-xl space-y-2"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-slate-950">{sub.subjectName}</p>
+                  <p className="text-[11px] text-slate-500">
+                    {sub.requirementType === 'MANDATORY' ? 'Bắt buộc' : 'Lựa chọn'} ·{' '}
+                    {sub.requiredTxCount} cột TX
+                  </p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="text-[10px] font-medium text-slate-500">
+                    {semesterTab === 'FULL_YEAR'
+                      ? 'Cả năm'
+                      : semesterTab === 'HK1'
+                        ? 'ĐTB HK1'
+                        : 'ĐTB HK2'}
+                  </p>
+                  <p className="font-mono-num text-base font-extrabold text-blue-950">
+                    {headlineVal}
+                  </p>
+                </div>
+              </div>
+
+              {semesterTab === 'FULL_YEAR' ? (
+                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200 text-xs">
+                  <div>
+                    <span className="text-slate-500">HK1:</span>{' '}
+                    <strong className="font-mono-num text-slate-900">
+                      {formatMetricCell(sub, sub.hk1.avgScore, sub.hk1.passStatus)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">HK2:</span>{' '}
+                    <strong className="font-mono-num text-slate-900">
+                      {formatMetricCell(sub, sub.hk2.avgScore, sub.hk2.passStatus)}
+                    </strong>
+                  </div>
+                </div>
+              ) : (
+                <div className="pt-2 border-t border-slate-200 text-xs space-y-1 text-slate-700">
+                  <p>
+                    <span className="text-slate-500">ĐĐGtx:</span>{' '}
+                    <span className="font-mono-num font-medium">
+                      {formatTxList(sub, activeSem.row)}
+                    </span>
+                  </p>
+                  <p>
+                    <span className="text-slate-500">Giữa kì / Cuối kì:</span>{' '}
+                    <span className="font-mono-num font-medium">
+                      {formatGkCk(sub, activeSem.row)}
+                    </span>
+                  </p>
+                </div>
+              )}
+
+              {sub.fullYear.teacherComment && (
+                <p className="text-xs text-slate-600 pt-1">{sub.fullYear.teacherComment}</p>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -1830,7 +1998,8 @@ export const GdptStudentTranscriptCard: React.FC<{
 export const Gdpt2018FrontendTranscriptLookup: React.FC<{
   workspaceStudents?: Student[];
   workspaceScores?: ScoreRecord[];
-}> = ({ workspaceStudents = [], workspaceScores }) => {
+  layoutVariant?: 'HORIZONTAL_BAR' | 'SPLIT_TWO_COL';
+}> = ({ workspaceStudents = [], workspaceScores, layoutVariant = 'HORIZONTAL_BAR' }) => {
   const [query, setQuery] = useState('');
   const [verifySecret, setVerifySecret] = useState('');
   const [searching, setSearching] = useState(false);
@@ -1838,6 +2007,7 @@ export const Gdpt2018FrontendTranscriptLookup: React.FC<{
   const [fetchedStudents, setFetchedStudents] = useState<Student[]>([]);
   const [fetchedScores, setFetchedScores] = useState<ScoreRecord[]>([]);
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
+  const [showOtherLookupInSplit, setShowOtherLookupInSplit] = useState(false);
 
   const hasAuthenticatedScores = Array.isArray(workspaceScores);
   const availableStudents =
@@ -1877,7 +2047,7 @@ export const Gdpt2018FrontendTranscriptLookup: React.FC<{
     setSearching(true);
     setLookupError('');
     try {
-      // 1. Check in already-authenticated workspaceStudents ONLY when workspaceScores was provided
+      // 1. Check in already-authenticated scoped workspaceStudents ONLY when workspaceScores was provided
       const qLower = q.toLowerCase();
       const localMatches = workspaceStudents.filter(
         (s) =>
@@ -1921,85 +2091,267 @@ export const Gdpt2018FrontendTranscriptLookup: React.FC<{
     }
   }
 
+  // Variant 2: Split Two-Column Layout (Compact Parent / Student Portal)
+  if (layoutVariant === 'SPLIT_TWO_COL') {
+    return (
+      <section
+        id="gdpt2018-transcript-lookup"
+        className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-900">
+              Bảng điểm chuẩn GDPT 2018 · Thông tư 22/2021
+            </p>
+            <h2 className="text-base sm:text-lg font-bold text-slate-950 tracking-tight mt-0.5">
+              Cổng Tra cứu Điểm số Học sinh &amp; Phụ huynh
+            </h2>
+          </div>
+          {activeStudent && (
+            <button
+              type="button"
+              onClick={() => setShowOtherLookupInSplit((v) => !v)}
+              className="min-h-[36px] px-3 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+            >
+              {showOtherLookupInSplit ? 'Ẩn khung tra mã khác' : 'Tra mã học sinh khác'}
+            </button>
+          )}
+        </div>
+
+        <div className="grid lg:grid-cols-12 gap-5 items-start">
+          {/* Left 4 columns: Identity Summary + KPI Stack + Verification Form */}
+          <div className="lg:col-span-4 space-y-4">
+            {activeStudent && transcript && (
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3.5">
+                <div>
+                  <p className="font-mono-num text-xs font-semibold text-blue-900">
+                    {activeStudent.code} · Khối {transcript.gradeLevel}
+                  </p>
+                  <h3 className="text-base font-bold text-slate-950 mt-0.5">
+                    {activeStudent.fullName}
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    {activeStudent.centerClass} · {activeStudent.school || 'THCS/THPT Long Xuyên'}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Năm học <span className="font-mono-num">{transcript.academicYear}</span>
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 pt-3 border-t border-slate-200">
+                  <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
+                    <p className="text-[11px] text-slate-500">ĐTB HK1</p>
+                    <p className="font-mono-num text-base font-extrabold text-slate-950 mt-0.5">
+                      {transcript.overallStats.hk1AvgAllScoreSubjects?.toFixed(1) ?? '—'}
+                    </p>
+                    <p className="text-[11px] text-slate-600">
+                      {transcript.overallStats.academicPerformanceHK1}
+                    </p>
+                  </div>
+                  <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
+                    <p className="text-[11px] text-slate-500">ĐTB HK2</p>
+                    <p className="font-mono-num text-base font-extrabold text-slate-950 mt-0.5">
+                      {transcript.overallStats.hk2AvgAllScoreSubjects?.toFixed(1) ?? '—'}
+                    </p>
+                    <p className="text-[11px] text-slate-600">
+                      {transcript.overallStats.academicPerformanceHK2}
+                    </p>
+                  </div>
+                  <div className="col-span-2 p-3 bg-blue-50/70 border border-blue-200 rounded-lg flex items-center justify-between">
+                    <div>
+                      <p className="text-[11px] font-semibold text-blue-900">Tổng kết Cả năm</p>
+                      <p className="text-xs font-bold text-blue-950 mt-0.5 flex items-center gap-1">
+                        <Award className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>{transcript.overallStats.academicPerformanceFullYear}</span>
+                      </p>
+                    </div>
+                    <span className="font-mono-num text-xl font-extrabold text-blue-950">
+                      {transcript.overallStats.fullYearAvgAllScoreSubjects?.toFixed(1) ?? '—'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {(!activeStudent || showOtherLookupInSplit) && (
+              <form
+                onSubmit={handlePublicSearch}
+                className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3"
+              >
+                <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-blue-900 shrink-0" />
+                  <span>Xác thực tra cứu 2 lớp</span>
+                </p>
+                <div className="space-y-2">
+                  <input
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Mã học sinh (VD: NT26-7A1-001)"
+                    className="w-full min-h-[44px] px-3 text-xs font-semibold font-mono-num bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+                  />
+                  {!hasAuthenticatedScores && (
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      value={verifySecret}
+                      onChange={(e) => setVerifySecret(e.target.value)}
+                      placeholder="4 số cuối SĐT PH hoặc Mã PIN"
+                      className="w-full min-h-[44px] px-3 text-xs font-semibold font-mono-num bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+                    />
+                  )}
+                  <button
+                    type="submit"
+                    disabled={searching}
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 text-xs font-bold text-white bg-blue-900 hover:bg-blue-800 disabled:opacity-50 rounded-lg cursor-pointer"
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                    <span>{searching ? 'Đang tra cứu...' : 'Tra cứu Điểm'}</span>
+                  </button>
+                </div>
+                {lookupError && (
+                  <p className="text-xs text-red-700 flex items-start gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{lookupError}</span>
+                  </p>
+                )}
+              </form>
+            )}
+          </div>
+
+          {/* Right 8 columns: Clean Semester-Tabbed Score Table */}
+          <div className="lg:col-span-8">
+            {activeStudent && !isEligibleForGdpt ? (
+              <div className="p-5 rounded-xl bg-blue-50/60 border border-blue-200 text-xs text-blue-950 space-y-1.5">
+                <p className="font-bold">
+                  Học sinh {activeStudent.fullName} ({activeStudent.centerClass} · Khối {activeStudent.grade}) thuộc bậc Tiểu học (Cấp 1).
+                </p>
+                <p className="text-slate-700 leading-relaxed">
+                  Bảng điểm chi tiết theo Thông tư 22/2021/TT-BGDĐT áp dụng cho bậc THCS &amp; THPT (Khối 6 – 12). Phụ huynh bậc Tiểu học vui lòng theo dõi nhận xét và điểm kiểm tra tại mục Học bạ Cấp 1.
+                </p>
+              </div>
+            ) : transcript ? (
+              <GdptStudentTranscriptCard
+                transcript={transcript}
+                allowStudentSwitcher={false}
+                compactHeader={true}
+              />
+            ) : (
+              <div className="p-8 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center space-y-2">
+                <GraduationCap className="w-6 h-6 text-slate-400 mx-auto" />
+                <p className="text-xs font-semibold text-slate-800">
+                  Chưa có bảng điểm nào được hiển thị
+                </p>
+                <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                  Nhập <strong>Mã học sinh (NT26-...)</strong> và <strong>4 số cuối SĐT Phụ huynh hoặc Mã PIN</strong> ở cột bên trái để xem chi tiết điểm ĐĐGtx, Giữa kì, Cuối kì và Tổng kết năm.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  // Variant 1: Horizontal Search Bar Layout (Wide Public Landing Page)
   return (
     <section
       id="gdpt2018-transcript-lookup"
-      className="bg-white border-2 border-blue-900/15 rounded-2xl p-5 sm:p-6 shadow-xs space-y-5"
+      className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5"
     >
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 border border-blue-200 text-[11px] font-bold text-blue-950 mb-1.5">
-            <GraduationCap className="w-3.5 h-3.5 text-blue-900" />
-            <span>TRA CỨU BẢNG ĐIỂM &amp; HỌC BẠ ONLINE CHUẨN GDPT 2018 (KHỐI 6 – 12)</span>
+      <div className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+          <div className="space-y-1">
+            <p className="text-xs font-semibold uppercase tracking-wider text-blue-900 flex items-center gap-1.5">
+              <GraduationCap className="w-4 h-4 shrink-0" />
+              <span>Học bạ Online Chuẩn GDPT 2018 · Khối 6 – 12</span>
+            </p>
+            <h2 className="text-xl font-bold tracking-tight text-slate-950">
+              Cổng Tra cứu Điểm số Học sinh &amp; Phụ huynh
+            </h2>
+            <p className="text-xs text-slate-600 max-w-2xl leading-relaxed">
+              Tra cứu bảo mật 2 lớp bằng <strong>Mã học sinh</strong> và <strong>4 số cuối SĐT Phụ huynh (hoặc Mã PIN)</strong> để xem đầy đủ điểm ĐĐGtx, Giữa kì, Cuối kì và ĐTB môn chuẩn Thông tư 22/2021/TT-BGDĐT.
+            </p>
           </div>
-          <h2 className="text-lg sm:text-xl font-extrabold text-slate-950">
-            Cổng Tra cứu Điểm số Học sinh &amp; Phụ huynh (Thông tư 22/2021/TT-BGDĐT)
-          </h2>
-          <p className="text-xs text-slate-600 mt-0.5">
-            Nhập <strong>Mã học sinh</strong> (VD: NT26-7A1-001) kèm <strong>4 số cuối SĐT Phụ huynh hoặc Mã PIN</strong> để bảo vệ quyền riêng tư khi xem điểm ĐĐGtx, Chuyên đề, Giữa kì, Cuối kì và ĐTB môn HK1, HK2, Cả năm.
-          </p>
         </div>
 
+        {/* Unified Horizontal Lookup Bar */}
         <form
           onSubmit={handlePublicSearch}
-          className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto"
+          className="p-2 bg-slate-50 border border-slate-200 rounded-xl flex flex-col md:flex-row items-stretch md:items-center gap-2"
         >
-          <div className="relative flex-1 sm:flex-none">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Mã học sinh (VD: NT26-7A1-001)"
-              className="pl-9 pr-3 min-h-[42px] py-2 text-xs font-semibold border border-slate-300 rounded-xl w-full sm:w-56 text-slate-950 focus:border-blue-900 focus:outline-none"
+              placeholder="Nhập Mã học sinh (VD: NT26-7A1-001)"
+              className="w-full min-h-[44px] pl-9 pr-3 text-sm font-medium font-mono-num bg-white border border-slate-300 rounded-lg text-slate-950 focus:border-blue-900 focus:outline-none"
             />
           </div>
+
           {!hasAuthenticatedScores && (
-            <input
-              type="password"
-              inputMode="numeric"
-              value={verifySecret}
-              onChange={(e) => setVerifySecret(e.target.value)}
-              placeholder="4 số cuối SĐT PH / PIN"
-              className="px-3 min-h-[42px] py-2 text-xs font-semibold border border-slate-300 rounded-xl w-full sm:w-44 text-slate-950 focus:border-blue-900 focus:outline-none"
-            />
+            <div className="relative md:w-64">
+              <ShieldCheck className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="password"
+                inputMode="numeric"
+                value={verifySecret}
+                onChange={(e) => setVerifySecret(e.target.value)}
+                placeholder="4 số cuối SĐT PH / Mã PIN"
+                className="w-full min-h-[44px] pl-9 pr-3 text-sm font-medium font-mono-num bg-white border border-slate-300 rounded-lg text-slate-950 focus:border-blue-900 focus:outline-none"
+              />
+            </div>
           )}
+
           <button
             type="submit"
             disabled={searching}
-            className="min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold bg-blue-900 text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            className="min-h-[44px] px-5 rounded-lg text-sm font-semibold bg-blue-900 text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer whitespace-nowrap transition-colors"
           >
-            {searching ? 'Đang tìm...' : 'Tra cứu Điểm'}
+            {searching ? 'Đang tra cứu...' : 'Tra cứu Điểm'}
           </button>
         </form>
       </div>
 
       {lookupError && (
-        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-900">
-          {lookupError}
+        <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-800 flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+          <span>{lookupError}</span>
         </div>
       )}
 
       {activeStudent && !isEligibleForGdpt ? (
-        <div className="p-5 rounded-xl bg-blue-50/70 border border-blue-200 text-xs text-blue-950 space-y-1">
+        <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 text-xs text-blue-950 space-y-1">
           <p className="font-bold">
             Học sinh {activeStudent.fullName} ({activeStudent.centerClass} · Khối {activeStudent.grade}) thuộc bậc Tiểu học (Cấp 1).
           </p>
-          <p className="text-slate-700">
-            Bảng điểm chi tiết theo Thông tư 22/2021/TT-BGDĐT áp dụng cho bậc THCS &amp; THPT (Khối 6 – 12). Phụ huynh bậc Tiểu học vui lòng theo dõi nhận xét và điểm kiểm tra tại mục Học bạ Cấp 1 trong Cổng Phụ huynh.
+          <p className="text-slate-700 leading-relaxed">
+            Bảng điểm chi tiết theo Thông tư 22/2021/TT-BGDĐT áp dụng cho bậc THCS &amp; THPT (Khối 6 – 12). Phụ huynh bậc Tiểu học vui lòng theo dõi nhận xét và điểm kiểm tra trong Cổng Phụ huynh.
           </p>
         </div>
       ) : transcript ? (
         <GdptStudentTranscriptCard
           transcript={transcript}
-          students={availableStudents}
-          onSelectStudentId={setSelectedStudentId}
+          allowStudentSwitcher={false}
         />
       ) : (
-        <div className="p-6 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center text-xs text-slate-600">
-          Nhập <strong>Mã học sinh (NT26-...)</strong> cùng <strong>4 số cuối SĐT Phụ huynh hoặc Mã PIN</strong> vào khung phía trên để xem Bảng điểm Học bạ chuẩn GDPT 2018 (Khối 6–12).
+        <div className="p-5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
+          <div className="flex items-start gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-blue-900 shrink-0 mt-0.5" />
+            <p className="leading-relaxed">
+              Bảo mật riêng tư: hệ thống chỉ hiển thị bảng điểm khi khớp chính xác{' '}
+              <strong className="text-slate-900">Mã học sinh</strong> và{' '}
+              <strong className="text-slate-900">4 số cuối SĐT Phụ huynh hoặc Mã PIN</strong>.
+            </p>
+          </div>
+          <span className="font-mono-num text-[11px] font-medium text-slate-500 shrink-0">
+            Chuẩn Thông tư 22/2021
+          </span>
         </div>
       )}
     </section>
   );
 };
+

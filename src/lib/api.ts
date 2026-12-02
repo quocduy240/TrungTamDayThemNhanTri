@@ -1038,3 +1038,70 @@ export async function triggerR2Offload(): Promise<{
   return apiRequest('/api/v1/infra/offload-r2', { method: 'POST' });
 }
 
+// ============================================================
+// PUBLIC PROSPECT REGISTRATION & APPROVAL STATUS
+// ============================================================
+
+export interface PublicProspectRegisterPayload {
+  applicantRole: 'PARENT' | 'STUDENT';
+  studentName: string;
+  parentName?: string;
+  parentPhone: string;
+  email?: string;
+  grade: number;
+  school?: string;
+  courseId?: string;
+  selectedSubjects?: string[];
+  hasBoarding?: boolean;
+  hasShuttle?: boolean;
+  annualPrepaid?: boolean;
+  note?: string;
+}
+
+export interface PublicProspectStatusResponse {
+  ok: boolean;
+  status: {
+    trackingCode: string;
+    applicantRole: 'PARENT' | 'STUDENT';
+    studentName: string;
+    parentName?: string;
+    grade: number;
+    school?: string;
+    courseId?: string;
+    courseTitle?: string;
+    approvalStatus: 'PENDING' | 'APPROVED';
+    createdAt: string;
+    approvedAt?: string;
+    convertedStudentCode?: string;
+    convertedCenterClass?: string;
+    provisionedEmail?: string;
+    canLoginWithGmail: boolean;
+    canLoginWithPhone: boolean;
+  };
+}
+
+export async function registerPublicProspect(
+  payload: PublicProspectRegisterPayload,
+): Promise<{
+  ok: boolean;
+  ticketId: string;
+  trackingCode: string;
+  prospect: import('../types').ProspectRegistrationMeta;
+}> {
+  return apiRequest('/api/v1/public/prospect-register', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function lookupPublicProspectStatus(
+  trackingCode: string,
+  phoneLast4: string,
+): Promise<PublicProspectStatusResponse> {
+  return apiRequest('/api/v1/public/prospect-status', {
+    method: 'POST',
+    body: JSON.stringify({ trackingCode, phoneLast4 }),
+  });
+}
+
+

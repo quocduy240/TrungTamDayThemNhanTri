@@ -1562,6 +1562,8 @@ export const SupportSystemModule: React.FC<SupportSystemModuleProps> = ({
     schoolClass: '6A',
     parentName: '',
     parentPhone: '',
+    parentEmail: '',
+    studentEmail: '',
     packageType: 'ALL_IN_ONE' as Student['packageType'],
     hasBoarding: false,
     hasShuttle: false,
@@ -1570,19 +1572,26 @@ export const SupportSystemModule: React.FC<SupportSystemModuleProps> = ({
   });
 
   function openConvertModal(tk: FeedbackTicket) {
+    const meta = tk.prospectMeta;
+    const g = meta?.grade || 6;
+    const defaultClass =
+      meta?.convertedCenterClass ||
+      (g <= 5 ? 'Lớp 4,5' : g <= 9 ? `Lớp ${g}A1` : `Lớp ${g}`);
     setConvertingTicket(tk);
     setConvertForm({
-      fullName: tk.authorName || '',
-      grade: 6,
-      centerClass: 'Lớp 6A1',
-      school: 'THCS/THPT Long Xuyên',
-      schoolClass: '6A',
-      parentName: tk.authorName || '',
-      parentPhone: tk.phone || '',
-      packageType: 'ALL_IN_ONE',
-      hasBoarding: false,
-      hasShuttle: false,
-      annualPrepaid: false,
+      fullName: meta?.studentName || tk.authorName || '',
+      grade: g,
+      centerClass: defaultClass,
+      school: meta?.school || 'THCS/THPT Long Xuyên',
+      schoolClass: `${g}A`,
+      parentName: meta?.parentName || tk.authorName || '',
+      parentPhone: meta?.parentPhone || tk.phone || '',
+      parentEmail: meta?.email || '',
+      studentEmail: meta?.studentEmail || '',
+      packageType: g >= 10 ? 'PER_SUBJECT' : 'ALL_IN_ONE',
+      hasBoarding: Boolean(meta?.hasBoarding),
+      hasShuttle: Boolean(meta?.hasShuttle),
+      annualPrepaid: Boolean(meta?.annualPrepaid),
       createFirstTuition: true,
     });
   }
@@ -1592,19 +1601,21 @@ export const SupportSystemModule: React.FC<SupportSystemModuleProps> = ({
     if (!convertingTicket) return;
     setConvertBusy(true);
     try {
-      const res = await apiRequest<{ student: Student; tuitionRecord?: TuitionRecord }>(
-        `/api/v1/tickets/${convertingTicket.id}/convert-to-student`,
-        {
-          method: 'POST',
-          body: JSON.stringify(convertForm),
-        },
-      );
+      const res = await apiRequest<{
+        student: Student;
+        tuitionRecord?: TuitionRecord;
+        provisionedInvites?: Array<{ email: string; role: string }>;
+      }>(`/api/v1/tickets/${convertingTicket.id}/convert-to-student`, {
+        method: 'POST',
+        body: JSON.stringify(convertForm),
+      });
       setConvertingTicket(null);
       await onRefresh();
+      const inviteCount = res.provisionedInvites?.length || 0;
       setConvertNotice(
-        `Đã duyệt nhập học 1 chạm thành công: ${res.student.fullName} (Mã ${res.student.code} · ${res.student.centerClass})${
-          res.tuitionRecord ? ` và tạo sẵn phiếu học phí ${res.tuitionRecord.monthLabel}.` : '.'
-        }`,
+        `Đã duyệt 1 chạm thành công: ${res.student.fullName} (Mã ${res.student.code} · ${res.student.centerClass} · PIN ${res.student.accessPin})${
+          inviteCount > 0 ? ` · Đã cấp ${inviteCount} quyền Gmail` : ''
+        }${res.tuitionRecord ? ` & phiếu học phí ${res.tuitionRecord.monthLabel}` : ''}.`,
       );
     } catch (err: unknown) {
       setConvertNotice(err instanceof Error ? err.message : 'Không thể chuyển đổi hồ sơ ghi danh.');
@@ -1744,10 +1755,14 @@ export const SupportSystemModule: React.FC<SupportSystemModuleProps> = ({
                       <button
                         type="button"
                         onClick={() => openConvertModal(tk)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-emerald-950 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg cursor-pointer"
+                        className="inline-flex items-center gap-1 min-h-[34px] px-3 py-1 text-[11px] font-bold text-emerald-950 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg cursor-pointer"
                       >
                         <UserPlus className="w-3.5 h-3.5 text-emerald-700" />
-                        <span>Duyệt nhập học 1 chạm</span>
+                        <span>
+                          {tk.prospectMeta
+                            ? 'Phê duyệt 1 chạm → HS/PH chính thức'
+                            : 'Duyệt nhập học 1 chạm'}
+                        </span>
                       </button>
                     )}
                     <span className="font-mono-num text-slate-500">
@@ -1758,6 +1773,51 @@ export const SupportSystemModule: React.FC<SupportSystemModuleProps> = ({
                     </span>
                   </div>
                 </div>
+                {tk.prospectMeta && (
+                  <div className="p-2.5 bg-blue-50/60 border border-blue-200 rounded-lg flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-700">
+                    <span>
+                      Mã ĐK:{' '}
+                      <strong className="font-mono-num text-blue-950">
+                        {tk.prospectMeta.trackingCode}
+                      </strong>
+                    </span>
+                    <span>
+                      Vai trò:{' '}
+                      <strong className="text-slate-900">
+                        {tk.prospectMeta.applicantRole === 'PARENT'
+                          ? 'Phụ huynh mới'
+                          : 'Học sinh mới'}
+                      </strong>
+                    </span>
+                    <span>
+                      Học sinh:{' '}
+                      <strong className="text-slate-900">
+                        {tk.prospectMeta.studentName} (Khối {tk.prospectMeta.grade})
+                      </strong>
+                    </span>
+                    {tk.prospectMeta.courseTitle && (
+                      <span>
+                        Khóa: <strong className="text-slate-900">{tk.prospectMeta.courseTitle}</strong>
+                      </span>
+                    )}
+                    {(tk.prospectMeta.email || tk.prospectMeta.studentEmail) && (
+                      <span>
+                        Gmail:{' '}
+                        <strong className="text-slate-900">
+                          {tk.prospectMeta.email || tk.prospectMeta.studentEmail}
+                        </strong>
+                      </span>
+                    )}
+                    {tk.prospectMeta.convertedStudentCode && (
+                      <span>
+                        Mã HS:{' '}
+                        <strong className="font-mono-num text-emerald-800">
+                          {tk.prospectMeta.convertedStudentCode}
+                        </strong>
+                      </span>
+                    )}
+                  </div>
+                )}
                 <p className="text-sm text-slate-700">{tk.message}</p>
                 {tk.reply && (
                   <p className="text-xs bg-slate-50 border border-slate-200 rounded-lg p-3 text-slate-800">
@@ -1878,6 +1938,30 @@ export const SupportSystemModule: React.FC<SupportSystemModuleProps> = ({
                   value={convertForm.parentPhone}
                   onChange={(e) => setConvertForm({ ...convertForm, parentPhone: e.target.value })}
                   className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Gmail Phụ huynh (tự cấp quyền đăng nhập)
+                </label>
+                <input
+                  type="email"
+                  value={convertForm.parentEmail}
+                  onChange={(e) => setConvertForm({ ...convertForm, parentEmail: e.target.value })}
+                  placeholder="phuhuynh@gmail.com"
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Gmail Học sinh (tự cấp quyền vào lớp)
+                </label>
+                <input
+                  type="email"
+                  value={convertForm.studentEmail}
+                  onChange={(e) => setConvertForm({ ...convertForm, studentEmail: e.target.value })}
+                  placeholder="hocsinh@gmail.com"
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg"
                 />
               </div>
               <div>

@@ -15,6 +15,7 @@ import type {
   EducationLevelVisibilityConfig,
   FrontendMode,
   Language,
+  ProspectRegistrationMeta,
   SiteConfig,
   Student,
   UserRole,
@@ -59,6 +60,7 @@ import {
 } from './lib/gradeLevelConfig';
 import { buildWorkspaceIndexes } from './lib/workspaceIntegrity';
 import { FrontendPortal } from './components/FrontendPortal';
+import { ProspectRegistrationPanel } from './components/ProspectRegistrationPanel';
 import { LevelVisibilityControl } from './components/LevelVisibilityControl';
 import { OfflineIndicator } from './components/PWAInstallPrompt';
 import type { StudentLoginResult } from './components/PortalAuthGates';
@@ -191,6 +193,11 @@ export default function App() {
   const [showRoleModal, setShowRoleModal] = useState(
     () => routeIntentRef.current.isAdminPath && !routeIntentRef.current.forceFrontend,
   );
+  const [authModalTab, setAuthModalTab] = useState<'LOGIN' | 'REGISTER'>('LOGIN');
+  const [prefillProspect, setPrefillProspect] = useState<{
+    nonce: number;
+    prospect: ProspectRegistrationMeta;
+  } | null>(null);
   const [pendingStaffPreviewRole, setPendingStaffPreviewRole] = useState<UserRole | null>(null);
   const [staffPasscodeInput, setStaffPasscodeInput] = useState('');
   const [adminLoginPasscode, setAdminLoginPasscode] = useState('');
@@ -1158,7 +1165,12 @@ export default function App() {
           onSignInGmail={handleSignInGmail}
           onQuickPreviewRole={activeAuthPolicy.allowDemoPreview ? signInPreviewRole : undefined}
           onLogout={handleLogout}
-          onOpenRoleModal={() => setShowRoleModal(true)}
+          onOpenRoleModal={() => {
+            setAuthModalTab('LOGIN');
+            setShowRoleModal(true);
+          }}
+          prefillProspect={prefillProspect}
+          onConsumePrefillProspect={() => setPrefillProspect(null)}
           onOpenCms={(tab) => {
             if (tab) setActiveTab(tab as CmsTab);
             setViewShell('CMS');
@@ -1432,133 +1444,196 @@ export default function App() {
         </div>
       )}
 
-      {/* Unified Clean Account Sign-In Modal (Zero exposed internal emails or backend jargon) */}
+      {/* Unified Account Sign-In & New Prospect Registration Modal */}
       {showRoleModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl max-w-md w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 pb-safe space-y-5 shadow-2xl">
+          <div className="bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl max-w-lg w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 pb-safe space-y-5 shadow-2xl">
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-blue-900 flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{siteConfig.shortName} · Đăng nhập tài khoản</span>
+                  <span className="truncate">{siteConfig.shortName} · Tài khoản Trung tâm</span>
                 </p>
                 <h2 className="text-lg font-bold text-slate-950 mt-1">
-                  Đăng nhập hệ thống
+                  {authModalTab === 'LOGIN'
+                    ? 'Đăng nhập hệ thống'
+                    : 'Đăng ký mới (Phụ huynh / Học sinh)'}
                 </h2>
               </div>
               <button
                 type="button"
                 onClick={() => setShowRoleModal(false)}
-                aria-label="Đóng cửa sổ đăng nhập"
+                aria-label="Đóng cửa sổ tài khoản"
                 className="min-h-[44px] min-w-[44px] -mr-2 -mt-2 inline-flex items-center justify-center text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-lg cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {authError && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800 leading-relaxed">
-                {authError}
-              </div>
-            )}
-
-            <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl space-y-3.5">
-              <div className="flex items-start gap-3">
-                <BrandLogo size="sm" />
-                <div className="text-xs text-slate-700 space-y-1 min-w-0">
-                  <p className="font-bold text-blue-950">Đăng nhập bằng tài khoản Google</p>
-                  <p className="text-slate-600 leading-relaxed">
-                    Dành cho Giáo viên, Ban Quản trị, Phụ huynh và Học sinh đã được Trung tâm cấp quyền truy cập.
-                  </p>
-                </div>
-              </div>
+            {/* 2-Tab Switcher: Login vs New Prospect Registration */}
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 border border-slate-200 rounded-lg">
               <button
                 type="button"
-                disabled={authBusy}
                 onClick={() => {
-                  handleSignInGmail('AUTO').catch(() => {});
+                  setAuthModalTab('LOGIN');
+                  setAuthError('');
                 }}
-                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 disabled:opacity-60 rounded-lg cursor-pointer transition-colors"
+                className={`min-h-[40px] px-3 text-xs font-bold rounded-md transition-colors cursor-pointer ${
+                  authModalTab === 'LOGIN'
+                    ? 'bg-white text-blue-950 shadow-sm border border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
-                <LogIn className="w-4 h-4 shrink-0" />
-                <span>{authBusy ? 'Đang mở xác thực Google...' : 'Tiếp tục với tài khoản Gmail'}</span>
+                Đăng nhập
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthModalTab('REGISTER');
+                  setAuthError('');
+                }}
+                className={`min-h-[40px] px-3 text-xs font-bold rounded-md transition-colors cursor-pointer ${
+                  authModalTab === 'REGISTER'
+                    ? 'bg-white text-blue-950 shadow-sm border border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Đăng ký mới (HS / PH)
               </button>
             </div>
 
-            <div className="text-xs text-slate-500 leading-relaxed">
-              Phụ huynh &amp; Học sinh cũng có thể đăng nhập nhanh bằng <strong>Số điện thoại</strong> hoặc <strong>Mã học sinh</strong> trực tiếp tại cổng Phụ huynh / Vào lớp.
-            </div>
-
-            {/* Secondary Admin Passcode Fallback (Collapsed by default for clean public UX) */}
-            {(!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup || showAdminPasscodeForm) ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!adminLoginPasscode.trim()) return;
-                  if (!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup) {
-                    void handleClaimFirstAdminPasscode(adminLoginPasscode.trim());
-                  } else {
-                    void handleAdminPasscodeLogin(adminLoginPasscode.trim());
-                  }
+            {authModalTab === 'REGISTER' ? (
+              <ProspectRegistrationPanel
+                courses={bootstrap.courses || []}
+                onSwitchToLogin={() => setAuthModalTab('LOGIN')}
+                onProceedToCoursePurchase={(prospect) => {
+                  setShowRoleModal(false);
+                  setViewShell('FRONTEND');
+                  setFrontendMode('NEW_CUSTOMER');
+                  setPrefillProspect({ nonce: Date.now(), prospect });
+                  showToast(
+                    `Đã điền sẵn thông tin hồ sơ ${prospect.trackingCode} vào biểu mẫu đăng ký khóa học.`,
+                  );
                 }}
-                className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-bold text-slate-900">
-                    {!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup
-                      ? 'Thiết lập mật khẩu quản trị lần đầu'
-                      : 'Đăng nhập quản trị dự phòng'}
-                  </p>
-                  {bootstrap.security.adminPasscodeConfigured && !needsAdminClaimSetup && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAdminPasscodeForm(false)}
-                      className="text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
-                    >
-                      Thu gọn
-                    </button>
-                  )}
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="password"
-                    value={adminLoginPasscode}
-                    onChange={(e) => setAdminLoginPasscode(e.target.value)}
-                    placeholder={
-                      !bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup
-                        ? 'Tạo mật khẩu quản trị (≥ 6 ký tự)'
-                        : 'Nhập mật khẩu quản trị...'
-                    }
-                    className="flex-1 min-h-[44px] px-3 text-base sm:text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
-                  />
+              />
+            ) : (
+              <>
+                {authError && (
+                  <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800 leading-relaxed">
+                    {authError}
+                  </div>
+                )}
+
+                <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl space-y-3.5">
+                  <div className="flex items-start gap-3">
+                    <BrandLogo size="sm" />
+                    <div className="text-xs text-slate-700 space-y-1 min-w-0">
+                      <p className="font-bold text-blue-950">Đăng nhập bằng tài khoản Google</p>
+                      <p className="text-slate-600 leading-relaxed">
+                        Dành cho Giáo viên, Ban Quản trị, Phụ huynh và Học sinh đã được Trung tâm cấp quyền truy cập.
+                      </p>
+                    </div>
+                  </div>
                   <button
-                    type="submit"
-                    disabled={authBusy || adminLoginPasscode.trim().length < 6}
-                    className="min-h-[44px] px-4 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
+                    type="button"
+                    disabled={authBusy}
+                    onClick={() => {
+                      handleSignInGmail('AUTO').catch(() => {});
+                    }}
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 disabled:opacity-60 rounded-lg cursor-pointer transition-colors"
                   >
-                    {!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup
-                      ? 'Thiết lập & Vào'
-                      : 'Đăng nhập'}
+                    <LogIn className="w-4 h-4 shrink-0" />
+                    <span>{authBusy ? 'Đang mở xác thực Google...' : 'Tiếp tục với tài khoản Gmail'}</span>
                   </button>
                 </div>
-              </form>
-            ) : (
-              <div className="pt-1 border-t border-slate-100 flex justify-center">
-                <button
-                  type="button"
-                  onClick={() => setShowAdminPasscodeForm(true)}
-                  className="min-h-[40px] px-3 text-xs font-medium text-slate-500 hover:text-blue-900 transition-colors cursor-pointer"
-                >
-                  Đăng nhập quản trị viên dự phòng
-                </button>
-              </div>
-            )}
 
-            {activeAuthPolicy.allowDemoPreview && (
-              <div className="space-y-2.5 pt-2 border-t border-slate-200">
-                <p className="text-xs font-semibold text-slate-500">
-                  Hoặc trải nghiệm nhanh giao diện theo vai trò (vai trò nội bộ yêu cầu mã quản trị):
-                </p>
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-600">
+                    Phụ huynh hoặc Học sinh chưa có tài khoản?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAuthModalTab('REGISTER')}
+                    className="font-bold text-blue-900 hover:underline cursor-pointer text-left sm:text-right shrink-0"
+                  >
+                    Đăng ký mới &amp; mua khóa học →
+                  </button>
+                </div>
+
+                <div className="text-xs text-slate-500 leading-relaxed">
+                  Phụ huynh &amp; Học sinh cũng có thể đăng nhập nhanh bằng <strong>Số điện thoại</strong> hoặc <strong>Mã học sinh</strong> trực tiếp tại cổng Phụ huynh / Vào lớp.
+                </div>
+
+                {/* Secondary Admin Passcode Fallback (Collapsed by default for clean public UX) */}
+                {(!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup || showAdminPasscodeForm) ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!adminLoginPasscode.trim()) return;
+                      if (!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup) {
+                        void handleClaimFirstAdminPasscode(adminLoginPasscode.trim());
+                      } else {
+                        void handleAdminPasscodeLogin(adminLoginPasscode.trim());
+                      }
+                    }}
+                    className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-slate-900">
+                        {!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup
+                          ? 'Thiết lập mật khẩu quản trị lần đầu'
+                          : 'Đăng nhập quản trị dự phòng'}
+                      </p>
+                      {bootstrap.security.adminPasscodeConfigured && !needsAdminClaimSetup && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAdminPasscodeForm(false)}
+                          className="text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+                        >
+                          Thu gọn
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="password"
+                        value={adminLoginPasscode}
+                        onChange={(e) => setAdminLoginPasscode(e.target.value)}
+                        placeholder={
+                          !bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup
+                            ? 'Tạo mật khẩu quản trị (≥ 6 ký tự)'
+                            : 'Nhập mật khẩu quản trị...'
+                        }
+                        className="flex-1 min-h-[44px] px-3 text-base sm:text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+                      />
+                      <button
+                        type="submit"
+                        disabled={authBusy || adminLoginPasscode.trim().length < 6}
+                        className="min-h-[44px] px-4 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        {!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup
+                          ? 'Thiết lập & Vào'
+                          : 'Đăng nhập'}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="pt-1 border-t border-slate-100 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setShowAdminPasscodeForm(true)}
+                      className="min-h-[40px] px-3 text-xs font-medium text-slate-500 hover:text-blue-900 transition-colors cursor-pointer"
+                    >
+                      Đăng nhập quản trị viên dự phòng
+                    </button>
+                  </div>
+                )}
+
+                {activeAuthPolicy.allowDemoPreview && (
+                  <div className="space-y-2.5 pt-2 border-t border-slate-200">
+                    <p className="text-xs font-semibold text-slate-500">
+                      Hoặc trải nghiệm nhanh giao diện theo vai trò (vai trò nội bộ yêu cầu mã quản trị):
+                    </p>
                 <div className="grid sm:grid-cols-2 gap-2.5">
                   {[
                     { role: 'MANAGER' as UserRole, label: 'Người quản lý', desc: 'Yêu cầu mã quản trị · TKB, GV & HS' },
@@ -1628,6 +1703,8 @@ export default function App() {
                   </form>
                 )}
               </div>
+            )}
+              </>
             )}
           </div>
         </div>

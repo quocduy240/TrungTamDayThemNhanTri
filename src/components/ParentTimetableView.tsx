@@ -320,6 +320,7 @@ export const ParentTimetableView: React.FC<ParentTimetableViewProps> = ({
         <Gdpt2018FrontendTranscriptLookup
           workspaceStudents={student ? [student] : []}
           workspaceScores={scores}
+          layoutVariant="SPLIT_TWO_COL"
         />
       ) : slots.length === 0 && activeSpecialBlocks.length === 0 ? (
         <div className="py-10 text-center text-sm text-slate-500 border border-dashed border-slate-200 rounded-xl">

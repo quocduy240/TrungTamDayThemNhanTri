@@ -655,6 +655,31 @@ export interface NationalExam {
   questions: ExamQuestion[];
 }
 
+export interface ProspectRegistrationMeta {
+  trackingCode: string;
+  applicantRole: 'PARENT' | 'STUDENT';
+  studentName: string;
+  parentName?: string;
+  parentPhone: string;
+  email?: string;
+  studentEmail?: string;
+  grade: number;
+  school?: string;
+  courseId?: string;
+  courseTitle?: string;
+  selectedSubjects?: string[];
+  hasBoarding?: boolean;
+  hasShuttle?: boolean;
+  annualPrepaid?: boolean;
+  approvalStatus: 'PENDING' | 'APPROVED';
+  approvedAt?: string;
+  approvedBy?: string;
+  convertedStudentId?: string;
+  convertedStudentCode?: string;
+  convertedCenterClass?: string;
+  provisionedEmail?: string;
+}
+
 export interface FeedbackTicket {
   id: string;
   authorUid?: string;
@@ -667,6 +692,7 @@ export interface FeedbackTicket {
   message: string;
   status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED';
   reply?: string;
+  prospectMeta?: ProspectRegistrationMeta;
 }
 
 export type NotificationChannel = 'APP' | 'WEB' | 'ZALO' | 'EMAIL' | 'FACEBOOK';

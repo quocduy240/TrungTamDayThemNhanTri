@@ -39,6 +39,7 @@ import type {
   FrontendMode,
   Language,
   NationalExam,
+  ProspectRegistrationMeta,
   SiteConfig,
   TimetableSlot,
   UserRole,
@@ -156,6 +157,8 @@ interface FrontendPortalProps {
   onQuickPreviewRole?: (role: UserRole) => Promise<void>;
   onLogout: () => Promise<void>;
   onOpenRoleModal: () => void;
+  prefillProspect?: { nonce: number; prospect: ProspectRegistrationMeta } | null;
+  onConsumePrefillProspect?: () => void;
   onOpenCms: (tab?: string) => void;
   onOpenNotificationPrefs?: () => void;
   onJumpToAttendance?: (centerClass: string, shiftLabel: string) => void;
@@ -249,6 +252,8 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   onQuickPreviewRole,
   onLogout,
   onOpenRoleModal,
+  prefillProspect,
+  onConsumePrefillProspect,
   onOpenCms,
   onOpenNotificationPrefs,
   onJumpToAttendance,
@@ -294,6 +299,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
     hasShuttle: false,
     annualPrepaid: true,
     peConflictDay: '' as '' | DayOfWeek,
+    trackingCode: '',
   });
   const [enrollSubmitting, setEnrollSubmitting] = useState(false);
   const [enrollResult, setEnrollResult] = useState<{ message: string; total: number } | null>(null);
@@ -331,8 +337,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
     }
   }, [currentUser, workspace]);
 
-  // --- Mode 2 (Parent) State ---
-  const [parentQuery, setParentQuery] = useState('');
+  // --- Mode 2 (Parent) State (Strictly private — never lists other students) ---
   const [selectedChildId, setSelectedChildId] = useState<string>('');
   const [linkCodeInput, setLinkCodeInput] = useState('');
   const [linkSecretInput, setLinkSecretInput] = useState('');
@@ -489,18 +494,31 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
     });
   }, [selectedCourse, enrollForm, siteConfig.annualDiscountPercent]);
 
-  // Parent portal active student (from signed-in workspace or sample preview)
+  // Strictly private Parent portal student list: ONLY explicitly linked children of currentUser
+  // Never exposes center-wide student directory (even when Admin/Staff previews Parent mode)
   const parentStudents = useMemo(() => {
     const list = workspace?.students || [];
-    if (!parentQuery.trim()) return list;
-    const q = parentQuery.trim().toLowerCase();
-    return list.filter(
-      (s) =>
-        s.fullName.toLowerCase().includes(q) ||
-        s.code.toLowerCase().includes(q) ||
-        s.centerClass.toLowerCase().includes(q),
-    );
-  }, [workspace, parentQuery]);
+    if (!currentUser || list.length === 0) return [];
+    const linkedIds = new Set<string>([
+      ...(currentUser.linkedStudentIds || []),
+      ...(currentUser.linkedStudentId ? [currentUser.linkedStudentId] : []),
+    ]);
+    if (linkedIds.size > 0) {
+      return list.filter((s) => linkedIds.has(s.id));
+    }
+    if (currentUser.role === 'PARENT') {
+      const userEmail = String(currentUser.email || '').trim().toLowerCase();
+      if (userEmail) {
+        const emailMatched = list.filter((s) =>
+          (s.parentEmails || []).some((em) => String(em || '').trim().toLowerCase() === userEmail),
+        );
+        if (emailMatched.length > 0) return emailMatched;
+      }
+      // Backend already scopes workspace.students for authenticated PARENT accounts
+      return list.length <= 5 ? list : [];
+    }
+    return [];
+  }, [workspace, currentUser]);
 
   const focusedStudent = useMemo(() => {
     if (parentStudents.length === 0) return null;
@@ -533,17 +551,18 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
 
   const parentFamily = useMemo(() => {
     if (!focusedStudent || !workspace?.families?.length) return null;
-    return findFamilyForStudent(focusedStudent, workspace.families) || workspace.families[0] || null;
+    return findFamilyForStudent(focusedStudent, workspace.families) || null;
   }, [focusedStudent, workspace]);
 
   const familyBillingSummary = useMemo(() => {
-    const records = workspace?.tuition || [];
+    const allowedIds = new Set(parentStudents.map((s) => s.id));
+    const records = (workspace?.tuition || []).filter((t) => allowedIds.has(t.studentId));
     const totalAmount = records.reduce((s, t) => s + t.totalAmount, 0);
     const totalPaid = records.reduce((s, t) => s + t.paidAmount, 0);
     const totalRemaining = Math.max(0, totalAmount - totalPaid);
     const unpaidChildren = records.filter((t) => t.totalAmount - t.paidAmount > 0);
     return { records, totalAmount, totalPaid, totalRemaining, unpaidChildren };
-  }, [workspace]);
+  }, [workspace, parentStudents]);
 
   async function handleParentLinkSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -649,8 +668,54 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
       hasShuttle: false,
       annualPrepaid: true,
       peConflictDay: '',
+      trackingCode: '',
     });
   }
+
+  // Auto-open & prefill Course Enrollment modal when coming from Login Modal -> Prospect Registration
+  useEffect(() => {
+    if (!prefillProspect?.prospect) return;
+    const p = prefillProspect.prospect;
+    const targetLevel: EducationLevel =
+      p.grade <= 5 ? 'CAP_1' : p.grade <= 9 ? 'CAP_2' : 'CAP_3';
+    const matchedCourse =
+      visibleCourses.find((c) => c.id === p.courseId) ||
+      visibleCourses.find((c) => c.level === targetLevel) ||
+      visibleCourses[0] ||
+      courses[0];
+    if (matchedCourse) {
+      const allowedGrades = getPublishedGradesForLevel(matchedCourse.level, activeLevelVis);
+      const safeGrade = allowedGrades.includes(p.grade)
+        ? p.grade
+        : allowedGrades[0] ?? p.grade;
+      setSelectedCourse(matchedCourse);
+      setEnrollResult(null);
+      setEnrollError('');
+      setEnrollForm({
+        studentName: p.studentName || '',
+        parentName: p.parentName || '',
+        parentPhone: p.parentPhone || '',
+        grade: safeGrade,
+        school:
+          p.school ||
+          (matchedCourse.level === 'CAP_1'
+            ? 'Tiểu học Nguyễn Du'
+            : matchedCourse.level === 'CAP_2'
+              ? 'THCS Lý Thường Kiệt'
+              : 'THPT Thoại Ngọc Hầu'),
+        selectedSubjects:
+          p.selectedSubjects && p.selectedSubjects.length > 0
+            ? p.selectedSubjects
+            : matchedCourse.subjects.slice(0, matchedCourse.level === 'CAP_3' ? 2 : 4),
+        hasBoarding: Boolean(p.hasBoarding ?? matchedCourse.level === 'CAP_2'),
+        hasShuttle: Boolean(p.hasShuttle),
+        annualPrepaid: Boolean(p.annualPrepaid ?? true),
+        peConflictDay: '',
+        trackingCode: p.trackingCode || '',
+      });
+    }
+    onConsumePrefillProspect?.();
+  }, [prefillProspect, visibleCourses, courses, activeLevelVis, onConsumePrefillProspect]);
 
   async function handleEnrollSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -1960,17 +2025,35 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                     </div>
                   </div>
 
-                  {/* Search, Multi-Child Switcher & Parent Link Code Bar */}
+                  {/* Strictly Private Linked-Child Action Bar (Never displays general center student list) */}
                   <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                       <div className="flex flex-wrap items-center gap-2.5 flex-1">
-                        <input
-                          type="text"
-                          value={parentQuery}
-                          onChange={(e) => setParentQuery(e.target.value)}
-                          placeholder="Tìm theo họ tên học sinh, mã HS hoặc lớp..."
-                          className="w-full sm:max-w-xs h-9 px-3 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
-                        />
+                        {parentStudents.length === 1 && focusedStudent ? (
+                          <div className="inline-flex items-center gap-2 px-3 min-h-[38px] bg-slate-50 border border-slate-200 rounded-lg text-xs">
+                            <GraduationCap className="w-4 h-4 text-blue-900 shrink-0" />
+                            <span className="font-bold text-slate-950">{focusedStudent.fullName}</span>
+                            <span className="text-slate-500 font-mono-num">
+                              · {focusedStudent.centerClass}
+                            </span>
+                          </div>
+                        ) : parentStudents.length > 1 ? (
+                          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
+                            <span>Hồ sơ con trong gia đình:</span>
+                            <select
+                              value={focusedStudent?.id || ''}
+                              onChange={(e) => setSelectedChildId(e.target.value)}
+                              className="min-h-[38px] px-3 text-xs font-bold text-slate-950 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+                            >
+                              {parentStudents.map((st) => (
+                                <option key={st.id} value={st.id}>
+                                  {st.fullName} · {st.centerClass}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        ) : null}
+
                         {onLinkStudent && (
                           <form onSubmit={handleParentLinkSubmit} className="flex flex-wrap items-center gap-1.5">
                             <div className="relative">
@@ -1979,9 +2062,9 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                                 type="text"
                                 value={linkCodeInput}
                                 onChange={(e) => setLinkCodeInput(e.target.value.toUpperCase())}
-                                placeholder="Mã PH (VD: NT7A1T)"
-                                maxLength={12}
-                                className="h-9 pl-8 pr-2.5 w-36 text-xs font-mono-num uppercase border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+                                placeholder="Mã PH (VD: PH-NT7A1)"
+                                maxLength={16}
+                                className="min-h-[38px] pl-8 pr-2.5 w-40 text-xs font-mono-num uppercase border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
                               />
                             </div>
                             <input
@@ -1990,12 +2073,12 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                               onChange={(e) => setLinkSecretInput(e.target.value)}
                               placeholder="PIN / 4 số cuối SĐT"
                               maxLength={12}
-                              className="h-9 px-2.5 w-36 text-xs font-mono-num border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+                              className="min-h-[38px] px-2.5 w-36 text-xs font-mono-num border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
                             />
                             <button
                               type="submit"
                               disabled={linkBusy || !linkCodeInput.trim()}
-                              className="h-9 px-3 text-xs font-semibold text-blue-950 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
+                              className="min-h-[38px] px-3 text-xs font-semibold text-blue-950 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
                             >
                               {linkBusy ? 'Đang nối...' : 'Liên kết con'}
                             </button>
@@ -2010,7 +2093,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                             onClick={() =>
                               downloadStudentIcs(focusedStudent.id, `TKB-NhanTri-${focusedStudent.code}.ics`)
                             }
-                            className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-semibold text-blue-900 bg-blue-50 hover:bg-blue-100 rounded-lg cursor-pointer"
+                            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 text-xs font-semibold text-blue-900 bg-blue-50 hover:bg-blue-100 rounded-lg cursor-pointer"
                           >
                             <Download className="w-3.5 h-3.5" />
                             <span>Tải Google Calendar (.ics)</span>
@@ -2028,7 +2111,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                               setZaloCopied(true);
                               setTimeout(() => setZaloCopied(false), 2500);
                             }}
-                            className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer"
+                            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer"
                           >
                             <Copy className="w-3.5 h-3.5" />
                             <span>{zaloCopied ? 'Đã sao chép mẫu Zalo' : 'Sao chép báo cáo Zalo'}</span>
@@ -2047,28 +2130,15 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                       </p>
                     )}
 
-                    {parentStudents.length > 1 && (
-                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
-                        <span className="text-[11px] font-semibold text-slate-500">
-                          Chuyển nhanh hồ sơ con ({parentStudents.length}):
-                        </span>
-                        {parentStudents.map((st) => {
-                          const active = focusedStudent?.id === st.id;
-                          return (
-                            <button
-                              key={st.id}
-                              type="button"
-                              onClick={() => setSelectedChildId(st.id)}
-                              className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
-                                active
-                                  ? 'bg-blue-900 text-white border-blue-900'
-                                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                              }`}
-                            >
-                              {st.fullName} · {st.centerClass}
-                            </button>
-                          );
-                        })}
+                    {parentStudents.length === 0 && (
+                      <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 space-y-1.5">
+                        <p className="font-bold text-slate-950 flex items-center gap-1.5">
+                          <ShieldCheck className="w-4 h-4 text-blue-900 shrink-0" />
+                          <span>Chế độ bảo mật riêng tư Phụ huynh</span>
+                        </p>
+                        <p className="leading-relaxed text-slate-600">
+                          Để bảo vệ quyền riêng tư học sinh, Cổng Phụ huynh không hiển thị danh sách học sinh chung của trung tâm. Vui lòng nhập <strong>Mã liên kết Phụ huynh (PH-...)</strong> và <strong>Mã PIN / 4 số cuối SĐT</strong> ở ô phía trên để gắn hồ sơ con em của gia đình bạn.
+                        </p>
                       </div>
                     )}
                   </div>
@@ -2248,7 +2318,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                         >
                           <StudentSmartScorePortal
                             currentUser={currentUser}
-                            students={workspace.students}
+                            students={focusedStudent ? [focusedStudent] : parentStudents}
                             subjectCatalog={workspace.subjectCatalog || bootstrap.subjectCatalog || []}
                             examArchives={workspace.examArchives || []}
                             scoreAuditLogs={workspace.scoreAuditLogs || []}
@@ -3519,6 +3589,15 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
               </div>
             ) : (
               <form onSubmit={handleEnrollSubmit} className="space-y-4">
+                {enrollForm.trackingCode && (
+                  <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-950 flex items-center justify-between gap-2">
+                    <span>
+                      Đang liên kết với hồ sơ đăng ký mới{' '}
+                      <strong className="font-mono-num">{enrollForm.trackingCode}</strong>
+                    </span>
+                    <span className="text-[11px] text-blue-800 font-medium">Đã điền sẵn</span>
+                  </div>
+                )}
                 <div className="grid sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">Họ tên học sinh *</label>
