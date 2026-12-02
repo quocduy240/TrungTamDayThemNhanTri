@@ -40,12 +40,17 @@ import type {
   Teacher,
   TeacherLeave,
   TeacherResourceContribution,
+  ClassExamAssignment,
+  SchoolScheduleItem,
+  Timeline360Item,
+  TimetableChangeAck,
   TimetableChangeEvent,
   TimetableSlot,
   TimetableSpecialBlock,
   TuitionRecord,
   UserNotificationPreference,
   UserRole,
+  VisionAnalysisMode,
 } from '../types';
 
 // Session token held strictly in memory (never localStorage/sessionStorage)
@@ -438,6 +443,9 @@ export interface WorkspacePayload {
   timetableUpdatedAt?: string;
   timetableVersion?: number;
   timetableChanges?: TimetableChangeEvent[];
+  timetableChangeAcks?: TimetableChangeAck[];
+  schoolSchedules?: SchoolScheduleItem[];
+  classExamAssignments?: ClassExamAssignment[];
   authPolicy?: AuthPolicy;
   levelVisibility?: EducationLevelVisibilityConfig;
   subjectCatalog?: string[];
@@ -844,4 +852,189 @@ export async function createWeeklyDigestLink(input: {
   });
 }
 
+export async function analyzeVisionDocument<T = Record<string, unknown>>(input: {
+  mode: VisionAnalysisMode;
+  images?: { dataUrl: string; mimeType?: string }[];
+  ocrText?: string;
+  csvText?: string;
+  rawText?: string;
+  contextHint?: string;
+  useOptionalAi?: boolean;
+}): Promise<{
+  ok: boolean;
+  mode: VisionAnalysisMode;
+  model: string;
+  engine?: string;
+  uploadedImageUrl?: string;
+  result: T;
+}> {
+  return apiRequest('/api/v1/vision/analyze', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function saveSyncedSchoolSchedule(input: {
+  studentId: string;
+  sourcePhotoUrl?: string;
+  entries: {
+    dayOfWeek: number;
+    startTime: string;
+    endTime: string;
+    subject: string;
+    kind: 'CLASS' | 'EXAM';
+    examDate?: string;
+    room?: string;
+    note?: string;
+  }[];
+}): Promise<{
+  ok: boolean;
+  savedCount: number;
+  conflictsCount: number;
+  upcomingExamsCount: number;
+  items: SchoolScheduleItem[];
+}> {
+  return apiRequest('/api/v1/sync/school-schedule', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function publishAndAssignExam(input: {
+  examId?: string;
+  title?: string;
+  subject?: string;
+  grade?: number;
+  durationMinutes?: number;
+  questions?: { prompt: string; options: string[]; correctIndex: number; explanation?: string }[];
+  targetClass?: string;
+  dueDate?: string;
+  note?: string;
+  sourceType?: 'LIBRARY' | 'CAMERA_AI_DIGITIZED';
+}): Promise<{ ok: boolean; exam: NationalExam; assignment: ClassExamAssignment | null }> {
+  return apiRequest('/api/v1/sync/exam-publish', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function submitSyncedClassExam(input: {
+  assignmentId?: string;
+  examId: string;
+  studentId?: string;
+  correctCount: number;
+  totalQuestions: number;
+  missedQuestionIds: string[];
+}): Promise<{ ok: boolean; score: number; assignmentId: string | null }> {
+  return apiRequest('/api/v1/sync/exam-submit', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function verifyStudentScore(input: {
+  scoreId: string;
+  status: 'VERIFIED' | 'FLAGGED' | 'REJECTED';
+  adjustedScore?: number;
+  teacherNote?: string;
+}): Promise<{ ok: boolean; score: ScoreRecord }> {
+  return apiRequest('/api/v1/sync/score-verify', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function acknowledgeTimetableChange(input: {
+  eventId: string;
+  studentId?: string;
+}): Promise<{ ok: boolean; acked: boolean }> {
+  return apiRequest('/api/v1/sync/timetable-ack', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function fetchPersonalCalendarLinks(): Promise<{
+  ok: boolean;
+  icsUrl: string;
+  webcalUrl: string;
+}> {
+  return apiRequest('/api/v1/sync/calendar-token');
+}
+
+export async function fetchStudent360Timeline(studentId: string): Promise<{
+  ok: boolean;
+  studentId: string;
+  items: Timeline360Item[];
+}> {
+  return apiRequest(`/api/v1/sync/timeline/${encodeURIComponent(studentId)}`);
+}
+
+export interface InfraStatusResponse {
+  ok: boolean;
+  architecture: string;
+  d1Attached: boolean;
+  kvAttached: boolean;
+  r2Attached: boolean;
+  realtimeAttached: boolean;
+  d1Counts: {
+    students: number;
+    teachers: number;
+    timetableSlots: number;
+    scoreRecords: number;
+    attendanceRecords: number;
+    tuitionPayments: number;
+    enrollmentLeads: number;
+    classExamAssignments?: number;
+    schoolSchedules?: number;
+    timetableChangeAcks?: number;
+    mediaAssets?: number;
+    auditLogs: number;
+  } | null;
+  kvTagEpochs: Record<string, number>;
+  r2Stats: {
+    objectCount: number;
+    totalBytes: number;
+  };
+  inlineBase64: {
+    count: number;
+    estimatedKB: number;
+  };
+  enableOptionalAiBoost: boolean;
+  optionalAiConfigured: boolean;
+  stateVersion: number;
+}
+
+export async function fetchInfraStatus(): Promise<InfraStatusResponse> {
+  return apiRequest('/api/v1/infra/status');
+}
+
+export async function triggerD1Sync(): Promise<{
+  ok: boolean;
+  counts: InfraStatusResponse['d1Counts'];
+  elapsedMs: number;
+}> {
+  return apiRequest('/api/v1/infra/sync-d1', { method: 'POST' });
+}
+
+export async function purgeEdgeCache(tags?: string[]): Promise<{
+  ok: boolean;
+  purgedTags: string[];
+  epochs: Record<string, number>;
+}> {
+  return apiRequest('/api/v1/infra/purge-cache', {
+    method: 'POST',
+    body: JSON.stringify(tags && tags.length > 0 ? { tags } : {}),
+  });
+}
+
+export async function triggerR2Offload(): Promise<{
+  ok: boolean;
+  migratedCount: number;
+  savedKB: number;
+  skippedCount: number;
+  reason?: string;
+}> {
+  return apiRequest('/api/v1/infra/offload-r2', { method: 'POST' });
+}
 

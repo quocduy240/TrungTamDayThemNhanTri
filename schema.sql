@@ -290,3 +290,67 @@ CREATE TABLE IF NOT EXISTS feedback_tickets (
   status TEXT DEFAULT 'OPEN',
   reply TEXT
 );
+
+-- =====================================================================
+-- CÁC BẢNG CHUẨN HÓA ĐỒNG BỘ 360° & KHO MINH CHỨNG R2 (CLOUDFLARE D1)
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS class_exam_assignments (
+  id TEXT PRIMARY KEY,
+  exam_id TEXT NOT NULL,
+  exam_title TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  grade INTEGER NOT NULL,
+  target_class TEXT NOT NULL,
+  due_date TEXT NOT NULL,
+  assigned_by TEXT NOT NULL,
+  assigned_at TEXT NOT NULL,
+  source_type TEXT DEFAULT 'LIBRARY',
+  submissions_json TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE TABLE IF NOT EXISTS school_schedules (
+  id TEXT PRIMARY KEY,
+  student_id TEXT NOT NULL,
+  student_name TEXT NOT NULL,
+  center_class TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('CLASS', 'EXAM')),
+  subject TEXT NOT NULL,
+  day_of_week INTEGER NOT NULL,
+  start_time TEXT NOT NULL,
+  end_time TEXT NOT NULL,
+  exam_date TEXT,
+  conflict_note TEXT,
+  source_photo_url TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS timetable_change_acks (
+  id TEXT PRIMARY KEY,
+  event_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  user_name TEXT NOT NULL,
+  user_role TEXT NOT NULL,
+  student_id TEXT,
+  acked_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS media_assets (
+  id TEXT PRIMARY KEY,
+  r2_key TEXT UNIQUE NOT NULL,
+  url TEXT NOT NULL,
+  category TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  uploaded_by TEXT,
+  student_id TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_scores_verify ON score_records(verified, exam_date DESC);
+CREATE INDEX IF NOT EXISTS idx_tt_teacher_day ON timetable_slots(teacher_id, day, period, shift);
+CREATE INDEX IF NOT EXISTS idx_assignments_class ON class_exam_assignments(target_class, due_date DESC);
+CREATE INDEX IF NOT EXISTS idx_school_sched_student ON school_schedules(student_id, kind, day_of_week);
+CREATE INDEX IF NOT EXISTS idx_tt_acks_event ON timetable_change_acks(event_id, user_id);
+CREATE INDEX IF NOT EXISTS idx_media_assets_cat ON media_assets(category, created_at DESC);
+

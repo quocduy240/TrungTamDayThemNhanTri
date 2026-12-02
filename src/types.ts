@@ -108,6 +108,8 @@ export interface SiteConfig {
   bankOwner: string;
   momoPhone: string;
   enableAiAdvisor: boolean;
+  /** Bật hỗ trợ AI bổ trợ tùy chọn (mặc định TẮT — lõi hệ thống chạy 100% thuần code xác định). */
+  enableOptionalAiBoost?: boolean;
   enableOnlineExams: boolean;
   enableOnlinePayment: boolean;
   authPolicy?: AuthPolicy;
@@ -1112,6 +1114,73 @@ export interface GmailAccessBackupSnapshot {
   entries: GmailAccessBackupEntry[];
 }
 
+export interface TimetableChangeAck {
+  id: string;
+  eventId: string;
+  userId: string;
+  userName: string;
+  userRole: UserRole;
+  studentId?: string;
+  ackedAt: string;
+}
+
+export interface SchoolScheduleItem {
+  id: string;
+  studentId: string;
+  studentName: string;
+  dayOfWeek: number; // 2 (Mon) .. 8 (Sun)
+  startTime: string; // HH:mm
+  endTime: string; // HH:mm
+  subject: string;
+  room?: string;
+  kind: 'CLASS' | 'EXAM';
+  examDate?: string; // YYYY-MM-DD
+  note?: string;
+  sourcePhotoUrl?: string;
+  conflictWithSlotId?: string;
+  conflictNote?: string;
+  createdAt: string;
+}
+
+export interface ExamAssignmentSubmission {
+  studentId: string;
+  studentName: string;
+  score: number;
+  totalQuestions: number;
+  correctCount: number;
+  missedQuestionIds: string[];
+  submittedAt: string;
+}
+
+export interface ClassExamAssignment {
+  id: string;
+  examId: string;
+  examTitle: string;
+  subject: string;
+  grade: number;
+  targetClass: string;
+  dueDate: string; // YYYY-MM-DD
+  assignedBy: string;
+  assignedAt: string;
+  note?: string;
+  sourceType?: 'LIBRARY' | 'CAMERA_AI_DIGITIZED';
+  submissions: ExamAssignmentSubmission[];
+}
+
+export interface Timeline360Item {
+  id: string;
+  timestamp: string;
+  category: 'SCORE' | 'EXAM' | 'TIMETABLE' | 'ATTENDANCE' | 'NOTE' | 'SCHOOL_EXAM';
+  priority: 'URGENT' | 'NORMAL';
+  title: string;
+  detail: string;
+  actor?: string;
+  badgeText?: string;
+  mediaUrl?: string;
+}
+
+export type VisionAnalysisMode = 'SCORE_PAPER' | 'EXAM_DIGITIZE' | 'SCHOOL_TIMETABLE';
+
 export interface DatabaseState {
   courses: CoursePackage[];
   siteConfigOverrides?: Partial<SiteConfig>;
@@ -1126,6 +1195,9 @@ export interface DatabaseState {
   archivedTeachers?: ArchivedTeacherRecord[];
   timetable: TimetableSlot[];
   timetableSpecialBlocks?: TimetableSpecialBlock[];
+  timetableChangeAcks?: TimetableChangeAck[];
+  schoolSchedules?: SchoolScheduleItem[];
+  classExamAssignments?: ClassExamAssignment[];
   scores: ScoreRecord[];
   examArchives?: ExamArchiveItem[];
   scoreAuditLogs?: ScoreSubmissionAuditLog[];

@@ -25,7 +25,7 @@ import {
   type WorkerEnv,
   type WorkerExecutionContext,
 } from './types.ts';
-import { purgeEdgeCacheTags } from './edgeCache.ts';
+import { purgeEdgeCacheTags, type EdgeCacheTag } from './edgeCache.ts';
 import { publishRealtimeEvent } from './realtimeHub.ts';
 
 const KV_STATE_KEY = 'nhantri:state';
@@ -74,7 +74,17 @@ export async function ensureD1RelationalSchema(db: D1Database): Promise<void> {
     'CREATE TABLE IF NOT EXISTS attendance_records (id TEXT PRIMARY KEY, attendance_date TEXT NOT NULL, student_id TEXT NOT NULL, center_class TEXT NOT NULL, shift_label TEXT NOT NULL, status TEXT NOT NULL, note TEXT, parent_notified INTEGER DEFAULT 1)',
     'CREATE TABLE IF NOT EXISTS tuition_records (id TEXT PRIMARY KEY, student_id TEXT NOT NULL, month_label TEXT NOT NULL, base_amount INTEGER NOT NULL, boarding_amount INTEGER DEFAULT 0, shuttle_amount INTEGER DEFAULT 0, discount_amount INTEGER DEFAULT 0, total_amount INTEGER NOT NULL, paid_amount INTEGER DEFAULT 0, due_date TEXT NOT NULL, status TEXT NOT NULL, payment_method TEXT, paid_at TEXT, reminders_sent INTEGER DEFAULT 0)',
     'CREATE TABLE IF NOT EXISTS feedback_tickets (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, author_name TEXT NOT NULL, author_role TEXT NOT NULL, phone TEXT, category TEXT NOT NULL, subject TEXT NOT NULL, message TEXT NOT NULL, status TEXT DEFAULT \'OPEN\', reply TEXT)',
+    'CREATE TABLE IF NOT EXISTS class_exam_assignments (id TEXT PRIMARY KEY, exam_id TEXT NOT NULL, exam_title TEXT NOT NULL, subject TEXT NOT NULL, grade INTEGER NOT NULL, target_class TEXT NOT NULL, due_date TEXT NOT NULL, assigned_by TEXT NOT NULL, assigned_at TEXT NOT NULL, source_type TEXT DEFAULT \'LIBRARY\', submissions_json TEXT NOT NULL DEFAULT \'[]\')',
+    'CREATE TABLE IF NOT EXISTS school_schedules (id TEXT PRIMARY KEY, student_id TEXT NOT NULL, student_name TEXT NOT NULL, center_class TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, day_of_week INTEGER NOT NULL, start_time TEXT NOT NULL, end_time TEXT NOT NULL, exam_date TEXT, conflict_note TEXT, source_photo_url TEXT, created_at TEXT NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS timetable_change_acks (id TEXT PRIMARY KEY, event_id TEXT NOT NULL, user_id TEXT NOT NULL, user_name TEXT NOT NULL, user_role TEXT NOT NULL, student_id TEXT, acked_at TEXT NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS media_assets (id TEXT PRIMARY KEY, r2_key TEXT UNIQUE NOT NULL, url TEXT NOT NULL, category TEXT NOT NULL, mime_type TEXT NOT NULL, size_bytes INTEGER NOT NULL DEFAULT 0, uploaded_by TEXT, student_id TEXT, created_at TEXT NOT NULL)',
     'CREATE INDEX IF NOT EXISTS idx_tt_lookup ON timetable_slots(day, period, shift, teacher_id, room)',
+    'CREATE INDEX IF NOT EXISTS idx_scores_verify ON score_records(verified, exam_date DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_tt_teacher_day ON timetable_slots(teacher_id, day, period, shift)',
+    'CREATE INDEX IF NOT EXISTS idx_assignments_class ON class_exam_assignments(target_class, due_date DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_school_sched_student ON school_schedules(student_id, kind, day_of_week)',
+    'CREATE INDEX IF NOT EXISTS idx_tt_acks_event ON timetable_change_acks(event_id, user_id)',
+    'CREATE INDEX IF NOT EXISTS idx_media_assets_cat ON media_assets(category, created_at DESC)',
   ];
 
   for (const sql of ddlStatements) {
@@ -450,6 +460,71 @@ export async function syncRelationalD1Tables(
   );
   const fbSynced = await runBatchedSafe(fbStmts);
 
+  // 8. Class exam assignments
+  const asgStmts = (state.classExamAssignments || []).map((a) =>
+    db
+      .prepare(
+        'INSERT OR REPLACE INTO class_exam_assignments (id, exam_id, exam_title, subject, grade, target_class, due_date, assigned_by, assigned_at, source_type, submissions_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .bind(
+        a.id,
+        a.examId,
+        a.examTitle,
+        a.subject,
+        Number(a.grade || 9),
+        a.targetClass,
+        a.dueDate,
+        a.assignedBy,
+        a.assignedAt,
+        a.sourceType || 'LIBRARY',
+        JSON.stringify(a.submissions || []),
+      ),
+  );
+  const assignmentsSynced = await runBatchedSafe(asgStmts);
+
+  // 9. School schedules & exam alerts
+  const studentClassMap = new Map((state.students || []).map((st) => [st.id, st.centerClass || '']));
+  const schStmts = (state.schoolSchedules || []).map((s) =>
+    db
+      .prepare(
+        'INSERT OR REPLACE INTO school_schedules (id, student_id, student_name, center_class, kind, subject, day_of_week, start_time, end_time, exam_date, conflict_note, source_photo_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .bind(
+        s.id,
+        s.studentId,
+        s.studentName,
+        studentClassMap.get(s.studentId) || '',
+        s.kind === 'EXAM' ? 'EXAM' : 'CLASS',
+        s.subject,
+        Number(s.dayOfWeek || 2),
+        s.startTime || '07:00',
+        s.endTime || '11:30',
+        s.examDate || null,
+        s.conflictNote || null,
+        s.sourcePhotoUrl || null,
+        s.createdAt || new Date().toISOString(),
+      ),
+  );
+  const schedulesSynced = await runBatchedSafe(schStmts);
+
+  // 10. Timetable change acknowledgements
+  const ackStmts = (state.timetableChangeAcks || []).map((ak) =>
+    db
+      .prepare(
+        'INSERT OR REPLACE INTO timetable_change_acks (id, event_id, user_id, user_name, user_role, student_id, acked_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      )
+      .bind(
+        ak.id,
+        ak.eventId,
+        ak.userId,
+        ak.userName,
+        ak.userRole,
+        ak.studentId || null,
+        ak.ackedAt,
+      ),
+  );
+  const acksSynced = await runBatchedSafe(ackStmts);
+
   return {
     teachers: teachersSynced,
     students: studentsSynced,
@@ -458,6 +533,9 @@ export async function syncRelationalD1Tables(
     attendanceRecords: attSynced,
     tuitionRecords: tuitionSynced,
     feedbackTickets: fbSynced,
+    classExamAssignments: assignmentsSynced,
+    schoolSchedules: schedulesSynced,
+    timetableChangeAcks: acksSynced,
     syncedAt: new Date().toISOString(),
   };
 }
@@ -473,16 +551,31 @@ export async function getD1RelationalCounts(db: D1Database): Promise<D1Relationa
         return 0;
       }
     };
-    const [teachers, students, timetableSlots, scoreRecords, attendanceRecords, tuitionRecords, feedbackTickets] =
-      await Promise.all([
-        countOf('teachers'),
-        countOf('students'),
-        countOf('timetable_slots'),
-        countOf('score_records'),
-        countOf('attendance_records'),
-        countOf('tuition_records'),
-        countOf('feedback_tickets'),
-      ]);
+    const [
+      teachers,
+      students,
+      timetableSlots,
+      scoreRecords,
+      attendanceRecords,
+      tuitionRecords,
+      feedbackTickets,
+      classExamAssignments,
+      schoolSchedules,
+      timetableChangeAcks,
+      mediaAssets,
+    ] = await Promise.all([
+      countOf('teachers'),
+      countOf('students'),
+      countOf('timetable_slots'),
+      countOf('score_records'),
+      countOf('attendance_records'),
+      countOf('tuition_records'),
+      countOf('feedback_tickets'),
+      countOf('class_exam_assignments'),
+      countOf('school_schedules'),
+      countOf('timetable_change_acks'),
+      countOf('media_assets'),
+    ]);
     return {
       teachers,
       students,
@@ -491,6 +584,10 @@ export async function getD1RelationalCounts(db: D1Database): Promise<D1Relationa
       attendanceRecords,
       tuitionRecords,
       feedbackTickets,
+      classExamAssignments,
+      schoolSchedules,
+      timetableChangeAcks,
+      mediaAssets,
       syncedAt: new Date().toISOString(),
     };
   } catch {
@@ -649,6 +746,7 @@ export async function saveState(
   state: DatabaseState,
   expectedVersion?: number,
   ctx?: WorkerExecutionContext,
+  invalidateTags?: EdgeCacheTag[],
 ): Promise<number> {
   const currentVersion =
     typeof state.stateVersion === 'number' && state.stateVersion >= 1 ? state.stateVersion : 1;
@@ -711,11 +809,18 @@ export async function saveState(
 
   isolateMemoryDb = state;
 
+  const tagsToPurge: EdgeCacheTag[] =
+    Array.isArray(invalidateTags) && invalidateTags.length > 0
+      ? invalidateTags
+      : ['public', 'bootstrap', 'timetable', 'courses', 'news', 'community', 'search'];
+  const shouldInvalidateBootstrapKv =
+    tagsToPurge.includes('bootstrap') || tagsToPurge.includes('public') || tagsToPurge.includes('courses');
+
   if (env.NHANTRI_KV) {
     const kvTasks = Promise.all([
       env.NHANTRI_KV.put(KV_STATE_KEY, serialized),
-      invalidateKvBootstrapCache(env),
-      purgeEdgeCacheTags(env, ['public', 'bootstrap', 'timetable', 'courses', 'news', 'community'], ctx),
+      shouldInvalidateBootstrapKv ? invalidateKvBootstrapCache(env) : Promise.resolve(),
+      purgeEdgeCacheTags(env, tagsToPurge, ctx),
     ]).catch(() => null);
     if (ctx?.waitUntil) {
       ctx.waitUntil(kvTasks);
@@ -723,7 +828,7 @@ export async function saveState(
       await kvTasks;
     }
   } else {
-    void purgeEdgeCacheTags(env, ['public', 'bootstrap', 'timetable', 'courses', 'news', 'community'], ctx);
+    void purgeEdgeCacheTags(env, tagsToPurge, ctx);
   }
 
   publishRealtimeEvent(

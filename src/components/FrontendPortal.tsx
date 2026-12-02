@@ -86,6 +86,14 @@ import {
   MicroRemediationChallenge,
   StudentProgressStreakCard,
 } from './SmartLearningRetentionWidgets';
+import { UniversalCameraIntakeModal } from './UniversalCameraIntakeModal';
+import { LiveSyncTimetableHub } from './LiveSyncTimetableHub';
+import {
+  StudentAssignedExamsAndSyncCard,
+  UnifiedStudent360Timeline,
+} from './Sync360HubWidgets';
+import { submitSyncedClassExam } from '../lib/api';
+import type { VisionAnalysisMode } from '../types';
 import { isBannerVisibleNow, sanitizeSafeUrl } from '../lib/contentStudioEngine';
 
 const BrandedPrintModal = lazy(() =>
@@ -691,20 +699,44 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
       });
       setAiAnswer(res.answer);
     } catch (err: unknown) {
-      setAiError(err instanceof Error ? err.message : 'Trợ lý AI tạm thời không phản hồi.');
+      setAiError(err instanceof Error ? err.message : 'Cố vấn tự động tạm thời không phản hồi.');
     } finally {
       setAiLoading(false);
     }
   }
 
+  const [cameraIntakeOpen, setCameraIntakeOpen] = useState(false);
+  const [cameraIntakeMode, setCameraIntakeMode] = useState<VisionAnalysisMode>('SCORE_PAPER');
+  const [activeAssignmentId, setActiveAssignmentId] = useState<string | null>(null);
+
   function handleSubmitQuickExam() {
     if (!activeExam) return;
     let correct = 0;
+    const missedIds: string[] = [];
     activeExam.questions.forEach((q, idx) => {
-      if (examAnswers[idx] === q.correctIndex) correct += 1;
+      if (examAnswers[idx] === q.correctIndex) {
+        correct += 1;
+      } else {
+        missedIds.push(q.id);
+      }
     });
     const score = Math.round(((correct / activeExam.questions.length) * 10) * 100) / 100;
     setExamResult({ correct, total: activeExam.questions.length, score });
+    if (currentUser && workspace?.students?.[0]) {
+      const targetStudentId = currentUser.linkedStudentId || workspace.students[0].id;
+      void submitSyncedClassExam({
+        assignmentId: activeAssignmentId || undefined,
+        examId: activeExam.id,
+        studentId: targetStudentId,
+        correctCount: correct,
+        totalQuestions: activeExam.questions.length,
+        missedQuestionIds: missedIds,
+      })
+        .then(() => onRefreshWorkspace?.())
+        .catch(() => {
+          // Keep local exam result visible even if offline
+        });
+    }
   }
 
   async function handleSendParentFeedback(e: React.FormEvent) {
@@ -1290,12 +1322,41 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
 
               {currentUser?.role === 'STUDENT' && workspace && workspace.students?.[0] && (
                 <section className="bg-slate-50 border-b border-slate-200">
-                  <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4">
+                  <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 space-y-4">
                     <StudentProgressStreakCard
                       student={workspace.students[0]}
                       attendance={workspace.attendance || []}
                       scores={workspace.scores || []}
                       viewerMode="STUDENT"
+                    />
+                    <StudentAssignedExamsAndSyncCard
+                      student={workspace.students[0]}
+                      assignments={workspace.classExamAssignments || []}
+                      exams={liveExams}
+                      onStartExam={(exam, asgId) => {
+                        setActiveAssignmentId(asgId);
+                        setActiveExam(exam);
+                        setExamAnswers({});
+                        setExamResult(null);
+                        document
+                          .getElementById('luyen-de-gdpt')
+                          ?.scrollIntoView({ behavior: 'smooth' });
+                      }}
+                      onOpenCameraIntake={() => {
+                        setCameraIntakeMode('SCORE_PAPER');
+                        setCameraIntakeOpen(true);
+                      }}
+                    />
+                    <LiveSyncTimetableHub
+                      currentUser={currentUser}
+                      timetableChanges={workspace.timetableChanges || []}
+                      timetableChangeAcks={workspace.timetableChangeAcks || []}
+                      schoolSchedules={workspace.schoolSchedules || []}
+                      onRefresh={onRefreshWorkspace}
+                      onOpenCameraForTimetable={() => {
+                        setCameraIntakeMode('SCHOOL_TIMETABLE');
+                        setCameraIntakeOpen(true);
+                      }}
                     />
                   </div>
                 </section>
@@ -1309,13 +1370,24 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                         Không gian nhanh của Giáo viên · {currentUser.name}
                       </p>
                       <p className="text-xs text-blue-100 mt-0.5">
-                        Cập nhật lịch rảnh/bận, xem lớp phụ trách, ghi nhận xét bổ túc hoặc gửi tài liệu trực tiếp từ Google Drive vào kho thư viện.
+                        Quét OCR đề giấy giao lớp, cập nhật điểm kèm ảnh minh chứng R2, nhập tệp CSV/Excel hoặc gửi tài liệu Google Drive.
                       </p>
                       {teacherDriveFeedback && (
                         <p className="text-xs text-emerald-300 font-semibold mt-1">{teacherDriveFeedback}</p>
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCameraIntakeMode('EXAM_DIGITIZE');
+                          setCameraIntakeOpen(true);
+                        }}
+                        className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Quét OCR &amp; Nhập liệu (Đề / Điểm / TKB)</span>
+                      </button>
                       <button
                         type="button"
                         disabled={teacherDriveSaving}
@@ -2142,6 +2214,31 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                         />
                       )}
                       {currentUser && workspace && (
+                        <LiveSyncTimetableHub
+                          currentUser={currentUser}
+                          timetableChanges={workspace.timetableChanges || []}
+                          timetableChangeAcks={workspace.timetableChangeAcks || []}
+                          schoolSchedules={workspace.schoolSchedules || []}
+                          onRefresh={onRefreshWorkspace}
+                          onOpenCameraForTimetable={() => {
+                            setCameraIntakeMode('SCHOOL_TIMETABLE');
+                            setCameraIntakeOpen(true);
+                          }}
+                        />
+                      )}
+                      {workspace && (
+                        <UnifiedStudent360Timeline
+                          student={focusedStudent}
+                          scores={workspace.scores || []}
+                          attendance={workspace.attendance || []}
+                          timetableChanges={workspace.timetableChanges || []}
+                          schoolSchedules={workspace.schoolSchedules || []}
+                          classExamAssignments={workspace.classExamAssignments || []}
+                          pedagogicalNotes={workspace.pedagogicalNotes || []}
+                          notifications={workspace.notifications || []}
+                        />
+                      )}
+                      {currentUser && workspace && (
                         <Suspense
                           fallback={
                             <div className="p-5 bg-white border border-slate-200 rounded-2xl text-xs text-slate-500">
@@ -2828,7 +2925,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                     {
                       step: '04',
                       title: 'Chụp bài kiểm tra phân tích AI & Báo cáo Zalo định kỳ',
-                      desc: 'Tải bài kiểm tra lên Học bạ Online, AI phân tích lỗi sai và gửi báo cáo chi tiết cho phụ huynh.',
+                      desc: 'Tải bài kiểm tra lên Học bạ Online, hệ thống tự động đối chiếu lỗi sai và gửi báo cáo tiến bộ cho phụ huynh.',
                     },
                   ].map((item) => (
                     <li key={item.step} className="flex gap-4">
@@ -3097,7 +3194,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                   <div className="space-y-2">
                     <div className="flex items-center gap-2 text-blue-300 text-xs font-semibold">
                       <Sparkles className="w-4 h-4" />
-                      <span>Trợ lý Tư vấn &amp; Giải đáp 24/7 (AI)</span>
+                      <span>Cố vấn Tư vấn &amp; Tra cứu Tự động 24/7</span>
                     </div>
                     <h3 className="text-xl font-bold">Hỏi nhanh lịch học, bán trú hoặc bài tập</h3>
                   </div>
@@ -3563,6 +3660,20 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             }}
           />
         </Suspense>
+      )}
+
+      {/* Universal 3-in-1 Smart Intake Modal (OCR WASM / CSV-Excel / Text / R2 Proof) */}
+      {currentUser && cameraIntakeOpen && (
+        <UniversalCameraIntakeModal
+          open={cameraIntakeOpen}
+          onClose={() => setCameraIntakeOpen(false)}
+          currentUser={currentUser}
+          students={workspace?.students || []}
+          timetable={liveTimetable}
+          initialMode={cameraIntakeMode}
+          enableOptionalAiBoost={Boolean(siteConfig.enableOptionalAiBoost)}
+          onSynced={onRefreshWorkspace}
+        />
       )}
 
       {/* Dynamic Promotional POPUP Banner (session-dismissible, managed in Backend Banner Studio) */}

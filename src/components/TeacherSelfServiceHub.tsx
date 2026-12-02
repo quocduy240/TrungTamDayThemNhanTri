@@ -32,9 +32,12 @@ import {
 } from 'lucide-react';
 import type {
   AuthUser,
+  ClassExamAssignment,
   CommunityPost,
   DayOfWeek,
   NationalExam,
+  SchoolScheduleItem,
+  ScoreRecord,
   SessionPeriod,
   ShiftCode,
   SiteConfig,
@@ -43,9 +46,11 @@ import type {
   Teacher,
   TeacherLeave,
   TeacherResourceContribution,
+  TimetableChangeAck,
   TimetableChangeEvent,
   TimetableSlot,
   TimetableSpecialBlock,
+  VisionAnalysisMode,
 } from '../types';
 import { apiRequest } from '../lib/api';
 import { buildTimetableDocumentHtml } from '../lib/brandedDocumentExporter';
@@ -71,9 +76,13 @@ import { TeacherPedagogicalPanel } from './TeacherPedagogicalPanel';
 import { TeacherLibraryPanel, TeacherProposalsPanel } from './TeacherLibraryAndProposalsPanel';
 import { CommunitySocialFeed } from './CommunitySocialFeed';
 import { TeacherClassClosingPanel } from './TeacherClassClosingPanel';
+import { TeacherScoreApprovalAndExamPulse } from './Sync360HubWidgets';
+import { LiveSyncTimetableHub } from './LiveSyncTimetableHub';
+import { UniversalCameraIntakeModal } from './UniversalCameraIntakeModal';
 
 type SubTab =
   | 'close-session'
+  | 'sync-360'
   | 'schedule'
   | 'classes'
   | 'library'
@@ -90,6 +99,10 @@ interface TeacherSelfServiceHubProps {
   teacherLeaves: TeacherLeave[];
   students?: Student[];
   exams?: NationalExam[];
+  scores?: ScoreRecord[];
+  classExamAssignments?: ClassExamAssignment[];
+  timetableChangeAcks?: TimetableChangeAck[];
+  schoolSchedules?: SchoolScheduleItem[];
   pedagogicalNotes?: StudentPedagogicalNote[];
   teacherResources?: TeacherResourceContribution[];
   communityPosts?: CommunityPost[];
@@ -136,6 +149,10 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
   teacherLeaves,
   students = [],
   exams = [],
+  scores = [],
+  classExamAssignments = [],
+  timetableChangeAcks = [],
+  schoolSchedules = [],
   pedagogicalNotes = [],
   teacherResources = [],
   communityPosts = [],
@@ -186,6 +203,8 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
   );
 
   const [subTab, setSubTab] = useState<SubTab>('schedule');
+  const [cameraIntakeOpen, setCameraIntakeOpen] = useState(false);
+  const [cameraIntakeMode, setCameraIntakeMode] = useState<VisionAnalysisMode>('EXAM_DIGITIZE');
   const [banner, setBanner] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
@@ -1154,6 +1173,12 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 border-b border-slate-200">
         {[
           { id: 'close-session' as const, label: 'Đóng ca 30 giây', icon: Zap },
+          {
+            id: 'sync-360' as const,
+            label: 'Duyệt điểm & Đề lớp 360°',
+            icon: CheckCircle2,
+            count: (scores || []).filter((s) => s.verificationStatus === 'PENDING_VERIFY').length || undefined,
+          },
           { id: 'schedule' as const, label: 'Lịch TKB của tôi', icon: Calendar, count: activeSlots.length },
           {
             id: 'classes' as const,
@@ -1199,6 +1224,44 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
           onRefresh={onRefresh}
         />
       )}
+
+      {/* TAB 0B: 360° SCORE APPROVAL + CLASS EXAM PULSE + LIVE TIMETABLE SYNC */}
+      {subTab === 'sync-360' && (
+        <div className="space-y-5">
+          <TeacherScoreApprovalAndExamPulse
+            students={students}
+            scores={scores || []}
+            exams={exams || []}
+            classExamAssignments={classExamAssignments || []}
+            onRefresh={onRefresh}
+            onOpenCameraExamDigitize={() => {
+              setCameraIntakeMode('EXAM_DIGITIZE');
+              setCameraIntakeOpen(true);
+            }}
+          />
+          <LiveSyncTimetableHub
+            currentUser={currentUser}
+            timetableChanges={timetableChanges || []}
+            timetableChangeAcks={timetableChangeAcks || []}
+            schoolSchedules={schoolSchedules || []}
+            onRefresh={onRefresh}
+            onOpenCameraForTimetable={() => {
+              setCameraIntakeMode('SCHOOL_TIMETABLE');
+              setCameraIntakeOpen(true);
+            }}
+          />
+        </div>
+      )}
+
+      <UniversalCameraIntakeModal
+        open={cameraIntakeOpen}
+        onClose={() => setCameraIntakeOpen(false)}
+        currentUser={currentUser}
+        students={students}
+        timetable={timetable}
+        initialMode={cameraIntakeMode}
+        onSynced={onRefresh}
+      />
 
       {/* TAB 1: PERSONAL SCHEDULE + EXPORT/SHARE + AUTO-CHANGE NOTIFY CHANNELS */}
       {subTab === 'schedule' && (

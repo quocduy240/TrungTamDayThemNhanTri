@@ -107,6 +107,21 @@ import { SubjectChecklistPicker } from './SubjectChecklistPicker';
 import { ReviewTimetableBoard } from './ReviewTimetableBoard';
 import { InlineErrorAlert } from './ContextualReloginBanner';
 import type { CrossNavIntent, QuickDrawerTarget } from './EntityQuickDrawer';
+import {
+  TeacherAvailabilityInlinePanel,
+  evaluateTeacherCellAvailability,
+} from './TeacherAvailabilityInlinePanel';
+
+interface OutsideStagingBlock {
+  id: string;
+  teacherId: string;
+  teacherName: string;
+  subject: string;
+  centerClass: string;
+  roomId: string;
+  roomName: string;
+  isCustom?: boolean;
+}
 
 interface TimetableModuleProps {
   workspace: WorkspacePayload;
@@ -251,6 +266,19 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
   const [swapConfirm, setSwapConfirm] = useState<PendingSwapConfirm | null>(null);
   const [undoSnapshots, setUndoSnapshots] = useState<TimetableSlot[] | null>(null);
   const [undoLabel, setUndoLabel] = useState('');
+
+  // Inline Teacher Free/Busy Panel inside Add/Edit Slot Modal + Outside-Timetable Staging Tray
+  const [showModalTeacherAvail, setShowModalTeacherAvail] = useState(true);
+  const [customStagingBlocks, setCustomStagingBlocks] = useState<OutsideStagingBlock[]>([]);
+  const [selectedStagingBlockId, setSelectedStagingBlockId] = useState<string | null>(null);
+  const [draggedStagingBlockId, setDraggedStagingBlockId] = useState<string | null>(null);
+  const [showStagingTray, setShowStagingTray] = useState(true);
+  const [stagingDraftClass, setStagingDraftClass] = useState<string>('Lớp 9A1');
+  const [stagingDraftTeacherId, setStagingDraftTeacherId] = useState<string>(
+    workspace.teachers.find((t) => t.teacherGroup === 'SUBJECT')?.id || workspace.teachers[0]?.id || '',
+  );
+  const [stagingDraftSubject, setStagingDraftSubject] = useState<string>('Toán');
+  const [focusedGridTeacherId, setFocusedGridTeacherId] = useState<string | null>(null);
 
   // Block Inspector / Create Modal
   const [editorMode, setEditorMode] = useState<'CREATE' | 'EDIT' | null>(null);
@@ -835,10 +863,136 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
     }
   }
 
+  // Outside-timetable staging blocks (Custom + Quick Subject-Teacher blocks for instant drag-and-drop)
+  const allOutsideStagingBlocks = useMemo<OutsideStagingBlock[]>(() => {
+    const defaultClass =
+      classFilter !== 'Tất cả lớp'
+        ? classFilter
+        : stagingDraftClass || (CLASS_OPTIONS.find((c) => c !== 'Tất cả lớp') || 'Lớp 9A1');
+    const activeRoom = workspace.rooms.find((r) => r.active) || workspace.rooms[0];
+    const autoBlocks: OutsideStagingBlock[] = workspace.teachers
+      .filter((t) => t.teacherGroup === 'SUBJECT')
+      .slice(0, 12)
+      .map((t) => {
+        const core = getTeacherCoreSubjects(t);
+        const subj = core[0] || t.subjects[0] || 'Toán';
+        return {
+          id: `auto-stg-${t.id}`,
+          teacherId: t.id,
+          teacherName: t.shortName,
+          subject: subj,
+          centerClass: defaultClass,
+          roomId: activeRoom?.id || '',
+          roomName: activeRoom?.name || 'Phòng 1',
+          isCustom: false,
+        };
+      });
+    return [...customStagingBlocks, ...autoBlocks];
+  }, [customStagingBlocks, workspace.teachers, workspace.rooms, classFilter, stagingDraftClass, CLASS_OPTIONS]);
+
+  const activeStagingBlock = useMemo<OutsideStagingBlock | null>(() => {
+    const targetId = draggedStagingBlockId || selectedStagingBlockId;
+    if (!targetId) return null;
+    return allOutsideStagingBlocks.find((b) => b.id === targetId) || null;
+  }, [draggedStagingBlockId, selectedStagingBlockId, allOutsideStagingBlocks]);
+
+  const activeGuideTeacher = useMemo<Teacher | null>(() => {
+    if (activeStagingBlock) {
+      return teacherMap.get(activeStagingBlock.teacherId) || null;
+    }
+    if (focusedGridTeacherId) {
+      return teacherMap.get(focusedGridTeacherId) || null;
+    }
+    return null;
+  }, [activeStagingBlock, focusedGridTeacherId, teacherMap]);
+
+  async function placeStagingBlockAtCell(
+    block: OutsideStagingBlock,
+    day: DayOfWeek,
+    period: SessionPeriod,
+    shift: ShiftCode,
+  ) {
+    if (!canEdit) return;
+    const teacher = teacherMap.get(block.teacherId);
+    if (!teacher) return;
+
+    const teacherEval = evaluateTeacherCellAvailability({
+      teacher,
+      day,
+      period,
+      shift,
+      timetable: workspace.timetable,
+      teacherLeaves: workspace.teacherLeaves,
+    });
+    if (teacherEval.status !== 'FREE') {
+      setErrorMessage(`${teacher.shortName} không rảnh ca này: ${teacherEval.detail}`);
+      return;
+    }
+
+    // Pick preferred room or auto-pick first available active room in that shift
+    const occupiedRoomIds = new Set(
+      workspace.timetable
+        .filter((s) => s.status !== 'OFF' && s.day === day && s.period === period && s.shift === shift)
+        .map((s) => s.roomId || s.room),
+    );
+    const chosenRoom =
+      workspace.rooms.find(
+        (r) => r.active && (r.id === block.roomId || r.name === block.roomName) && !occupiedRoomIds.has(r.id) && !occupiedRoomIds.has(r.name),
+      ) ||
+      workspace.rooms.find((r) => r.active && !occupiedRoomIds.has(r.id) && !occupiedRoomIds.has(r.name)) ||
+      workspace.rooms[0];
+
+    setBusy(true);
+    setErrorMessage('');
+    setStatusMessage('');
+    try {
+      await apiRequest('/api/v1/timetable', {
+        method: 'POST',
+        body: JSON.stringify({
+          day,
+          period,
+          shift,
+          timeRange: getTimeRangeForShift(period, shift),
+          centerClass: block.centerClass,
+          subject: block.subject,
+          teacherId: block.teacherId,
+          roomId: chosenRoom?.id || block.roomId,
+          room: chosenRoom?.name || block.roomName,
+          slotType: 'MAIN',
+          status: 'SCHEDULED',
+          note: '',
+        }),
+      });
+      if (block.isCustom) {
+        setCustomStagingBlocks((prev) => prev.filter((x) => x.id !== block.id));
+        if (selectedStagingBlockId === block.id) setSelectedStagingBlockId(null);
+      }
+      setStatusMessage(
+        `Đã xếp nhanh ca ${block.subject} (${block.centerClass}) cho ${block.teacherName} vào ${day} · ${getTimeRangeForShift(period, shift)} (${chosenRoom?.name || block.roomName}).`,
+      );
+      await onRefresh();
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không thể xếp ca học vào ô này do xung đột lịch.');
+    } finally {
+      setBusy(false);
+      setDraggedStagingBlockId(null);
+      setHoverCellKey(null);
+    }
+  }
+
   function handleDropOnCell(day: DayOfWeek, period: SessionPeriod, shift: ShiftCode) {
-    if (!canEdit || !draggedSlot) return;
+    if (!canEdit) return;
     setHoverCellKey(null);
     setHoverTargetSlotId(null);
+    if (draggedStagingBlockId) {
+      const stg = allOutsideStagingBlocks.find((b) => b.id === draggedStagingBlockId);
+      setDraggedStagingBlockId(null);
+      if (stg) {
+        void placeStagingBlockAtCell(stg, day, period, shift);
+      }
+      return;
+    }
+    if (!draggedSlot) return;
     if (draggedSlot.day === day && draggedSlot.period === period && draggedSlot.shift === shift) {
       setDraggedSlotId(null);
       return;
@@ -1731,9 +1885,201 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
             </div>
 
             <div className="ml-auto flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
-              <span>Kéo block sang ô trống để dời · Thả đè để Hoán đổi 2 chiều · Nhấn block để sửa</span>
+              <button
+                type="button"
+                onClick={() => setShowStagingTray((v) => !v)}
+                className="min-h-[32px] px-2.5 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                {showStagingTray ? 'Ẩn khay khối ngoài TKB' : 'Mở khay khối ngoài TKB (Kéo thả)'}
+              </button>
+              <span>Kéo block sang ô trống để dời · Chọn khối ngoài TKB để hiện khung rảnh GV</span>
             </div>
           </div>
+
+          {/* Outside-Timetable Staging Blocks Tray: Select to highlight Teacher Free Frames on Grid & Drag-and-Drop */}
+          {showStagingTray && (
+            <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4 space-y-3">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 pb-2.5 border-b border-slate-100">
+                <div>
+                  <p className="text-xs font-bold text-slate-950">
+                    Khay khối ngoài Thời khóa biểu — Chọn 1 khối để sáng khung lịch rảnh GV ngay trên lưới &amp; kéo thả xếp ca
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Bấm chọn một khối bên dưới (hoặc kéo trực tiếp vào bảng TKB) để nhìn toàn bộ ô xanh lá GV đang rảnh, không cần thoát ra chuyển tab xem lại.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <select
+                    value={stagingDraftClass}
+                    onChange={(e) => setStagingDraftClass(e.target.value)}
+                    className="h-8 px-2 border border-slate-300 rounded-lg bg-white text-xs"
+                  >
+                    {CLASS_OPTIONS.filter((c) => c !== 'Tất cả lớp').map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={stagingDraftTeacherId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setStagingDraftTeacherId(nextId);
+                      const t = teacherMap.get(nextId);
+                      if (t) {
+                        const core = getTeacherCoreSubjects(t);
+                        if (core[0]) setStagingDraftSubject(core[0]);
+                      }
+                    }}
+                    className="h-8 px-2 border border-slate-300 rounded-lg bg-white text-xs"
+                  >
+                    {workspace.teachers
+                      .filter((t) => t.teacherGroup === 'SUBJECT')
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.shortName}
+                        </option>
+                      ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={stagingDraftSubject}
+                    onChange={(e) => setStagingDraftSubject(e.target.value)}
+                    placeholder="Môn học"
+                    className="h-8 w-24 px-2 border border-slate-300 rounded-lg bg-white text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const t = teacherMap.get(stagingDraftTeacherId);
+                      if (!t) return;
+                      const room = workspace.rooms.find((r) => r.active) || workspace.rooms[0];
+                      const newId = `custom-stg-${Date.now().toString(36)}`;
+                      setCustomStagingBlocks((prev) => [
+                        {
+                          id: newId,
+                          teacherId: t.id,
+                          teacherName: t.shortName,
+                          subject: stagingDraftSubject.trim() || getTeacherCoreSubjects(t)[0] || 'Toán',
+                          centerClass: stagingDraftClass,
+                          roomId: room?.id || '',
+                          roomName: room?.name || 'Phòng 1',
+                          isCustom: true,
+                        },
+                        ...prev,
+                      ]);
+                      setSelectedStagingBlockId(newId);
+                      setFocusedGridTeacherId(null);
+                    }}
+                    className="h-8 px-3 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer whitespace-nowrap"
+                  >
+                    + Tạo khối chờ xếp
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
+                {allOutsideStagingBlocks.map((blk) => {
+                  const t = teacherMap.get(blk.teacherId);
+                  let freeSlots = 0;
+                  if (t) {
+                    for (const r of SHIFT_ROWS) {
+                      for (const d of DAYS) {
+                        if (
+                          evaluateTeacherCellAvailability({
+                            teacher: t,
+                            day: d.code,
+                            period: r.period,
+                            shift: r.shift,
+                            timetable: workspace.timetable,
+                            teacherLeaves: workspace.teacherLeaves,
+                          }).status === 'FREE'
+                        ) {
+                          freeSlots += 1;
+                        }
+                      }
+                    }
+                  }
+                  const isSelected = selectedStagingBlockId === blk.id;
+                  return (
+                    <div
+                      key={blk.id}
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.effectAllowed = 'copy';
+                        e.dataTransfer.setData('text/plain', blk.id);
+                        setDraggedStagingBlockId(blk.id);
+                        setSelectedStagingBlockId(blk.id);
+                        setFocusedGridTeacherId(null);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedStagingBlockId(null);
+                        setHoverCellKey(null);
+                      }}
+                      onClick={() => {
+                        setSelectedStagingBlockId((prev) => (prev === blk.id ? null : blk.id));
+                        setFocusedGridTeacherId(null);
+                      }}
+                      className={`min-w-[185px] max-w-[220px] p-2.5 rounded-lg border transition-all cursor-grab active:cursor-grabbing select-none shrink-0 ${
+                        isSelected
+                          ? 'bg-emerald-50 border-emerald-500 ring-2 ring-emerald-400'
+                          : 'bg-slate-50/80 border-slate-200 hover:border-blue-400 hover:bg-blue-50/30'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[11px]">
+                        <span className="font-bold text-slate-950 truncate">{blk.teacherName}</span>
+                        <span className="font-mono-num font-bold text-emerald-800 shrink-0">
+                          {freeSlots} ô rảnh
+                        </span>
+                      </div>
+                      <p className="text-xs font-semibold text-blue-950 truncate mt-0.5">
+                        {blk.subject} · {blk.centerClass}
+                      </p>
+                      <div className="flex items-center justify-between gap-1 mt-1 text-[10px] text-slate-500">
+                        <span>{isSelected ? 'Đang soi khung rảnh' : 'Bấm soi / Kéo vào TKB'}</span>
+                        {blk.isCustom && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setCustomStagingBlocks((prev) => prev.filter((x) => x.id !== blk.id));
+                              if (selectedStagingBlockId === blk.id) setSelectedStagingBlockId(null);
+                            }}
+                            className="text-red-600 hover:underline cursor-pointer"
+                          >
+                            Xóa
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {activeGuideTeacher && (
+                <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-300 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-950">
+                  <span>
+                    Đang hiển thị khung lịch rảnh trên TKB cho{' '}
+                    <strong>{activeGuideTeacher.shortName}</strong>
+                    {activeStagingBlock
+                      ? ` (${activeStagingBlock.subject} · ${activeStagingBlock.centerClass}) — Kéo khối vào ô viền xanh lá hoặc bấm trực tiếp nút "Xếp vào đây".`
+                      : ' — Các ô viền xanh lá là khung giờ GV rảnh có thể dời ca vào.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedStagingBlockId(null);
+                      setDraggedStagingBlockId(null);
+                      setFocusedGridTeacherId(null);
+                    }}
+                    className="px-2.5 py-1 text-xs font-semibold text-emerald-950 bg-white border border-emerald-300 hover:bg-emerald-100 rounded-md cursor-pointer whitespace-nowrap"
+                  >
+                    Tắt khung soi lịch
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 6x6 Interactive Grid */}
           <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
@@ -1781,7 +2127,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                       );
                       const coveredCount = cellSlots.length - uncoveredSlots.length;
 
-                      // Live cell validation while dragging
+                      // Live cell validation while dragging OR while an outside block / teacher is selected
                       let cellEval: MoveOrSwapEvaluation | null = null;
                       if (draggedSlot) {
                         const isSameCell =
@@ -1798,6 +2144,28 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                         }
                       }
 
+                      const guideEval = activeGuideTeacher
+                        ? evaluateTeacherCellAvailability({
+                            teacher: activeGuideTeacher,
+                            day: day.code,
+                            period: row.period,
+                            shift: row.shift,
+                            timetable: workspace.timetable,
+                            teacherLeaves: workspace.teacherLeaves,
+                          })
+                        : null;
+                      const stagingClassConflict =
+                        activeStagingBlock &&
+                        workspace.timetable.some(
+                          (s) =>
+                            s.status !== 'OFF' &&
+                            s.day === day.code &&
+                            s.period === row.period &&
+                            s.shift === row.shift &&
+                            s.centerClass.trim().toLowerCase() ===
+                              activeStagingBlock.centerClass.trim().toLowerCase(),
+                        );
+
                       const isHovered = hoverCellKey === cellKey;
                       const cellBg =
                         draggedSlot && cellEval
@@ -1807,14 +2175,22 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                                 ? 'bg-amber-100/80 ring-2 ring-inset ring-amber-400'
                                 : 'bg-emerald-100/80 ring-2 ring-inset ring-emerald-500'
                               : cellEval.mode === 'MOVE_AUTO_ROOM'
-                                ? 'bg-amber-50/50'
-                                : 'bg-emerald-50/40'
+                                ? 'bg-amber-50/50 ring-1 ring-inset ring-amber-300'
+                                : 'bg-emerald-50/55 ring-2 ring-inset ring-emerald-400/80'
                             : isHovered
                               ? 'bg-red-100/70 ring-2 ring-inset ring-red-400'
                               : 'bg-red-50/25'
-                          : day.code === 'T3' && cellSlots.length === 0 && displayedSpecialBlocks.length === 0
-                            ? 'bg-slate-50/40'
-                            : '';
+                          : guideEval
+                            ? guideEval.status === 'FREE'
+                              ? stagingClassConflict
+                                ? 'bg-amber-50/60 ring-1 ring-inset ring-amber-400'
+                                : isHovered
+                                  ? 'bg-emerald-100/90 ring-2 ring-inset ring-emerald-600'
+                                  : 'bg-emerald-50/75 ring-2 ring-inset ring-emerald-500'
+                              : 'bg-red-50/35'
+                            : day.code === 'T3' && cellSlots.length === 0 && displayedSpecialBlocks.length === 0
+                              ? 'bg-slate-50/40'
+                              : '';
 
                       const cellReviewSlotsInShift = allReviewSlots.filter(
                         (s) =>
@@ -1839,7 +2215,7 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                         <td
                           key={day.code}
                           onDragOver={(e) => {
-                            if (!draggedSlot) return;
+                            if (!draggedSlot && !draggedStagingBlockId) return;
                             e.preventDefault();
                             if (hoverCellKey !== cellKey) setHoverCellKey(cellKey);
                           }}
@@ -1852,21 +2228,62 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                           }}
                           className={`p-2 border-r border-slate-200 last:border-r-0 space-y-2 transition-colors min-h-[82px] ${cellBg}`}
                         >
-                          {draggedSlot && cellEval && isHovered && (
+                          {draggedSlot && cellEval && (
                             <div
                               className={`text-[10px] font-semibold px-2 py-1 rounded ${
                                 cellEval.valid
                                   ? cellEval.mode === 'MOVE_AUTO_ROOM'
                                     ? 'bg-amber-200/80 text-amber-950'
                                     : 'bg-emerald-200/80 text-emerald-950'
-                                  : 'bg-red-200/80 text-red-950'
+                                  : isHovered
+                                    ? 'bg-red-200/80 text-red-950'
+                                    : 'bg-red-100/70 text-red-900'
                               }`}
                             >
                               {cellEval.valid
                                 ? cellEval.mode === 'MOVE_AUTO_ROOM' && cellEval.autoRoom
-                                  ? `Thả để dời · Tự chuyển sang ${cellEval.autoRoom.name}`
-                                  : 'Thả để chuyển sang ca này'
+                                  ? `✓ Rảnh · Tự đổi ${cellEval.autoRoom.name}`
+                                  : isHovered
+                                    ? 'Thả để chuyển sang ca này'
+                                    : '✓ GV rảnh · Thả vào đây'
                                 : cellEval.reasons[0]}
+                            </div>
+                          )}
+
+                          {!draggedSlot && guideEval && activeGuideTeacher && (
+                            <div
+                              className={`rounded-lg px-2 py-1.5 text-[10px] font-semibold flex items-center justify-between gap-1 ${
+                                guideEval.status === 'FREE'
+                                  ? stagingClassConflict
+                                    ? 'bg-amber-100 text-amber-950 border border-amber-300'
+                                    : 'bg-emerald-100 text-emerald-950 border border-emerald-400'
+                                  : 'bg-red-100/80 text-red-900 border border-red-200'
+                              }`}
+                            >
+                              <span className="truncate">
+                                {guideEval.status === 'FREE'
+                                  ? stagingClassConflict
+                                    ? `GV rảnh · ${activeStagingBlock?.centerClass} đã có ca`
+                                    : `✓ ${activeGuideTeacher.shortName} rảnh`
+                                  : `✕ ${guideEval.shortLabel}`}
+                              </span>
+                              {guideEval.status === 'FREE' && activeStagingBlock && !stagingClassConflict && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void placeStagingBlockAtCell(
+                                      activeStagingBlock,
+                                      day.code,
+                                      row.period,
+                                      row.shift,
+                                    )
+                                  }
+                                  className="px-1.5 py-0.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-bold cursor-pointer whitespace-nowrap shrink-0"
+                                >
+                                  Xếp vào đây
+                                </button>
+                              )}
                             </div>
                           )}
 
@@ -2034,15 +2451,26 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                                 </div>
                                 <div className="flex items-center justify-between gap-1 text-[11px] text-slate-600 mt-0.5">
                                   <span className="truncate">{slot.teacherName}</span>
-                                  <span className="text-[10px] text-slate-500 shrink-0">
-                                    {slot.slotType !== 'MAIN'
-                                      ? slot.groupLabel
-                                        ? 'Trả bài nhóm'
-                                        : 'Trả bài / Kèm'
-                                      : teacherObj?.teacherGroup === 'TUTOR_REVIEW'
-                                        ? 'Trả bài'
-                                        : 'Bộ môn'}
-                                  </span>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      title="Soi toàn bộ khung rảnh/bận của GV này trên TKB"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setSelectedStagingBlockId(null);
+                                        setFocusedGridTeacherId((prev) =>
+                                          prev === slot.teacherId ? null : slot.teacherId,
+                                        );
+                                      }}
+                                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded cursor-pointer ${
+                                        focusedGridTeacherId === slot.teacherId
+                                          ? 'bg-emerald-700 text-white'
+                                          : 'text-blue-900 hover:bg-blue-50'
+                                      }`}
+                                    >
+                                      {focusedGridTeacherId === slot.teacherId ? 'Đang soi' : 'Lịch rảnh'}
+                                    </button>
+                                  </div>
                                 </div>
 
                                 {matchedLeave && (
@@ -3609,6 +4037,28 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
                   )}
                 </select>
               </div>
+
+              {/* Inline Teacher Free/Busy 36-Shift Availability Inspector right inside Add/Edit Slot Modal */}
+              <TeacherAvailabilityInlinePanel
+                teacher={selectedSlotTeacher}
+                selectedDay={slotDraft.day}
+                selectedPeriod={slotDraft.period}
+                selectedShift={slotDraft.shift}
+                timetable={workspace.timetable}
+                teacherLeaves={workspace.teacherLeaves}
+                excludeSlotId={editingSlotId}
+                expanded={showModalTeacherAvail}
+                onToggleExpanded={() => setShowModalTeacherAvail((v) => !v)}
+                onPickSlot={(picked) =>
+                  setSlotDraft((prev) => ({
+                    ...prev,
+                    day: picked.day,
+                    period: picked.period,
+                    shift: picked.shift,
+                    timeRange: picked.timeRange,
+                  }))
+                }
+              />
 
               <div>
                 <label className="block font-medium text-slate-700 mb-1">Phân loại ca</label>

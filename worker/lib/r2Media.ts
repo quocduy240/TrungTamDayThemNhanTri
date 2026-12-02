@@ -355,3 +355,83 @@ export async function verifyAndServeSignedR2Media(
   return new Response(res.body, { status: res.status, headers });
 }
 
+export function countInlineBase64Images(db: {
+  scores?: Array<{ imageUrl?: string }>;
+  examArchives?: Array<{ imageUrl?: string }>;
+  schoolSchedules?: Array<{ sourcePhotoUrl?: string }>;
+}): { count: number; estimatedBytes: number } {
+  let count = 0;
+  let estimatedBytes = 0;
+  const check = (val?: string) => {
+    if (typeof val === 'string' && val.startsWith('data:image/')) {
+      count += 1;
+      estimatedBytes += val.length;
+    }
+  };
+  for (const s of db.scores || []) check(s.imageUrl);
+  for (const a of db.examArchives || []) check(a.imageUrl);
+  for (const sch of db.schoolSchedules || []) check(sch.sourcePhotoUrl);
+  return { count, estimatedBytes };
+}
+
+/**
+ * Offloads legacy inline base64 images out of D1 JSON state directly into Cloudflare R2
+ * so D1 row size stays lean and fast.
+ */
+export async function offloadInlineBase64ImagesToR2(
+  env: WorkerEnv,
+  db: {
+    scores?: Array<{ id: string; imageUrl?: string; studentId?: string }>;
+    examArchives?: Array<{ id: string; imageUrl?: string; studentId?: string }>;
+    schoolSchedules?: Array<{ id: string; sourcePhotoUrl?: string; studentId?: string }>;
+  },
+  actorName: string,
+): Promise<{ migratedCount: number; savedBytes: number; r2Attached: boolean }> {
+  if (!env.MEDIA_BUCKET) {
+    return { migratedCount: 0, savedBytes: 0, r2Attached: false };
+  }
+  let migratedCount = 0;
+  let savedBytes = 0;
+
+  const tryMigrate = async (dataUrl: string, tag: string): Promise<string | null> => {
+    if (!dataUrl || !dataUrl.startsWith('data:image/')) return null;
+    try {
+      const uploaded = await uploadMediaToR2(env, {
+        dataUrlOrBase64: dataUrl,
+        uploadedBy: actorName,
+        originalName: `${tag}.jpg`,
+      });
+      if (uploaded.storage === 'R2') {
+        migratedCount += 1;
+        savedBytes += Math.max(0, dataUrl.length - uploaded.url.length);
+        return uploaded.url;
+      }
+    } catch {
+      // Skip malformed image without aborting batch
+    }
+    return null;
+  };
+
+  for (const sc of db.scores || []) {
+    if (sc.imageUrl && sc.imageUrl.startsWith('data:image/')) {
+      const nextUrl = await tryMigrate(sc.imageUrl, `score-${sc.id}`);
+      if (nextUrl) sc.imageUrl = nextUrl;
+    }
+  }
+  for (const arch of db.examArchives || []) {
+    if (arch.imageUrl && arch.imageUrl.startsWith('data:image/')) {
+      const nextUrl = await tryMigrate(arch.imageUrl, `archive-${arch.id}`);
+      if (nextUrl) arch.imageUrl = nextUrl;
+    }
+  }
+  for (const sch of db.schoolSchedules || []) {
+    if (sch.sourcePhotoUrl && sch.sourcePhotoUrl.startsWith('data:image/')) {
+      const nextUrl = await tryMigrate(sch.sourcePhotoUrl, `schedule-${sch.id}`);
+      if (nextUrl) sch.sourcePhotoUrl = nextUrl;
+    }
+  }
+
+  return { migratedCount, savedBytes, r2Attached: true };
+}
+
+

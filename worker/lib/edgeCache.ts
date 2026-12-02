@@ -2,7 +2,28 @@
 import { SECURITY_HEADERS } from './security.ts';
 import type { WorkerEnv, WorkerExecutionContext } from './types.ts';
 
-export type EdgeCacheTag = 'public' | 'bootstrap' | 'timetable' | 'courses' | 'news' | 'community';
+export type EdgeCacheTag =
+  | 'public'
+  | 'bootstrap'
+  | 'timetable'
+  | 'courses'
+  | 'news'
+  | 'community'
+  | 'search'
+  | 'scores'
+  | 'exams';
+
+export const ALL_EDGE_CACHE_TAGS: EdgeCacheTag[] = [
+  'public',
+  'bootstrap',
+  'timetable',
+  'courses',
+  'news',
+  'community',
+  'search',
+  'scores',
+  'exams',
+];
 
 const TAG_KEY_PREFIX = 'nhantri:cache_tag_ver:';
 const isolateTagVersions = new Map<string, string>();
@@ -20,6 +41,13 @@ async function getTagEpoch(env: WorkerEnv, tag: EdgeCacheTag): Promise<string> {
     }
   }
   return isolateTagVersions.get(tag) || 'v1';
+}
+
+export async function getEdgeCacheTagEpochs(env: WorkerEnv): Promise<Record<EdgeCacheTag, string>> {
+  const entries = await Promise.all(
+    ALL_EDGE_CACHE_TAGS.map(async (tag) => [tag, await getTagEpoch(env, tag)] as const),
+  );
+  return Object.fromEntries(entries) as Record<EdgeCacheTag, string>;
 }
 
 export async function buildTaggedCacheVersion(env: WorkerEnv, tags: EdgeCacheTag[]): Promise<string> {

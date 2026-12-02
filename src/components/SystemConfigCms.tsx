@@ -45,6 +45,7 @@ import type {
 import { LevelVisibilityControl } from './LevelVisibilityControl';
 import { GmailAccessProvisioningPanel } from './GmailAccessProvisioningPanel';
 import { CloudflareEdgeCenter } from './CloudflareEdgeCenter';
+import { CloudflareInfraControlPanel } from './CloudflareInfraControlPanel';
 import { R2MediaVaultPanel } from './R2MediaVaultPanel';
 import { SchoolManagerPanel } from './SchoolManagerPanel';
 import { DEFAULT_LEVEL_VISIBILITY } from '../lib/gradeLevelConfig';
@@ -1148,8 +1149,8 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
             </div>
 
             <div className="pt-4 border-t border-slate-100 space-y-2.5">
-              <h3 className="text-sm font-bold text-slate-950">Công tắc bật / tắt tính năng Frontend</h3>
-              <div className="grid sm:grid-cols-3 gap-3 text-xs">
+              <h3 className="text-sm font-bold text-slate-950">Công tắc bật / tắt tính năng Frontend &amp; Xử lý Tự động</h3>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                 <label className="flex items-center gap-2 p-3 border border-slate-200 rounded-lg cursor-pointer">
                   <input
                     disabled={!isSuperAdmin}
@@ -1157,7 +1158,16 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
                     checked={form.enableAiAdvisor}
                     onChange={(e) => setForm({ ...form, enableAiAdvisor: e.target.checked })}
                   />
-                  <span>Trợ lý AI Tư vấn 24/7</span>
+                  <span>Cố vấn Tư vấn Tự động 24/7</span>
+                </label>
+                <label className="flex items-center gap-2 p-3 border border-slate-200 rounded-lg cursor-pointer">
+                  <input
+                    disabled={!isSuperAdmin}
+                    type="checkbox"
+                    checked={Boolean(form.enableOptionalAiBoost)}
+                    onChange={(e) => setForm({ ...form, enableOptionalAiBoost: e.target.checked })}
+                  />
+                  <span>Hỗ trợ AI chữ viết tay (Tùy chọn)</span>
                 </label>
                 <label className="flex items-center gap-2 p-3 border border-slate-200 rounded-lg cursor-pointer">
                   <input
@@ -1180,6 +1190,26 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
               </div>
             </div>
           </form>
+
+          {canManageOperationalRbac && (
+            <CloudflareInfraControlPanel
+              canManage={canManageOperationalRbac}
+              enableOptionalAiBoost={Boolean(form.enableOptionalAiBoost)}
+              onToggleOptionalAiBoost={async (next) => {
+                const nextForm = { ...form, enableOptionalAiBoost: next };
+                setForm(nextForm);
+                const saved = await saveSiteConfigPatch(
+                  siteConfig,
+                  nextForm,
+                  currentUser.email,
+                  isSuperAdmin,
+                );
+                onConfigSaved(saved);
+                await onRefreshWorkspace?.();
+              }}
+              onRefreshWorkspace={onRefreshWorkspace}
+            />
+          )}
 
           {/* Official Production Mode & Sample Content Cleanup */}
           <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">

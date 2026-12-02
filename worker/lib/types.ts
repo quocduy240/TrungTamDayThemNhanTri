@@ -134,6 +134,10 @@ export interface D1RelationalSyncCounts {
   attendanceRecords: number;
   tuitionRecords: number;
   feedbackTickets: number;
+  classExamAssignments?: number;
+  schoolSchedules?: number;
+  timetableChangeAcks?: number;
+  mediaAssets?: number;
   syncedAt: string;
 }
 
@@ -187,18 +191,20 @@ export interface EdgeJobRecord {
 
 export interface RealtimeBroadcastEvent {
   id: string;
-  channel: 'attendance' | 'tuition' | 'community' | 'notifications' | 'system';
+  channel: 'attendance' | 'tuition' | 'community' | 'notifications' | 'timetable' | 'scores' | 'exams' | 'system';
   type: string;
   title: string;
   detail?: string;
   actor?: string;
+  targetClass?: string;
+  targetStudentId?: string;
   stateVersion?: number;
   timestamp: string;
 }
 
 export interface EdgeAiSearchHit {
   id: string;
-  category: 'STUDENT' | 'TEACHER' | 'COURSE' | 'TIMETABLE' | 'ARTICLE' | 'NOTIFICATION' | 'POLICY';
+  category: 'STUDENT' | 'TEACHER' | 'COURSE' | 'TIMETABLE' | 'ARTICLE' | 'NOTIFICATION' | 'POLICY' | 'EXAM';
   title: string;
   snippet: string;
   meta: string;

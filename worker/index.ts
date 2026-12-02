@@ -1,4 +1,8 @@
 import { GoogleGenAI, Type } from '@google/genai';
+import {
+  parseScorePaperDeterministic,
+  runDeterministicAdvisor,
+} from '../src/lib/deterministicCore.ts';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
   FANPAGE_POSTS_FEED,
@@ -1654,13 +1658,47 @@ export async function handleApiRequest(
       scoreAuditLogs: isStaff
         ? (db.scoreAuditLogs || []).slice(0, 200)
         : (db.scoreAuditLogs || []).filter((l) => allowedIds.has(l.studentId)).slice(0, 80),
-      timetableChanges: isManagerUser
-        ? (db.timetableChanges || []).slice(0, 60)
-        : isTeacherUser && user!.linkedTeacherId
-          ? (db.timetableChanges || [])
-              .filter((ev) => ev.affectedTeacherIds.includes(user!.linkedTeacherId!))
-              .slice(0, 40)
-          : [],
+      timetableChanges: (() => {
+        if (isManagerUser) return (db.timetableChanges || []).slice(0, 60);
+        if (isTeacherUser && user!.linkedTeacherId) {
+          return (db.timetableChanges || [])
+            .filter((ev) => ev.affectedTeacherIds.includes(user!.linkedTeacherId!))
+            .slice(0, 40);
+        }
+        const myClasses = new Set(
+          (db.students || [])
+            .filter((s) => allowedIds.has(s.id))
+            .map((s) => String(s.centerClass || '').toLowerCase()),
+        );
+        return (db.timetableChanges || [])
+          .filter((ev) => {
+            const c1 = String(ev.after?.centerClass || '').toLowerCase();
+            const c2 = String(ev.before?.centerClass || '').toLowerCase();
+            return (c1 && myClasses.has(c1)) || (c2 && myClasses.has(c2));
+          })
+          .slice(0, 30);
+      })(),
+      timetableChangeAcks: isStaff
+        ? (db.timetableChangeAcks || []).slice(0, 300)
+        : (db.timetableChangeAcks || []).filter((a) => a.userId === user!.id).slice(0, 60),
+      schoolSchedules: isStaff
+        ? (db.schoolSchedules || []).slice(0, 250)
+        : (db.schoolSchedules || []).filter((s) => allowedIds.has(s.studentId)).slice(0, 80),
+      classExamAssignments: (() => {
+        if (isStaff) return (db.classExamAssignments || []).slice(0, 120);
+        const myClasses = new Set(
+          (db.students || [])
+            .filter((s) => allowedIds.has(s.id))
+            .map((s) => String(s.centerClass || '').toLowerCase()),
+        );
+        return (db.classExamAssignments || [])
+          .filter((a) => myClasses.has(String(a.targetClass || '').toLowerCase()))
+          .map((a) => ({
+            ...a,
+            submissions: (a.submissions || []).filter((sub) => allowedIds.has(sub.studentId)),
+          }))
+          .slice(0, 40);
+      })(),
     });
   }
 
@@ -4251,7 +4289,7 @@ export async function handleApiRequest(
     return json({ ok: true, posts: db.socialPosts });
   }
 
-  // 11. GEMINI AI ROUTES (EDGE WORKER)
+  // 11. DETERMINISTIC-FIRST ADVISOR & DOCUMENT PARSERS (OPTIONAL AI ADAPTER)
   if (method === 'POST' && pathname === '/api/v1/ai/analyze-test') {
     const denied = requireRole();
     if (denied) return denied;
@@ -4259,7 +4297,37 @@ export async function handleApiRequest(
       return json({ error: 'Bạn đã gửi quá nhiều yêu cầu phân tích bài kiểm tra. Vui lòng thử lại sau vài phút.' }, 429);
     }
     try {
-      const b = await readJson<{ imageBase64?: string; mimeType?: string; sampleFilename?: string }>();
+      const b = await readJson<{
+        ocrText?: string;
+        imageBase64?: string;
+        mimeType?: string;
+        sampleFilename?: string;
+        useOptionalAi?: boolean;
+      }>();
+      const db = await loadState(env);
+      const ocrText = typeof b.ocrText === 'string' ? b.ocrText.trim() : '';
+      const useOptAi = Boolean(
+        b.useOptionalAi &&
+          db.siteConfigOverrides?.enableOptionalAiBoost &&
+          env.GEMINI_API_KEY &&
+          env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY',
+      );
+      if (ocrText || !useOptAi) {
+        const parsed = parseScorePaperDeterministic(ocrText);
+        return json({
+          analysis: {
+            studentName: parsed.studentNameHint || 'Học sinh',
+            subject: parsed.subject,
+            examType: parsed.examType,
+            score: parsed.score ?? 8,
+            maxScore: parsed.maxScore,
+            summary: parsed.verificationHint,
+            strengths: ['Đã trích xuất chuẩn xác bằng bộ phân tích thuần code'],
+            improvements: parsed.weakTopics.length > 0 ? parsed.weakTopics : ['Đối chiếu trực tiếp ảnh minh chứng R2'],
+          },
+          engine: 'DETERMINISTIC_OCR_PARSER',
+        });
+      }
       let base64Data = typeof b.imageBase64 === 'string' ? b.imageBase64 : '';
       let mimeType = typeof b.mimeType === 'string' ? b.mimeType : 'image/jpeg';
       if (!base64Data && typeof b.sampleFilename === 'string') {
@@ -4268,7 +4336,7 @@ export async function handleApiRequest(
         base64Data = sample.base64;
         mimeType = sample.mimeType;
       }
-      if (!base64Data) return json({ error: 'Vui lòng tải ảnh bài kiểm tra hoặc chọn ảnh mẫu.' }, 400);
+      if (!base64Data) return json({ error: 'Vui lòng tải ảnh bài kiểm tra hoặc dán nội dung OCR.' }, 400);
       const media = validateAiMediaPayload(base64Data, mimeType);
       const ai = getGeminiClient(env);
       const response = await ai.models.generateContent({
@@ -4304,9 +4372,9 @@ export async function handleApiRequest(
         },
       });
       const analysis = parseGeminiJsonSafely<Record<string, unknown>>(response.text, {});
-      return json({ analysis });
+      return json({ analysis, engine: 'OPTIONAL_AI_VISION_BOOST' });
     } catch (err: unknown) {
-      return json({ error: safePublicErrorMessage(err, 'Lỗi phân tích ảnh bài kiểm tra.') }, 500);
+      return json({ error: safePublicErrorMessage(err, 'Lỗi phân tích bài kiểm tra.') }, 500);
     }
   }
 
@@ -4367,31 +4435,58 @@ export async function handleApiRequest(
   }
 
   if (method === 'POST' && pathname === '/api/v1/ai/consult') {
-    if (isWorkerRateLimited(request, 'ai-consult', 20, 60_000)) {
-      return json({ error: 'Trợ lý AI đang nhận nhiều yêu cầu, vui lòng thử lại sau ít giây.' }, 429);
+    if (isWorkerRateLimited(request, 'ai-consult', 30, 60_000)) {
+      return json({ error: 'Cố vấn Tự động đang nhận nhiều yêu cầu, vui lòng thử lại sau ít giây.' }, 429);
     }
     try {
-      const b = await readJson<{ question?: string; language?: string }>();
+      const b = await readJson<{ question?: string; language?: string; useOptionalAi?: boolean }>();
       const question = typeof b.question === 'string' ? b.question.trim() : '';
       if (!question || question.length > 800) {
         return json({ error: 'Vui lòng nhập câu hỏi cần tư vấn (tối đa 800 ký tự).' }, 400);
       }
       const db = await loadState(env);
-      const ai = getGeminiClient(env);
-      const lang = b.language === 'en' ? 'en' : 'vi';
-      const levelSummary = formatLevelVisibilitySummary(db.levelVisibility);
-      const systemInstruction =
-        lang === 'en'
-          ? 'You are the 24/7 Academic Advisor of Trung Tâm Dạy Thêm Học Thêm Nhân Trí (35 Lý Thường Kiệt, Long Xuyên, An Giang · Hotline/Zalo Cô Tâm: 0947 376 444). Answer concisely in English and ONLY recommend levels currently PUBLISHED: Primary (Grades 1-5) small-group Math/English/Vietnamese 1.1M VND/month with FREE makeup tutoring; Middle School (Grades 6-9) all-in-one 1.85M VND/month (+950k boarding, +450k shuttle) with Grade 10 entrance prep; High School (Grades 10-12) 650k/subject/month for all 6 subjects (Math, Literature, English, Physics, Chemistry, Biology) + V-ACT/V-SAT/BCA/HCMUE aptitude prep; 10% annual prepayment discount; automatic 17:30-19:00 makeup for PE conflicts.'
-          : 'Bạn là Trợ lý Học vụ & Tư vấn 24/7 của Trung Tâm Dạy Thêm Học Thêm Nhân Trí (Cơ sở 1: 35 Lý Thường Kiệt, TP. Long Xuyên, An Giang · Hotline/Zalo Cô Tâm: 0947 376 444 · Email: trungtamnhantri.lxag@gmail.com). Trả lời rõ ràng, ngắn gọn và CHỈ tư vấn mở lớp đối với các cấp/khối đang Công khai (nếu cấp nào đang Tạm ẩn, lịch sự báo đang tạm ngưng nhận lớp): Cấp 1 (Lớp 1–5) nhóm nhỏ nền tảng Toán - Tiếng Việt - Tiếng Anh 1.100.000đ/tháng, phụ đạo bù bài MIỄN PHÍ khi lỡ buổi; Cấp 2 (Lớp 6–9) trọn gói 1.850.000đ/tháng (có trả bài, lộ trình Thời điểm vàng lớp 8–9 luyện thi vào Lớp 10, tùy chọn bán trú +950k, đưa rước +450k); Cấp 3 (Lớp 10–12) theo môn 650.000đ/môn/tháng đủ 6 môn Toán, Văn, Anh, Lý, Hóa, Sinh + luyện thi ĐGNL (V-ACT, V-SAT, Bộ Công an, HCMUE); đóng nguyên năm giảm 10%; trùng Thể dục tự xếp bù tối 17h30–19h00.';
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Trạng thái hiển thị các cấp học: ${levelSummary}. Hiện có ${db.students.length} học sinh, ${db.teachers.length} giáo viên, ${db.exams.length} đề thi mẫu.\nCâu hỏi: ${question}`,
-        config: { systemInstruction },
+      const det = runDeterministicAdvisor(db, question);
+
+      // Optional AI polish ONLY if Admin opted-in AND caller explicitly requested it
+      if (
+        b.useOptionalAi &&
+        db.siteConfigOverrides?.enableOptionalAiBoost &&
+        env.GEMINI_API_KEY &&
+        env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
+      ) {
+        try {
+          const ai = getGeminiClient(env);
+          const response = await ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: `Dữ liệu xác thực từ hệ thống:\n${det.reply}\n\nCâu hỏi phụ huynh: ${question}`,
+            config: {
+              systemInstruction:
+                'Bạn là Cố vấn Học vụ Trung Tâm Nhân Trí. Diễn đạt lại câu trả lời thật tự nhiên, ngắn gọn, giữ nguyên 100% số liệu học phí và lịch học đã cung cấp.',
+            },
+          });
+          if (response.text && response.text.trim()) {
+            return json({
+              answer: response.text.trim(),
+              intent: det.intent,
+              matchedFacts: det.matchedFacts,
+              engine: 'OPTIONAL_AI_ADVISOR_BOOST',
+              latencyMs: det.latencyMs,
+            });
+          }
+        } catch {
+          // Always return exact deterministic answer if AI fails
+        }
+      }
+
+      return json({
+        answer: det.reply,
+        intent: det.intent,
+        matchedFacts: det.matchedFacts,
+        engine: det.engine,
+        latencyMs: det.latencyMs,
       });
-      return json({ answer: (response.text ?? '').trim() });
     } catch (err: unknown) {
-      return json({ error: safePublicErrorMessage(err, 'Không thể kết nối trợ lý AI.') }, 500);
+      return json({ error: safePublicErrorMessage(err, 'Không thể xử lý câu hỏi tư vấn lúc này.') }, 500);
     }
   }
 

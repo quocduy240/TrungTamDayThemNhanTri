@@ -320,7 +320,7 @@ export const CloudflareEdgeCenter: React.FC<CloudflareEdgeCenterProps> = ({
         {[
           { id: 'd1-shield' as const, label: 'Dữ liệu SQL & Cache', icon: Database },
           { id: 'jobs-email-pdf' as const, label: 'Tác vụ nền, Email & PDF A4', icon: Mail },
-          { id: 'realtime-ai' as const, label: 'Realtime & Trợ lý AI', icon: Sparkles },
+          { id: 'realtime-ai' as const, label: 'Realtime & Tìm kiếm Thông minh', icon: Sparkles },
         ].map((t) => {
           const Icon = t.icon;
           const active = activeTab === t.id;
@@ -891,7 +891,7 @@ export const CloudflareEdgeCenter: React.FC<CloudflareEdgeCenterProps> = ({
                 <div className="flex items-center gap-2">
                   <Bot className="w-4 h-4 text-blue-900" />
                   <h4 className="text-xs font-bold text-slate-900">
-                    Tìm kiếm ngữ nghĩa Edge AI (Cloudflare Workers AI)
+                    Tìm kiếm Thông minh Tiếng Việt (BM25 Không Dấu · &lt;5ms)
                   </h4>
                 </div>
                 <form onSubmit={handleSemanticSearch} className="flex gap-2">
@@ -905,17 +905,17 @@ export const CloudflareEdgeCenter: React.FC<CloudflareEdgeCenterProps> = ({
                   <button
                     type="submit"
                     disabled={aiSearchBusy}
-                    className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer"
+                    className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer whitespace-nowrap"
                   >
-                    {aiSearchBusy ? 'Đang tìm...' : 'Tìm AI'}
+                    {aiSearchBusy ? 'Đang tìm...' : 'Tìm ngay'}
                   </button>
                 </form>
                 {aiSearchResult && (
                   <div className="space-y-2">
                     {aiSearchResult.aiSummary && (
                       <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-slate-800 leading-relaxed">
-                        <p className="text-[10px] font-bold text-blue-900 mb-1">
-                          Tóm tắt Edge AI ({aiSearchResult.engine} · {aiSearchResult.latencyMs}ms)
+                        <p className="text-[10px] font-bold text-blue-900 mb-1 font-mono-num">
+                          Kết quả tóm tắt tự động ({aiSearchResult.engine} · {aiSearchResult.latencyMs}ms)
                         </p>
                         {aiSearchResult.aiSummary}
                       </div>

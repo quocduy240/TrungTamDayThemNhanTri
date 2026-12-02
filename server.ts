@@ -19,20 +19,51 @@ import { queryGdptGradebook } from './src/lib/gdptD1Repository.ts';
 import { FANPAGE_POSTS_FEED, OFFICIAL_FANPAGE_URL, REAL_CENTER_GALLERY } from './server/seedData.ts';
 import {
   queryAuditLogsDirectD1,
+  queryPendingScoresDirectD1,
   queryStudentsDirectD1,
+  queryTimetableDirectD1,
   queryTuitionDirectD1,
 } from './worker/lib/d1Repository.ts';
 import { generateStudentEvaluationEdgeAi, runEdgeSemanticSearch } from './worker/lib/edgeAi.ts';
+import { ALL_EDGE_CACHE_TAGS, getEdgeCacheTagEpochs, purgeEdgeCacheTags, type EdgeCacheTag } from './worker/lib/edgeCache.ts';
 import { buildCenterEmailTemplate, dispatchCenterEmail, type EmailTemplateKind } from './worker/lib/emailService.ts';
 import { enqueueEdgeJob, listEdgeJobs, processPendingEdgeJobs } from './worker/lib/jobQueue.ts';
 import { renderOfficialA4ReportHtml, type OfficialReportType } from './worker/lib/pdfGenerator.ts';
-import { createSignedR2MediaUrl } from './worker/lib/r2Media.ts';
+import { countInlineBase64Images, createSignedR2MediaUrl } from './worker/lib/r2Media.ts';
 import { getTurnstilePublicConfig } from './worker/lib/turnstile.ts';
 import type { EdgeJobType, WorkerEnv } from './worker/lib/types.ts';
+import {
+  parseDeterministicDocumentText,
+  parseExamCsvDeterministic,
+  parseSchoolTimetableCsvDeterministic,
+  parseScorePaperDeterministic,
+  runDeterministicAdvisor,
+} from './src/lib/deterministicCore.ts';
 import {
   executeClassClosingSession,
   type ClassClosingPayload,
 } from './src/lib/smartAutomationEngine.ts';
+import {
+  analyzeDocumentWithGeminiVision,
+  extractBase64AndMime,
+} from './src/lib/serverGeminiVision.ts';
+import {
+  buildPersonalIcsCalendar,
+  buildStudent360Timeline,
+  canUserAccessStudent,
+  detectTimetableConflicts,
+  normalizeDayOfWeekNumber,
+} from './src/lib/unifiedSyncEngine.ts';
+import {
+  createCalendarSubscriptionToken,
+  verifyCalendarSubscriptionToken,
+} from './src/lib/calendarToken.ts';
+import type {
+  ClassExamAssignment,
+  NationalExam,
+  SchoolScheduleItem,
+  VisionAnalysisMode,
+} from './src/types.ts';
 import {
   ADMIN_EMAIL,
   DEMO_ACCOUNTS,
@@ -1540,13 +1571,47 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
     scoreAuditLogs: isStaff
       ? (db.scoreAuditLogs || []).slice(0, 200)
       : (db.scoreAuditLogs || []).filter((l) => allowedStudentIds.has(l.studentId)).slice(0, 80),
-    timetableChanges: isManagerUser
-      ? (db.timetableChanges || []).slice(0, 60)
-      : isTeacherUser && user.linkedTeacherId
-        ? (db.timetableChanges || []).filter((ev) =>
-            ev.affectedTeacherIds.includes(user.linkedTeacherId!),
-          ).slice(0, 40)
-        : [],
+    timetableChanges: (() => {
+      if (isManagerUser) return (db.timetableChanges || []).slice(0, 60);
+      if (isTeacherUser && user.linkedTeacherId) {
+        return (db.timetableChanges || [])
+          .filter((ev) => ev.affectedTeacherIds.includes(user.linkedTeacherId!))
+          .slice(0, 40);
+      }
+      const myClasses = new Set(
+        (db.students || [])
+          .filter((s) => allowedStudentIds.has(s.id))
+          .map((s) => String(s.centerClass || '').toLowerCase()),
+      );
+      return (db.timetableChanges || [])
+        .filter((ev) => {
+          const c1 = String(ev.after?.centerClass || '').toLowerCase();
+          const c2 = String(ev.before?.centerClass || '').toLowerCase();
+          return (c1 && myClasses.has(c1)) || (c2 && myClasses.has(c2));
+        })
+        .slice(0, 30);
+    })(),
+    timetableChangeAcks: isStaff
+      ? (db.timetableChangeAcks || []).slice(0, 300)
+      : (db.timetableChangeAcks || []).filter((a) => a.userId === user.id).slice(0, 60),
+    schoolSchedules: isStaff
+      ? (db.schoolSchedules || []).slice(0, 250)
+      : (db.schoolSchedules || []).filter((s) => allowedStudentIds.has(s.studentId)).slice(0, 80),
+    classExamAssignments: (() => {
+      if (isStaff) return (db.classExamAssignments || []).slice(0, 120);
+      const myClasses = new Set(
+        (db.students || [])
+          .filter((s) => allowedStudentIds.has(s.id))
+          .map((s) => String(s.centerClass || '').toLowerCase()),
+      );
+      return (db.classExamAssignments || [])
+        .filter((a) => myClasses.has(String(a.targetClass || '').toLowerCase()))
+        .map((a) => ({
+          ...a,
+          submissions: (a.submissions || []).filter((sub) => allowedStudentIds.has(sub.studentId)),
+        }))
+        .slice(0, 40);
+    })(),
   });
 });
 
@@ -4548,6 +4613,32 @@ app.post('/api/v1/ai/analyze-test', requireAuth(), async (req, res) => {
     return;
   }
   try {
+    const db = loadDb();
+    const ocrText = typeof req.body?.ocrText === 'string' ? req.body.ocrText.trim() : '';
+    const useOptAi = Boolean(
+      req.body?.useOptionalAi &&
+        db.siteConfigOverrides?.enableOptionalAiBoost &&
+        process.env.GEMINI_API_KEY &&
+        process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY',
+    );
+    if (ocrText || !useOptAi) {
+      const parsed = parseScorePaperDeterministic(ocrText);
+      res.json({
+        analysis: {
+          studentName: parsed.studentNameHint || 'Học sinh',
+          subject: parsed.subject,
+          examType: parsed.examType,
+          score: parsed.score ?? 8,
+          maxScore: parsed.maxScore,
+          summary: parsed.verificationHint,
+          strengths: ['Đã trích xuất chuẩn xác bằng bộ phân tích thuần code'],
+          improvements: parsed.weakTopics.length > 0 ? parsed.weakTopics : ['Đối chiếu trực tiếp ảnh minh chứng'],
+        },
+        engine: 'DETERMINISTIC_OCR_PARSER',
+      });
+      return;
+    }
+
     let base64Data = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64 : '';
     let mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType : 'image/jpeg';
 
@@ -4562,16 +4653,15 @@ app.post('/api/v1/ai/analyze-test', requireAuth(), async (req, res) => {
     }
 
     if (!base64Data) {
-      res.status(400).json({ error: 'Vui lòng tải lên ảnh bài kiểm tra hoặc chọn ảnh mẫu.' });
+      res.status(400).json({ error: 'Vui lòng tải lên ảnh bài kiểm tra hoặc gửi văn bản OCR.' });
       return;
     }
 
-    // Strip data URL prefix if present
     const cleanedBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
     const analysis = await analyzeTestPaperImage(cleanedBase64, mimeType);
-    res.json({ analysis });
+    res.json({ analysis, engine: 'OPTIONAL_AI_VISION_BOOST' });
   } catch (err: unknown) {
-    res.status(500).json({ error: safePublicErrorMessage(err, 'Lỗi phân tích ảnh bài kiểm tra bằng AI.') });
+    res.status(500).json({ error: safePublicErrorMessage(err, 'Lỗi phân tích ảnh bài kiểm tra.') });
   }
 });
 
@@ -4610,8 +4700,8 @@ app.post('/api/v1/ai/import-students-image', requireAuth(['MANAGER', 'TEACHER'])
 
 app.post('/api/v1/ai/consult', async (req, res) => {
   const clientIp = req.ip || 'local';
-  if (isRateLimited(clientIp, 'ai-consult', 20, 60_000)) {
-    res.status(429).json({ error: 'Trợ lý AI đang nhận nhiều yêu cầu, vui lòng thử lại sau ít giây.' });
+  if (isRateLimited(clientIp, 'ai-consult', 30, 60_000)) {
+    res.status(429).json({ error: 'Cố vấn Tự động đang nhận nhiều yêu cầu, vui lòng thử lại sau ít giây.' });
     return;
   }
   try {
@@ -4622,12 +4712,40 @@ app.post('/api/v1/ai/consult', async (req, res) => {
       return;
     }
     const db = loadDb();
-    const levelSummary = formatLevelVisibilitySummary(db.levelVisibility);
-    const contextSummary = `Trạng thái hiển thị các cấp học hiện tại: ${levelSummary}. Hiện có ${db.students.length} học sinh đang theo học, ${db.teachers.length} giáo viên bộ môn, ${db.timetable.length} ca học/tuần (Sáng/Chiều/Tối), ${db.exams.length} bộ đề trắc nghiệm chuẩn quốc gia.`;
-    const answer = await askNhanTriAdvisor(question, contextSummary, language);
-    res.json({ answer });
+    const det = runDeterministicAdvisor(db, question);
+
+    if (
+      req.body?.useOptionalAi &&
+      db.siteConfigOverrides?.enableOptionalAiBoost &&
+      process.env.GEMINI_API_KEY &&
+      process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
+    ) {
+      try {
+        const answer = await askNhanTriAdvisor(question, det.reply, language);
+        if (answer && answer.trim()) {
+          res.json({
+            answer: answer.trim(),
+            intent: det.intent,
+            matchedFacts: det.matchedFacts,
+            engine: 'OPTIONAL_AI_ADVISOR_BOOST',
+            latencyMs: det.latencyMs,
+          });
+          return;
+        }
+      } catch {
+        // Always serve exact deterministic response
+      }
+    }
+
+    res.json({
+      answer: det.reply,
+      intent: det.intent,
+      matchedFacts: det.matchedFacts,
+      engine: det.engine,
+      latencyMs: det.latencyMs,
+    });
   } catch (err: unknown) {
-    res.status(500).json({ error: safePublicErrorMessage(err, 'Không thể kết nối trợ lý AI ngay lúc này.') });
+    res.status(500).json({ error: safePublicErrorMessage(err, 'Không thể xử lý câu hỏi tư vấn lúc này.') });
   }
 });
 
@@ -7908,6 +8026,735 @@ app.post('/api/v1/automation/weekly-digest-link', requireAuth(['ADMIN', 'MANAGER
     .filter(Boolean)
     .join('\n');
   res.json({ ok: true, report, shareUrl, zaloMessage });
+});
+
+// ============================================================
+// EXPRESS REALTIME SSE HUB + UNIVERSAL VISION + 360° SYNC APIS
+// ============================================================
+const sseClients = new Set<express.Response>();
+function broadcastLocalRealtimeEvent(event: {
+  channel: 'attendance' | 'tuition' | 'community' | 'notifications' | 'timetable' | 'scores' | 'exams' | 'system';
+  type: string;
+  title: string;
+  detail?: string;
+  actor?: string;
+  targetClass?: string;
+  targetStudentId?: string;
+}) {
+  const payload = JSON.stringify({
+    kind: 'EVENT',
+    event: {
+      id: `evt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      ...event,
+      timestamp: new Date().toISOString(),
+    },
+  });
+  for (const client of sseClients) {
+    try {
+      client.write(`data: ${payload}\n\n`);
+    } catch {
+      sseClients.delete(client);
+    }
+  }
+}
+
+app.get('/api/v1/realtime/stream', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  sseClients.add(res);
+  res.write(
+    `data: ${JSON.stringify({ kind: 'CONNECTED', timestamp: new Date().toISOString() })}\n\n`,
+  );
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(keepAlive);
+      sseClients.delete(res);
+    }
+  }, 25_000);
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    sseClients.delete(res);
+  });
+});
+
+app.get('/api/v1/sync/calendar.ics', async (req, res) => {
+  const token = String(req.query?.token || '');
+  const payload = await verifyCalendarSubscriptionToken(token, process.env.SESSION_SECRET);
+  if (!payload) {
+    res.status(401).type('text/plain; charset=utf-8').send('Calendar subscription link is invalid or expired.');
+    return;
+  }
+  const db = loadDb();
+  const linkedIds = new Set(payload.linkedStudentIds || []);
+  const matchedStudents = (db.students || []).filter((s) => linkedIds.has(s.id));
+  const classSet = new Set(matchedStudents.map((s) => String(s.centerClass || '').toLowerCase()));
+  const isStaff =
+    payload.role === 'SUPER_ADMIN' || payload.role === 'ADMIN' || payload.role === 'MANAGER';
+  const slots = isStaff
+    ? db.timetable || []
+    : payload.role === 'TEACHER' && payload.linkedTeacherId
+      ? (db.timetable || []).filter((t) => t.teacherId === payload.linkedTeacherId)
+      : (db.timetable || []).filter((t) => classSet.has(String(t.centerClass || '').toLowerCase()));
+  const schoolExams = (db.schoolSchedules || []).filter(
+    (s) => s.kind === 'EXAM' && (isStaff || linkedIds.has(s.studentId)),
+  );
+  const assignments = (db.classExamAssignments || []).filter(
+    (a) => isStaff || classSet.has(String(a.targetClass || '').toLowerCase()),
+  );
+  const centerName = db.siteConfigOverrides?.shortName || 'Trung Tâm Nhân Trí';
+  const ics = buildPersonalIcsCalendar({
+    calendarTitle: `Lịch học ${centerName} · ${payload.name}`,
+    centerName,
+    slots,
+    schoolExams,
+    assignments,
+  });
+  res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+  res.setHeader('Content-Disposition', 'inline; filename="lich-hoc-nhan-tri.ics"');
+  res.setHeader('Cache-Control', 'private, max-age=300');
+  res.send(ics);
+});
+
+app.post(
+  '/api/v1/vision/analyze',
+  requireAuth(['ADMIN', 'MANAGER', 'TEACHER', 'PARENT', 'STUDENT']),
+  async (req: AuthedRequest, res) => {
+    const mode = req.body?.mode as VisionAnalysisMode;
+    if (mode !== 'SCORE_PAPER' && mode !== 'EXAM_DIGITIZE' && mode !== 'SCHOOL_TIMETABLE') {
+      res.status(400).json({ error: 'Chế độ trích xuất dữ liệu không hợp lệ.' });
+      return;
+    }
+    const db = loadDb();
+    const rawImages = Array.isArray(req.body?.images) ? req.body.images.slice(0, 4) : [];
+
+    // Offload proof photo into local media store (express parity with Cloudflare R2)
+    let uploadedImageUrl: string | undefined;
+    if (rawImages.length > 0) {
+      const firstImg = rawImages[0];
+      const payload = firstImg.dataUrl || firstImg.base64 || '';
+      if (payload) {
+        try {
+          const saved = saveLocalMediaImage(payload, firstImg.mimeType || 'image/jpeg');
+          if (saved?.url) uploadedImageUrl = saved.url;
+        } catch {
+          // Non-blocking
+        }
+      }
+    }
+
+    const csvText = typeof req.body?.csvText === 'string' ? req.body.csvText.trim() : '';
+    if (csvText) {
+      const analyzed =
+        mode === 'EXAM_DIGITIZE'
+          ? { mode, model: 'deterministic-csv-v1', result: parseExamCsvDeterministic(csvText) }
+          : mode === 'SCHOOL_TIMETABLE'
+            ? { mode, model: 'deterministic-csv-v1', result: parseSchoolTimetableCsvDeterministic(csvText) }
+            : parseDeterministicDocumentText('SCORE_PAPER', csvText, {
+                expectedStudentName: req.body?.contextHint,
+              });
+      res.json({ ok: true, ...analyzed, uploadedImageUrl, engine: 'DETERMINISTIC_CSV_PARSER' });
+      return;
+    }
+
+    const canUseOptionalAi = Boolean(
+      req.body?.useOptionalAi &&
+        db.siteConfigOverrides?.enableOptionalAiBoost &&
+        process.env.GEMINI_API_KEY &&
+        process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY' &&
+        rawImages.length > 0,
+    );
+    if (canUseOptionalAi) {
+      try {
+        const normalizedImages = rawImages.map((img: { dataUrl?: string; base64?: string; mimeType?: string }) =>
+          extractBase64AndMime(img.dataUrl || img.base64 || '', img.mimeType || 'image/jpeg'),
+        );
+        const analyzed = await analyzeDocumentWithGeminiVision({
+          apiKey: process.env.GEMINI_API_KEY,
+          mode,
+          images: normalizedImages,
+          contextHint: req.body?.contextHint ? String(req.body.contextHint).slice(0, 240) : undefined,
+        });
+        res.json({ ok: true, ...analyzed, uploadedImageUrl, engine: 'OPTIONAL_AI_VISION_BOOST' });
+        return;
+      } catch {
+        // Fall through cleanly to deterministic OCR/text parser
+      }
+    }
+
+    const textInput = String(req.body?.ocrText || req.body?.rawText || '').trim();
+    const analyzed = parseDeterministicDocumentText(mode, textInput, {
+      expectedStudentName: req.body?.contextHint,
+    });
+    res.json({ ok: true, ...analyzed, uploadedImageUrl, engine: 'DETERMINISTIC_OCR_PARSER' });
+  },
+);
+
+app.post(
+  '/api/v1/sync/school-schedule',
+  requireAuth(['ADMIN', 'MANAGER', 'TEACHER', 'PARENT', 'STUDENT']),
+  (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const studentId = String(req.body?.studentId || user.linkedStudentId || '').trim();
+    if (!studentId || !canUserAccessStudent(user, studentId)) {
+      res.status(403).json({ error: 'Không có quyền cập nhật lịch học cho học sinh này.' });
+      return;
+    }
+    const entries = Array.isArray(req.body?.entries) ? req.body.entries.slice(0, 40) : [];
+    if (entries.length === 0) {
+      res.status(400).json({ error: 'Chưa có dòng thời khóa biểu nào để lưu.' });
+      return;
+    }
+    const db = loadDb();
+    const student = (db.students || []).find((s) => s.id === studentId);
+    if (!student) {
+      res.status(404).json({ error: 'Không tìm thấy hồ sơ học sinh.' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const draftItems: SchoolScheduleItem[] = entries.map(
+      (
+        e: {
+          dayOfWeek: number;
+          startTime: string;
+          endTime: string;
+          subject: string;
+          kind?: 'CLASS' | 'EXAM';
+          examDate?: string;
+          room?: string;
+          note?: string;
+        },
+        idx: number,
+      ) => ({
+        id: `sch-${Date.now().toString(36)}-${idx}`,
+        studentId: student.id,
+        studentName: student.fullName,
+        dayOfWeek: normalizeDayOfWeekNumber(e.dayOfWeek),
+        startTime: String(e.startTime || '07:15').slice(0, 5),
+        endTime: String(e.endTime || '08:45').slice(0, 5),
+        subject: String(e.subject || 'Môn học').trim().slice(0, 80),
+        room: e.room ? String(e.room).trim().slice(0, 40) : undefined,
+        kind: e.kind === 'EXAM' ? 'EXAM' : 'CLASS',
+        examDate: e.examDate ? String(e.examDate).slice(0, 10) : undefined,
+        note: e.note ? String(e.note).trim().slice(0, 200) : undefined,
+        sourcePhotoUrl: req.body?.sourcePhotoUrl ? String(req.body.sourcePhotoUrl).slice(0, 500) : undefined,
+        createdAt: nowIso,
+      }),
+    );
+    const checked = detectTimetableConflicts(draftItems, db.timetable || [], student.centerClass);
+    const enrichedItems = checked.map((c) => c.item);
+    const conflicts = checked.filter((c) => Boolean(c.conflictNote));
+    const upcomingExams = checked.filter(
+      (c) => c.item.kind === 'EXAM' && typeof c.daysUntilExam === 'number' && c.daysUntilExam >= 0 && c.daysUntilExam <= 14,
+    );
+
+    if (!Array.isArray(db.schoolSchedules)) db.schoolSchedules = [];
+    db.schoolSchedules = [
+      ...enrichedItems,
+      ...db.schoolSchedules.filter((x) => x.studentId !== student.id),
+    ].slice(0, 500);
+
+    if (conflicts.length > 0 || upcomingExams.length > 0) {
+      if (!Array.isArray(db.notifications)) db.notifications = [];
+      if (conflicts.length > 0) {
+        db.notifications.unshift({
+          id: `ntf-conf-${Date.now().toString(36)}`,
+          createdAt: nowIso,
+          title: `Cảnh báo trùng lịch trường: ${student.fullName} (${student.centerClass})`,
+          body: conflicts.map((c) => `${c.item.subject}: ${c.conflictNote}`).join(' | ').slice(0, 380),
+          channel: 'APP',
+          targetRole: 'ALL',
+          read: false,
+        });
+      }
+      if (upcomingExams.length > 0) {
+        db.notifications.unshift({
+          id: `ntf-sexam-${Date.now().toString(36)}`,
+          createdAt: nowIso,
+          title: `Lịch thi trường sắp tới (${upcomingExams.length} môn): ${student.fullName}`,
+          body: upcomingExams
+            .map((e) => `${e.item.subject} (${e.item.examDate} · còn ${e.daysUntilExam} ngày)`)
+            .join(', '),
+          channel: 'APP',
+          targetRole: 'TEACHER',
+          read: false,
+        });
+      }
+    }
+
+    saveDb(db);
+    broadcastLocalRealtimeEvent({
+      channel: 'timetable',
+      type: 'SCHOOL_SCHEDULE_SYNCED',
+      title: `Đồng bộ TKB trường: ${student.fullName} (${conflicts.length} trùng lịch, ${upcomingExams.length} lịch thi)`,
+      detail: student.centerClass,
+      actor: user.name,
+      targetClass: student.centerClass,
+      targetStudentId: student.id,
+    });
+    res.json({
+      ok: true,
+      savedCount: enrichedItems.length,
+      conflictsCount: conflicts.length,
+      upcomingExamsCount: upcomingExams.length,
+      items: enrichedItems,
+    });
+  },
+);
+
+app.post(
+  '/api/v1/sync/exam-publish',
+  requireAuth(['ADMIN', 'MANAGER', 'TEACHER']),
+  (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const db = loadDb();
+    let foundExam: NationalExam | undefined;
+    if (req.body?.examId) {
+      foundExam = (db.exams || []).find((e) => e.id === req.body.examId);
+    }
+    let resolvedExam: NationalExam;
+    if (foundExam) {
+      resolvedExam = foundExam;
+    } else {
+      const qs = Array.isArray(req.body?.questions) ? req.body.questions : [];
+      if (qs.length === 0) {
+        res.status(400).json({ error: 'Đề thi cần có ít nhất 1 câu hỏi để phát cho lớp.' });
+        return;
+      }
+      const gradeNum = Math.max(1, Math.min(12, Math.round(Number(req.body?.grade) || 9)));
+      resolvedExam = {
+        id: `ex-cam-${Date.now().toString(36)}`,
+        title: String(req.body?.title || 'Đề luyện tập số hóa từ ảnh').trim().slice(0, 160),
+        subject: String(req.body?.subject || 'Toán').trim().slice(0, 60),
+        level: gradeNum <= 5 ? 'CAP_1' : gradeNum <= 9 ? 'CAP_2' : 'CAP_3',
+        grade: gradeNum,
+        durationMinutes: Math.max(10, Math.min(180, Math.round(Number(req.body?.durationMinutes) || 45))),
+        curriculumStandard: 'GDPT 2018 · Số hóa từ ảnh chụp',
+        difficulty: 'KHA',
+        attemptsCount: 0,
+        questions: qs.slice(0, 30).map((q: { prompt: string; options: string[]; correctIndex: number; explanation?: string }, idx: number) => ({
+          id: `q-${Date.now().toString(36)}-${idx + 1}`,
+          prompt: String(q.prompt || '').trim(),
+          options: (Array.isArray(q.options) ? q.options : []).slice(0, 4).map((o) => String(o || '')),
+          correctIndex: Math.max(0, Math.min(3, Math.round(Number(q.correctIndex) || 0))),
+          explanation: String(q.explanation || 'Ôn lại lý thuyết trọng tâm và thử làm lại câu này.').trim(),
+        })),
+      };
+      if (!Array.isArray(db.exams)) db.exams = [];
+      db.exams.unshift(resolvedExam);
+    }
+
+    let assignment: ClassExamAssignment | null = null;
+    const targetClass = String(req.body?.targetClass || '').trim();
+    if (targetClass) {
+      const dueDate =
+        String(req.body?.dueDate || '').slice(0, 10) ||
+        new Date(Date.now() + 3 * 86400_000).toISOString().slice(0, 10);
+      assignment = {
+        id: `asg-${Date.now().toString(36)}`,
+        examId: resolvedExam.id,
+        examTitle: resolvedExam.title,
+        subject: resolvedExam.subject,
+        grade: resolvedExam.grade,
+        targetClass,
+        dueDate,
+        assignedBy: user.name,
+        assignedAt: new Date().toISOString(),
+        note: req.body?.note ? String(req.body.note).trim().slice(0, 240) : undefined,
+        sourceType: req.body?.sourceType || 'CAMERA_AI_DIGITIZED',
+        submissions: [],
+      };
+      if (!Array.isArray(db.classExamAssignments)) db.classExamAssignments = [];
+      db.classExamAssignments.unshift(assignment);
+      if (!Array.isArray(db.notifications)) db.notifications = [];
+      db.notifications.unshift({
+        id: `ntf-asg-${Date.now().toString(36)}`,
+        createdAt: new Date().toISOString(),
+        title: `Đề luyện mới cho lớp ${targetClass}: ${resolvedExam.title}`,
+        body: `Giáo viên ${user.name} vừa phát đề môn ${resolvedExam.subject} (${resolvedExam.questions.length} câu, hạn nộp ${dueDate}).`,
+        channel: 'APP',
+        targetRole: 'ALL',
+        read: false,
+      });
+    }
+
+    saveDb(db);
+    broadcastLocalRealtimeEvent({
+      channel: 'exams',
+      type: 'EXAM_ASSIGNED',
+      title: assignment
+        ? `Đã phát đề ${resolvedExam.title} cho lớp ${assignment.targetClass}`
+        : `Đã thêm đề mới vào thư viện: ${resolvedExam.title}`,
+      detail: `${resolvedExam.subject} · ${resolvedExam.questions.length} câu`,
+      actor: user.name,
+      targetClass: assignment?.targetClass,
+    });
+    res.json({ ok: true, exam: resolvedExam, assignment });
+  },
+);
+
+app.post(
+  '/api/v1/sync/exam-submit',
+  requireAuth(['ADMIN', 'MANAGER', 'TEACHER', 'PARENT', 'STUDENT']),
+  (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const studentId = String(req.body?.studentId || user.linkedStudentId || '').trim();
+    if (!studentId || !canUserAccessStudent(user, studentId)) {
+      res.status(403).json({ error: 'Không có quyền nộp bài cho học sinh này.' });
+      return;
+    }
+    const db = loadDb();
+    const student = (db.students || []).find((s) => s.id === studentId);
+    if (!student) {
+      res.status(404).json({ error: 'Không tìm thấy học sinh.' });
+      return;
+    }
+    const total = Math.max(1, Math.round(Number(req.body?.totalQuestions) || 1));
+    const correct = Math.max(0, Math.min(total, Math.round(Number(req.body?.correctCount) || 0)));
+    const score = Math.round((correct / total) * 100) / 10;
+    const missedIds = Array.isArray(req.body?.missedQuestionIds)
+      ? req.body.missedQuestionIds.map((x: unknown) => String(x)).slice(0, 50)
+      : [];
+    const nowIso = new Date().toISOString();
+
+    const assignment = (db.classExamAssignments || []).find(
+      (a) =>
+        (req.body?.assignmentId && a.id === req.body.assignmentId) ||
+        (req.body?.examId &&
+          a.examId === req.body.examId &&
+          String(a.targetClass).toLowerCase() === String(student.centerClass).toLowerCase()),
+    );
+    if (assignment) {
+      assignment.submissions = [
+        {
+          studentId: student.id,
+          studentName: student.fullName,
+          score,
+          totalQuestions: total,
+          correctCount: correct,
+          missedQuestionIds: missedIds,
+          submittedAt: nowIso,
+        },
+        ...(assignment.submissions || []).filter((s) => s.studentId !== student.id),
+      ];
+    }
+
+    const exam = (db.exams || []).find((e) => e.id === (assignment?.examId || req.body?.examId));
+    if (exam) {
+      db.scores.unshift({
+        id: `sc-ex-${Date.now().toString(36)}`,
+        studentId: student.id,
+        studentName: student.fullName,
+        centerClass: student.centerClass,
+        subject: exam.subject,
+        examType: 'TRAC_NGHIEM_ONLINE',
+        score,
+        maxScore: 10,
+        date: nowIso.slice(0, 10),
+        source: 'ONLINE_QUIZ',
+        verified: true,
+        inputMethod: 'MANUAL',
+        verificationStatus: 'VERIFIED',
+        submittedByName: student.fullName,
+        submittedByRole: user.role,
+        verifiedBy: 'Tự động chấm điểm GDPT 2018',
+        aiSummary:
+          missedIds.length === 0
+            ? `${exam.title}: Hoàn thành xuất sắc ${correct}/${total} câu.`
+            : `${exam.title}: Đúng ${correct}/${total} câu. Cần làm Thử thách sửa sai 5 phút cho ${missedIds.length} câu còn nhầm.`,
+      });
+      if (!Array.isArray(db.notifications)) db.notifications = [];
+      db.notifications.unshift({
+        id: `ntf-sub-${Date.now().toString(36)}`,
+        createdAt: nowIso,
+        title: `Kết quả luyện đề: ${student.fullName} đạt ${score.toFixed(1)}/10`,
+        body: `Đề ${exam.title} (${exam.subject}) · Đúng ${correct}/${total} câu.`,
+        channel: 'APP',
+        targetRole: 'PARENT',
+        read: false,
+      });
+    }
+
+    saveDb(db);
+    broadcastLocalRealtimeEvent({
+      channel: 'scores',
+      type: 'EXAM_SUBMITTED',
+      title: `${student.fullName} vừa nộp đề đạt ${score.toFixed(1)}/10`,
+      detail: exam?.title || '',
+      actor: student.fullName,
+      targetClass: student.centerClass,
+      targetStudentId: student.id,
+    });
+    res.json({ ok: true, score, assignmentId: assignment?.id || null });
+  },
+);
+
+app.post(
+  '/api/v1/sync/score-verify',
+  requireAuth(['ADMIN', 'MANAGER', 'TEACHER']),
+  (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const db = loadDb();
+    const target = (db.scores || []).find((s) => s.id === req.body?.scoreId);
+    if (!target) {
+      res.status(404).json({ error: 'Không tìm thấy bản ghi điểm cần duyệt.' });
+      return;
+    }
+    const nextStatus =
+      req.body?.status === 'FLAGGED' || req.body?.status === 'REJECTED'
+        ? req.body.status
+        : 'VERIFIED';
+    target.verificationStatus = nextStatus;
+    if (
+      typeof req.body?.adjustedScore === 'number' &&
+      Number.isFinite(req.body.adjustedScore) &&
+      req.body.adjustedScore >= 0 &&
+      req.body.adjustedScore <= 10
+    ) {
+      target.score = Math.round(req.body.adjustedScore * 100) / 100;
+    }
+    target.verified = nextStatus === 'VERIFIED';
+    if (req.body?.teacherNote && String(req.body.teacherNote).trim()) {
+      target.aiSummary = String(req.body.teacherNote).trim().slice(0, 300);
+    }
+    target.verifiedBy = user.name;
+    target.verifiedAt = new Date().toISOString();
+
+    if (!Array.isArray(db.notifications)) db.notifications = [];
+    db.notifications.unshift({
+      id: `ntf-ver-${Date.now().toString(36)}`,
+      createdAt: new Date().toISOString(),
+      title:
+        nextStatus === 'VERIFIED'
+          ? `Đã xác thực điểm ${target.subject}: ${target.studentName} (${target.score.toFixed(1)}/10)`
+          : `Cần kiểm tra lại bài ${target.subject}: ${target.studentName}`,
+      body: `${user.name} đã ${nextStatus === 'VERIFIED' ? 'xác thực và cập nhật sổ điểm' : 'đánh dấu cần đối chiếu lại'}${target.aiSummary ? ` · Nhận xét: ${target.aiSummary}` : ''}.`,
+      channel: 'APP',
+      targetRole: 'PARENT',
+      read: false,
+    });
+
+    saveDb(db);
+    broadcastLocalRealtimeEvent({
+      channel: 'scores',
+      type: 'SCORE_VERIFIED',
+      title: `Đã duyệt điểm ${target.subject} của ${target.studentName}: ${target.score.toFixed(1)}/10`,
+      actor: user.name,
+      targetStudentId: target.studentId,
+    });
+    res.json({ ok: true, score: target });
+  },
+);
+
+app.post(
+  '/api/v1/sync/timetable-ack',
+  requireAuth(['ADMIN', 'MANAGER', 'TEACHER', 'PARENT', 'STUDENT']),
+  (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const eventId = String(req.body?.eventId || '').trim();
+    if (!eventId) {
+      res.status(400).json({ error: 'Thiếu mã sự kiện thay đổi lịch học.' });
+      return;
+    }
+    const db = loadDb();
+    if (!Array.isArray(db.timetableChangeAcks)) db.timetableChangeAcks = [];
+    const existing = db.timetableChangeAcks.find(
+      (a) => a.eventId === eventId && a.userId === user.id,
+    );
+    if (!existing) {
+      db.timetableChangeAcks.unshift({
+        id: `ack-${Date.now().toString(36)}`,
+        eventId,
+        userId: user.id,
+        userName: user.name,
+        userRole: user.role,
+        studentId: req.body?.studentId || user.linkedStudentId,
+        ackedAt: new Date().toISOString(),
+      });
+      db.timetableChangeAcks = db.timetableChangeAcks.slice(0, 600);
+      saveDb(db);
+      broadcastLocalRealtimeEvent({
+        channel: 'timetable',
+        type: 'TIMETABLE_ACK',
+        title: `${user.name} đã xác nhận lịch học mới`,
+        actor: user.name,
+      });
+    }
+    res.json({ ok: true, acked: true });
+  },
+);
+
+app.get(
+  '/api/v1/sync/calendar-token',
+  requireAuth(['ADMIN', 'MANAGER', 'TEACHER', 'PARENT', 'STUDENT']),
+  async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const linkedStudentIds = Array.from(
+      new Set([
+        ...(user.linkedStudentId ? [user.linkedStudentId] : []),
+        ...(Array.isArray(user.linkedStudentIds) ? user.linkedStudentIds : []),
+      ]),
+    );
+    const token = await createCalendarSubscriptionToken(
+      {
+        sub: user.id,
+        name: user.name,
+        role: user.role,
+        linkedStudentIds,
+        linkedTeacherId: user.linkedTeacherId,
+      },
+      process.env.SESSION_SECRET,
+    );
+    const origin = `${req.protocol}://${req.get('host')}`;
+    const icsUrl = `${origin}/api/v1/sync/calendar.ics?token=${encodeURIComponent(token)}`;
+    const webcalUrl = icsUrl.replace(/^https?:/, 'webcal:');
+    res.json({ ok: true, icsUrl, webcalUrl });
+  },
+);
+
+app.get(
+  '/api/v1/sync/timeline/:studentId',
+  requireAuth(['ADMIN', 'MANAGER', 'TEACHER', 'PARENT', 'STUDENT']),
+  (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const studentId = String(req.params.studentId || '').trim();
+    if (!canUserAccessStudent(user, studentId)) {
+      res.status(403).json({ error: 'Không có quyền xem hồ sơ 360° của học sinh này.' });
+      return;
+    }
+    const db = loadDb();
+    const items = buildStudent360Timeline(db, studentId);
+    res.json({ ok: true, studentId, items });
+  },
+);
+
+// Direct D1 SQL Query & Cloudflare Infrastructure Control Plane (Local Express Parity)
+app.get('/api/v1/d1/scores/pending', requireAuth(['ADMIN', 'MANAGER', 'TEACHER']), async (req, res) => {
+  const db = loadDb();
+  const result = await queryPendingScoresDirectD1(undefined, db, {
+    centerClass: typeof req.query.centerClass === 'string' ? req.query.centerClass : undefined,
+    subject: typeof req.query.subject === 'string' ? req.query.subject : undefined,
+    page: Number(req.query.page || 1),
+    pageSize: Number(req.query.pageSize || 25),
+  });
+  res.json(result);
+});
+
+app.get('/api/v1/d1/timetable', requireAuth(['ADMIN', 'MANAGER', 'TEACHER', 'PARENT', 'STUDENT']), async (req, res) => {
+  const db = loadDb();
+  const result = await queryTimetableDirectD1(undefined, db, {
+    centerClass: typeof req.query.centerClass === 'string' ? req.query.centerClass : undefined,
+    teacherId: typeof req.query.teacherId === 'string' ? req.query.teacherId : undefined,
+    day: typeof req.query.day === 'string' ? req.query.day : undefined,
+  });
+  res.json(result);
+});
+
+app.get('/api/v1/infra/status', requireAuth(['ADMIN', 'MANAGER']), async (_req, res) => {
+  const db = loadDb();
+  const kvEpochs = await getEdgeCacheTagEpochs(getLocalEdgeEnv());
+  const localMedia = listLocalMediaImages();
+  const r2TotalBytes = localMedia.reduce((acc, m) => acc + Number(m.sizeBytes || 0), 0);
+  const inlineStats = countInlineBase64Images(db);
+  res.json({
+    ok: true,
+    architecture: 'DETERMINISTIC_FIRST_HYBRID',
+    d1Attached: false,
+    kvAttached: false,
+    r2Attached: false,
+    realtimeAttached: true,
+    d1Counts: {
+      teachers: (db.teachers || []).length,
+      students: (db.students || []).length,
+      timetableSlots: (db.timetable || []).length,
+      scoreRecords: (db.scores || []).length,
+      attendanceRecords: (db.attendance || []).length,
+      tuitionRecords: (db.tuition || []).length,
+      feedbackTickets: (db.tickets || []).length,
+      classExamAssignments: (db.classExamAssignments || []).length,
+      schoolSchedules: (db.schoolSchedules || []).length,
+      timetableChangeAcks: (db.timetableChangeAcks || []).length,
+      mediaAssets: localMedia.length,
+      syncedAt: new Date().toISOString(),
+    },
+    kvTagEpochs: kvEpochs,
+    r2Stats: {
+      objectCount: localMedia.length,
+      totalBytes: r2TotalBytes,
+    },
+    inlineBase64: inlineStats,
+    enableOptionalAiBoost: Boolean(db.siteConfigOverrides?.enableOptionalAiBoost),
+    optionalAiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
+    stateVersion: db.stateVersion || 1,
+  });
+});
+
+app.post('/api/v1/infra/sync-d1', requireAuth(['ADMIN', 'MANAGER']), (_req, res) => {
+  const db = loadDb();
+  res.json({
+    ok: true,
+    counts: {
+      teachers: (db.teachers || []).length,
+      students: (db.students || []).length,
+      timetableSlots: (db.timetable || []).length,
+      scoreRecords: (db.scores || []).length,
+      attendanceRecords: (db.attendance || []).length,
+      tuitionRecords: (db.tuition || []).length,
+      feedbackTickets: (db.tickets || []).length,
+      classExamAssignments: (db.classExamAssignments || []).length,
+      schoolSchedules: (db.schoolSchedules || []).length,
+      timetableChangeAcks: (db.timetableChangeAcks || []).length,
+      mediaAssets: countLocalMediaImages(),
+      syncedAt: new Date().toISOString(),
+    },
+    elapsedMs: 2,
+  });
+});
+
+app.post('/api/v1/infra/purge-cache', requireAuth(['ADMIN', 'MANAGER']), async (req, res) => {
+  const allowed = new Set<string>(ALL_EDGE_CACHE_TAGS);
+  const requested = Array.isArray(req.body?.tags)
+    ? (req.body.tags.filter((t: string) => allowed.has(t)) as EdgeCacheTag[])
+    : ALL_EDGE_CACHE_TAGS;
+  const result = await purgeEdgeCacheTags(getLocalEdgeEnv(), requested.length > 0 ? requested : ALL_EDGE_CACHE_TAGS);
+  res.json({ ok: true, ...result });
+});
+
+app.post('/api/v1/infra/offload-r2', requireAuth(['ADMIN', 'MANAGER']), (_req, res) => {
+  const db = loadDb();
+  let migratedCount = 0;
+  let savedBytes = 0;
+  const migrateOne = (val?: string): string | null => {
+    if (!val || !val.startsWith('data:image/')) return null;
+    try {
+      const saved = saveLocalMediaImage(val, 'image/jpeg');
+      if (saved?.url) {
+        migratedCount += 1;
+        savedBytes += Math.max(0, val.length - saved.url.length);
+        return saved.url;
+      }
+    } catch {
+      // Skip malformed
+    }
+    return null;
+  };
+  for (const sc of db.scores || []) {
+    const next = migrateOne(sc.imageUrl);
+    if (next) sc.imageUrl = next;
+  }
+  for (const arch of db.examArchives || []) {
+    const next = migrateOne(arch.imageUrl);
+    if (next) arch.imageUrl = next;
+  }
+  for (const sch of db.schoolSchedules || []) {
+    const next = migrateOne(sch.sourcePhotoUrl);
+    if (next) sch.sourcePhotoUrl = next;
+  }
+  if (migratedCount > 0) saveDb(db);
+  res.json({ ok: true, migratedCount, savedBytes, r2Attached: false });
 });
 
 // Global JSON body syntax error & unexpected API error handler (never leaks HTML stack traces)

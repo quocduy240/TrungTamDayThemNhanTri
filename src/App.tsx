@@ -915,6 +915,18 @@ export default function App() {
         showToast(`${ev.title}${ev.detail ? ` — ${ev.detail}` : ''}`);
         return;
       }
+      if (
+        ev.channel === 'timetable' ||
+        ev.channel === 'scores' ||
+        ev.channel === 'exams' ||
+        ev.channel === 'attendance'
+      ) {
+        if (ev.title) {
+          showToast(ev.title);
+        }
+        void refreshWorkspace();
+        return;
+      }
       if (ev.type === 'STATE_SYNCED' && typeof ev.stateVersion === 'number') {
         const currentVer = getLatestStateVersion() || 0;
         if (ev.stateVersion > currentVer) {
@@ -1234,6 +1246,10 @@ export default function App() {
                     teacherLeaves={workspace.teacherLeaves}
                     students={workspace.students}
                     exams={workspace.exams}
+                    scores={workspace.scores || []}
+                    classExamAssignments={workspace.classExamAssignments || []}
+                    timetableChangeAcks={workspace.timetableChangeAcks || []}
+                    schoolSchedules={workspace.schoolSchedules || []}
                     pedagogicalNotes={workspace.pedagogicalNotes || []}
                     teacherResources={workspace.teacherResources || []}
                     communityPosts={workspace.communityPosts || bootstrap.communityPosts || []}

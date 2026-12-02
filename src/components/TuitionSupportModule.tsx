@@ -1625,26 +1625,26 @@ export const SupportSystemModule: React.FC<SupportSystemModuleProps> = ({
     <div className="space-y-8">
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-slate-950">
-          Chăm sóc 24/7, Trợ lý AI &amp; Phân quyền Hệ thống
+          Chăm sóc 24/7, Cố vấn Tự động &amp; Phân quyền Hệ thống
         </h1>
         <p className="text-sm text-slate-600 mt-1">
-          Giải đáp thắc mắc học tập, quản lý góp ý phụ huynh và cấu trúc cơ sở dữ liệu sẵn sàng triển khai Cloudflare Workers + D1.
+          Tra cứu tức thì học phí, lịch học, quy định học bù, quản lý góp ý phụ huynh và cấu trúc cơ sở dữ liệu Cloudflare Workers + D1.
         </p>
       </div>
 
-      {/* Row 1: AI Q&A + Feedback Submission */}
+      {/* Row 1: Automated Advisor Q&A + Feedback Submission */}
       <div className="grid lg:grid-cols-12 gap-6">
         <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <div className="flex items-center gap-2 text-blue-900 text-xs font-semibold">
             <Sparkles className="w-4 h-4" />
-            <span>Trợ lý AI Giáo dục 24/7 (Hỗ trợ học sinh, phụ huynh &amp; giáo viên)</span>
+            <span>Cố vấn Giáo dục Tự động 24/7 (Tra cứu dữ liệu thực tức thì)</span>
           </div>
           <form onSubmit={handleAskAi} className="space-y-3">
             <textarea
               rows={3}
               value={aiPrompt}
               onChange={(e) => setAiPrompt(e.target.value)}
-              placeholder="Hỏi cách giải bài Toán/Lý/Anh, gợi ý soạn giáo án, hoặc tra cứu quy định lịch học bù..."
+              placeholder="Hỏi nhanh biểu phí các lớp, lịch học bù, gói bán trú đưa rước hoặc thông tin giáo viên bộ môn..."
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
             />
             <button
@@ -1653,7 +1653,7 @@ export const SupportSystemModule: React.FC<SupportSystemModuleProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg disabled:opacity-50 cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
-              <span>{aiBusy ? 'Đang trả lời...' : 'Hỏi Trợ lý AI'}</span>
+              <span>{aiBusy ? 'Đang tra cứu...' : 'Gửi câu hỏi tra cứu'}</span>
             </button>
           </form>
           {aiReply && (
@@ -2002,7 +2002,7 @@ export const SupportSystemModule: React.FC<SupportSystemModuleProps> = ({
               </tr>
               <tr>
                 <td className="py-2.5 px-3 font-bold text-slate-900">Học sinh</td>
-                <td className="py-2.5 px-3">Xem TKB lớp mình, tự nhập điểm, chụp bài kiểm tra AI, luyện đề GDPT 2018 &amp; hỏi Trợ lý AI 24/7.</td>
+                <td className="py-2.5 px-3">Xem TKB lớp mình, tự nhập điểm, quét OCR bài kiểm tra, luyện đề GDPT 2018 &amp; tra cứu Cố vấn Tự động 24/7.</td>
               </tr>
             </tbody>
           </table>

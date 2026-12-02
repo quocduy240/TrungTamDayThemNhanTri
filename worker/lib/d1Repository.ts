@@ -457,3 +457,251 @@ export async function queryAuditLogsDirectD1(
     queryMs: Math.max(1, Date.now() - started),
   };
 }
+
+export async function recordMediaAssetD1(
+  db: D1Database | undefined,
+  asset: {
+    r2Key: string;
+    url: string;
+    category: string;
+    mimeType: string;
+    sizeBytes: number;
+    uploadedBy?: string;
+    studentId?: string;
+  },
+): Promise<void> {
+  if (!db) return;
+  try {
+    await ensureD1ExtendedSchema(db);
+    await db
+      .prepare(
+        'INSERT OR REPLACE INTO media_assets (id, r2_key, url, category, mime_type, size_bytes, uploaded_by, student_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .bind(
+        `med_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
+        asset.r2Key,
+        asset.url,
+        asset.category.slice(0, 40),
+        asset.mimeType.slice(0, 60),
+        Math.max(0, Math.round(asset.sizeBytes || 0)),
+        (asset.uploadedBy || 'system').slice(0, 100),
+        (asset.studentId || '').slice(0, 80) || null,
+        new Date().toISOString(),
+      )
+      .run();
+  } catch {
+    // Non-blocking metadata indexing
+  }
+}
+
+export interface D1PendingScoreRow {
+  id: string;
+  studentId: string;
+  studentName: string;
+  centerClass: string;
+  subject: string;
+  examType: string;
+  score: number;
+  date: string;
+  imageUrl?: string;
+  aiSummary?: string;
+}
+
+export async function queryPendingScoresDirectD1(
+  db: D1Database | undefined,
+  fallbackState: DatabaseState,
+  params: { centerClass?: string; subject?: string; page?: number; pageSize?: number },
+): Promise<PaginatedD1Result<D1PendingScoreRow>> {
+  const started = Date.now();
+  const page = Math.max(1, Number(params.page || 1));
+  const pageSize = Math.min(100, Math.max(5, Number(params.pageSize || 25)));
+  const offset = (page - 1) * pageSize;
+  const centerClass = String(params.centerClass || '').trim();
+  const subject = String(params.subject || '').trim();
+
+  if (db) {
+    try {
+      await ensureD1ExtendedSchema(db);
+      const countAll = await db.prepare('SELECT COUNT(*) AS cnt FROM score_records').first<{ cnt: number }>();
+      if (Number(countAll?.cnt || 0) > 0) {
+        const where: string[] = ['sc.verified = 0'];
+        const binds: unknown[] = [];
+        if (centerClass) {
+          where.push('s.center_class = ?');
+          binds.push(centerClass);
+        }
+        if (subject) {
+          where.push('sc.subject = ?');
+          binds.push(subject);
+        }
+        const whereClause = `WHERE ${where.join(' AND ')}`;
+        const totalRow = await db
+          .prepare(`SELECT COUNT(*) AS cnt FROM score_records sc LEFT JOIN students s ON s.id = sc.student_id ${whereClause}`)
+          .bind(...binds)
+          .first<{ cnt: number }>();
+        const total = Number(totalRow?.cnt || 0);
+        const rowsRes = await db
+          .prepare(
+            `SELECT sc.id, sc.student_id, COALESCE(s.full_name, sc.student_id) AS student_name, COALESCE(s.center_class, '') AS center_class, sc.subject, sc.exam_type, sc.score, sc.exam_date, sc.image_url, sc.ai_summary FROM score_records sc LEFT JOIN students s ON s.id = sc.student_id ${whereClause} ORDER BY sc.exam_date DESC LIMIT ? OFFSET ?`,
+          )
+          .bind(...binds, pageSize, offset)
+          .all<Record<string, unknown>>();
+        return {
+          items: (rowsRes.results || []).map((r) => ({
+            id: String(r.id || ''),
+            studentId: String(r.student_id || ''),
+            studentName: String(r.student_name || ''),
+            centerClass: String(r.center_class || ''),
+            subject: String(r.subject || ''),
+            examType: String(r.exam_type || ''),
+            score: Number(r.score || 0),
+            date: String(r.exam_date || ''),
+            imageUrl: r.image_url ? String(r.image_url) : undefined,
+            aiSummary: r.ai_summary ? String(r.ai_summary) : undefined,
+          })),
+          total,
+          page,
+          pageSize,
+          totalPages: Math.max(1, Math.ceil(total / pageSize)),
+          source: 'D1_SQL',
+          queryMs: Math.max(1, Date.now() - started),
+        };
+      }
+    } catch {
+      // Fallback cleanly
+    }
+  }
+
+  const filtered = (fallbackState.scores || []).filter((sc) => {
+    if (sc.verified && sc.verificationStatus !== 'PENDING_VERIFY' && sc.verificationStatus !== 'FLAGGED') {
+      return false;
+    }
+    if (centerClass && sc.centerClass !== centerClass) return false;
+    if (subject && sc.subject !== subject) return false;
+    return true;
+  });
+  return {
+    items: filtered.slice(offset, offset + pageSize).map((sc) => ({
+      id: sc.id,
+      studentId: sc.studentId,
+      studentName: sc.studentName,
+      centerClass: sc.centerClass,
+      subject: sc.subject,
+      examType: sc.examType,
+      score: sc.score,
+      date: sc.date,
+      imageUrl: sc.imageUrl,
+      aiSummary: sc.aiSummary,
+    })),
+    total: filtered.length,
+    page,
+    pageSize,
+    totalPages: Math.max(1, Math.ceil(filtered.length / pageSize)),
+    source: 'STATE_FALLBACK',
+    queryMs: Math.max(1, Date.now() - started),
+  };
+}
+
+export async function queryTimetableDirectD1(
+  db: D1Database | undefined,
+  fallbackState: DatabaseState,
+  params: { centerClass?: string; teacherId?: string; day?: string },
+): Promise<{
+  items: Array<{
+    id: string;
+    day: string;
+    period: string;
+    shift: string;
+    timeRange: string;
+    centerClass: string;
+    subject: string;
+    teacherId: string;
+    teacherName: string;
+    room: string;
+    slotType: string;
+    status: string;
+  }>;
+  source: 'D1_SQL' | 'STATE_FALLBACK';
+  queryMs: number;
+}> {
+  const started = Date.now();
+  const centerClass = String(params.centerClass || '').trim();
+  const teacherId = String(params.teacherId || '').trim();
+  const day = String(params.day || '').trim();
+
+  if (db) {
+    try {
+      await ensureD1ExtendedSchema(db);
+      const countAll = await db.prepare('SELECT COUNT(*) AS cnt FROM timetable_slots').first<{ cnt: number }>();
+      if (Number(countAll?.cnt || 0) > 0) {
+        const where: string[] = [];
+        const binds: unknown[] = [];
+        if (centerClass) {
+          where.push('center_class = ?');
+          binds.push(centerClass);
+        }
+        if (teacherId) {
+          where.push('teacher_id = ?');
+          binds.push(teacherId);
+        }
+        if (day) {
+          where.push('day = ?');
+          binds.push(day);
+        }
+        const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+        const rowsRes = await db
+          .prepare(
+            `SELECT id, day, period, shift, time_range, center_class, subject, teacher_id, teacher_name, room, slot_type, status FROM timetable_slots ${whereClause} ORDER BY day ASC, period ASC, shift ASC LIMIT 200`,
+          )
+          .bind(...binds)
+          .all<Record<string, unknown>>();
+        return {
+          items: (rowsRes.results || []).map((r) => ({
+            id: String(r.id || ''),
+            day: String(r.day || ''),
+            period: String(r.period || ''),
+            shift: String(r.shift || ''),
+            timeRange: String(r.time_range || ''),
+            centerClass: String(r.center_class || ''),
+            subject: String(r.subject || ''),
+            teacherId: String(r.teacher_id || ''),
+            teacherName: String(r.teacher_name || ''),
+            room: String(r.room || ''),
+            slotType: String(r.slot_type || 'MAIN'),
+            status: String(r.status || 'SCHEDULED'),
+          })),
+          source: 'D1_SQL',
+          queryMs: Math.max(1, Date.now() - started),
+        };
+      }
+    } catch {
+      // Fallback cleanly
+    }
+  }
+
+  const filtered = (fallbackState.timetable || []).filter((sl) => {
+    if (centerClass && sl.centerClass !== centerClass) return false;
+    if (teacherId && sl.teacherId !== teacherId) return false;
+    if (day && sl.day !== day) return false;
+    return true;
+  });
+  return {
+    items: filtered.map((sl) => ({
+      id: sl.id,
+      day: sl.day,
+      period: sl.period,
+      shift: sl.shift,
+      timeRange: sl.timeRange,
+      centerClass: sl.centerClass,
+      subject: sl.subject,
+      teacherId: sl.teacherId,
+      teacherName: sl.teacherName,
+      room: sl.room,
+      slotType: sl.slotType,
+      status: sl.status,
+    })),
+    source: 'STATE_FALLBACK',
+    queryMs: Math.max(1, Date.now() - started),
+  };
+}
+

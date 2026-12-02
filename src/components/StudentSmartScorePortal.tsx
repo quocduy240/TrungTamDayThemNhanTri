@@ -366,7 +366,7 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
               Cập nhật điểm kiểm tra &amp; Lưu bài thi tự động
             </h3>
             <p className="text-sm text-blue-100/90 mt-1">
-              Chụp ảnh bài kiểm tra để tự động nén trắng đen dung lượng siêu nhẹ, AI bóc tách CSV &amp; cập nhật đúng cột điểm.
+              Chụp ảnh bài kiểm tra để tự động nén nhẹ lưu R2, trích xuất dữ liệu CSV &amp; cập nhật đúng cột điểm.
             </p>
           </div>
           {students.length > 1 && (
@@ -404,7 +404,7 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
             }`}
           >
             <Sparkles className="w-4 h-4 shrink-0" />
-            <span>Chụp ảnh bài thi (AI)</span>
+            <span>Chụp ảnh bài thi (OCR &amp; R2)</span>
           </button>
           <button
             type="button"
@@ -617,12 +617,12 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
                       {submittingAi ? (
                         <>
                           <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>{backgroundMode ? 'Đang đưa vào hàng đợi AI...' : 'AI đang đọc điểm & tạo CSV...'}</span>
+                          <span>{backgroundMode ? 'Đang đưa vào hàng đợi xử lý...' : 'Đang đọc điểm & tạo CSV tự động...'}</span>
                         </>
                       ) : (
                         <>
                           <Sparkles className="w-4 h-4" />
-                          <span>{backgroundMode ? 'Gửi bài để AI phân tích ngầm' : 'Phân tích AI & Lưu điểm ngay'}</span>
+                          <span>{backgroundMode ? 'Gửi bài xử lý ngầm tự động' : 'Trích xuất & Lưu điểm ngay'}</span>
                         </>
                       )}
                     </button>
@@ -790,9 +790,9 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
                         <span>·</span>
                         <span>
                           {log.inputMethod === 'SMART_PHOTO_AI'
-                            ? 'Ảnh Smartphone AI'
+                            ? 'Ảnh minh chứng OCR'
                             : log.inputMethod === 'BULK_PHOTO_AI'
-                              ? 'GV Quét AI'
+                              ? 'GV Quét OCR'
                               : log.inputMethod === 'BULK_MANUAL'
                                 ? 'GV Nhập lớp'
                                 : 'Nhập thủ công'}
