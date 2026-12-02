@@ -25,6 +25,8 @@ import {
   type WorkerEnv,
   type WorkerExecutionContext,
 } from './types.ts';
+import { purgeEdgeCacheTags } from './edgeCache.ts';
+import { publishRealtimeEvent } from './realtimeHub.ts';
 
 const KV_STATE_KEY = 'nhantri:state';
 const KV_BOOTSTRAP_CACHE_KEY = 'nhantri:bootstrap:public:v1';
@@ -713,13 +715,27 @@ export async function saveState(
     const kvTasks = Promise.all([
       env.NHANTRI_KV.put(KV_STATE_KEY, serialized),
       invalidateKvBootstrapCache(env),
+      purgeEdgeCacheTags(env, ['public', 'bootstrap', 'timetable', 'courses', 'news', 'community'], ctx),
     ]).catch(() => null);
     if (ctx?.waitUntil) {
       ctx.waitUntil(kvTasks);
     } else {
       await kvTasks;
     }
+  } else {
+    void purgeEdgeCacheTags(env, ['public', 'bootstrap', 'timetable', 'courses', 'news', 'community'], ctx);
   }
+
+  publishRealtimeEvent(
+    env,
+    {
+      channel: 'system',
+      type: 'STATE_SYNCED',
+      title: 'Dữ liệu trung tâm vừa được đồng bộ',
+      stateVersion: nextVersion,
+    },
+    ctx,
+  );
 
   return nextVersion;
 }

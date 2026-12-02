@@ -32,6 +32,23 @@
       "bucket_name": "nhantri-media"
     }
   ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "REALTIME_HUB",
+        "class_name": "NhanTriRealtimeHub"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["NhanTriRealtimeHub"]
+    }
+  ],
+  "ai": {
+    "binding": "AI"
+  },
   "triggers": {
     "crons": ["*/10 * * * *"]
   }

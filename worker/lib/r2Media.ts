@@ -268,3 +268,90 @@ export async function deleteR2Media(
   await env.MEDIA_BUCKET.delete(key);
   return true;
 }
+
+async function signMediaPath(pathKey: string, exp: number, secret: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(`${pathKey}:${exp}`));
+  const bytes = new Uint8Array(sig);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function createSignedR2MediaUrl(
+  env: WorkerEnv,
+  year: string,
+  month: string,
+  fileName: string,
+  ttlSeconds = 900,
+): Promise<{ signedUrl: string; expiresAt: string; ttlSeconds: number }> {
+  if (!isValidMediaSegments(year, month, fileName)) {
+    throw new Error('Đường dẫn tệp R2 không hợp lệ.');
+  }
+  const clampedTtl = Math.min(86400, Math.max(60, Math.round(ttlSeconds)));
+  const exp = Math.floor(Date.now() / 1000) + clampedTtl;
+  const secret = (env.R2_SIGNING_SECRET || env.SESSION_SECRET || 'nhantri-r2-signed-default').trim();
+  const pathKey = `${year}/${month}/${fileName}`;
+  const sig = await signMediaPath(pathKey, exp, secret);
+  return {
+    signedUrl: `/api/v1/media/signed/${year}/${month}/${fileName}?exp=${exp}&sig=${sig}`,
+    expiresAt: new Date(exp * 1000).toISOString(),
+    ttlSeconds: clampedTtl,
+  };
+}
+
+export async function verifyAndServeSignedR2Media(
+  request: Request,
+  env: WorkerEnv,
+  year: string,
+  month: string,
+  fileName: string,
+): Promise<Response> {
+  if (!isValidMediaSegments(year, month, fileName)) {
+    return new Response(JSON.stringify({ error: 'Đường dẫn tệp không hợp lệ.' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS },
+    });
+  }
+  const url = new URL(request.url);
+  const exp = Number(url.searchParams.get('exp') || 0);
+  const sig = (url.searchParams.get('sig') || '').trim();
+  if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000) || !sig) {
+    return new Response(JSON.stringify({ error: 'Liên kết R2 bảo mật đã hết hạn hoặc không hợp lệ.' }), {
+      status: 403,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS },
+    });
+  }
+
+  const secret = (env.R2_SIGNING_SECRET || env.SESSION_SECRET || 'nhantri-r2-signed-default').trim();
+  const expected = await signMediaPath(`${year}/${month}/${fileName}`, exp, secret);
+  if (sig.length !== expected.length) {
+    return new Response(JSON.stringify({ error: 'Chữ ký truy cập tệp R2 không hợp lệ.' }), {
+      status: 403,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS },
+    });
+  }
+  let diff = 0;
+  for (let i = 0; i < sig.length; i++) {
+    diff |= sig.charCodeAt(i) ^ expected.charCodeAt(i);
+  }
+  if (diff !== 0) {
+    return new Response(JSON.stringify({ error: 'Chữ ký truy cập tệp R2 không khớp.' }), {
+      status: 403,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS },
+    });
+  }
+
+  const res = await serveMediaFromR2(request, env, year, month, fileName);
+  const headers = new Headers(res.headers);
+  headers.set('Cache-Control', 'private, max-age=300, must-revalidate');
+  headers.set('Vary', 'Accept');
+  headers.set('X-R2-Access', 'SIGNED_VERIFIED');
+  return new Response(res.body, { status: res.status, headers });
+}
+

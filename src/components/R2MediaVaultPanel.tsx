@@ -5,11 +5,13 @@ import {
   FileText,
   HardDrive,
   Image as ImageIcon,
+  Lock,
   RefreshCw,
   Trash2,
   Upload,
 } from 'lucide-react';
 import {
+  createSignedMediaLink,
   deleteMediaVaultFile,
   listMediaVault,
   uploadMediaImage,
@@ -107,6 +109,28 @@ export const R2MediaVaultPanel: React.FC<R2MediaVaultPanelProps> = ({ canDelete,
       setTimeout(() => setCopiedUrl((prev) => (prev === url ? null : prev)), 2000);
     } catch {
       setFeedback({ type: 'err', text: 'Không thể sao chép tự động — hãy chọn trực tiếp đường dẫn.' });
+    }
+  }
+
+  async function handleCopySignedUrl(item: MediaVaultItem) {
+    try {
+      const res = await createSignedMediaLink({
+        year: item.year,
+        month: item.month,
+        fileName: item.fileName,
+        ttlSeconds: 900,
+      });
+      const fullUrl = `${window.location.origin}${res.signedUrl}`;
+      await navigator.clipboard.writeText(fullUrl);
+      setFeedback({
+        type: 'ok',
+        text: `Đã sao chép liên kết R2 bảo mật có chữ ký HMAC (hết hạn sau 15 phút).`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Không thể tạo liên kết R2 bảo mật.',
+      });
     }
   }
 
@@ -265,6 +289,15 @@ export const R2MediaVaultPanel: React.FC<R2MediaVaultPanelProps> = ({ canDelete,
                             <span>Link</span>
                           </>
                         )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopySignedUrl(item)}
+                        title="Tạo liên kết R2 bảo mật có thời hạn 15 phút"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-900 hover:bg-emerald-100 font-semibold cursor-pointer"
+                      >
+                        <Lock className="w-3 h-3" />
+                        <span>Ký 15p</span>
                       </button>
                       {onSelectUrl && !isPdf && (
                         <button

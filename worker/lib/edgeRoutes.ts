@@ -1,0 +1,436 @@
+// Clean Architecture Edge Platform HTTP Controller (Phases 1, 2 & 3)
+import type { AuthUser, DatabaseState } from '../../src/types.ts';
+import {
+  appendAuditLogD1,
+  ensureD1ExtendedSchema,
+  queryAuditLogsDirectD1,
+  queryStudentsDirectD1,
+  queryTuitionDirectD1,
+} from './d1Repository.ts';
+import { generateStudentEvaluationEdgeAi, runEdgeSemanticSearch } from './edgeAi.ts';
+import { purgeEdgeCacheTags, type EdgeCacheTag } from './edgeCache.ts';
+import { buildCenterEmailTemplate, dispatchCenterEmail, type EmailTemplateKind } from './emailService.ts';
+import { enqueueEdgeJob, listEdgeJobs, processPendingEdgeJobs } from './jobQueue.ts';
+import { renderOfficialA4ReportHtml, type OfficialReportType } from './pdfGenerator.ts';
+import { createSignedR2MediaUrl, verifyAndServeSignedR2Media } from './r2Media.ts';
+import { getRealtimeHubStub, publishRealtimeEvent } from './realtimeHub.ts';
+import { getRequestUser, SECURITY_HEADERS } from './security.ts';
+import { getD1RelationalCounts } from './storage.ts';
+import { getTurnstilePublicConfig } from './turnstile.ts';
+import type { EdgeJobType, WorkerEnv, WorkerExecutionContext } from './types.ts';
+
+export interface EdgeRouteDeps {
+  loadState: (env: WorkerEnv, ctx?: WorkerExecutionContext) => Promise<DatabaseState>;
+  json: (data: unknown, status?: number) => Response;
+}
+
+function isAdminRole(role?: string | null): boolean {
+  return role === 'SUPER_ADMIN' || role === 'ADMIN';
+}
+
+function isStaffRole(role?: string | null): boolean {
+  return role === 'SUPER_ADMIN' || role === 'ADMIN' || role === 'MANAGER' || role === 'TEACHER';
+}
+
+function getClientIp(request: Request): string {
+  return (request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'edge')
+    .split(',')[0]
+    .trim();
+}
+
+export async function handleEdgePlatformRoutes(
+  request: Request,
+  env: WorkerEnv,
+  ctx: WorkerExecutionContext | undefined,
+  pathname: string,
+  deps: EdgeRouteDeps,
+): Promise<Response | null> {
+  const method = request.method.toUpperCase();
+  const url = new URL(request.url);
+
+  // 1. Public Cloudflare Turnstile config
+  if (pathname === '/api/v1/security/turnstile-config' && method === 'GET') {
+    return deps.json(getTurnstilePublicConfig(env));
+  }
+
+  // 2. Signed R2 Media delivery (publicly accessible ONLY with valid HMAC signature & unexpired timestamp)
+  const signedMediaMatch = pathname.match(/^\/api\/v1\/media\/signed\/(\d{4})\/(\d{2})\/([^/]+)$/);
+  if (signedMediaMatch && method === 'GET') {
+    return verifyAndServeSignedR2Media(
+      request,
+      env,
+      signedMediaMatch[1],
+      signedMediaMatch[2],
+      signedMediaMatch[3],
+    );
+  }
+
+  // 3. Durable Object WebSocket Upgrade (Phase 3 Realtime Hub)
+  if (pathname === '/api/v1/realtime/ws' && method === 'GET') {
+    const stub = getRealtimeHubStub(env);
+    if (!stub) {
+      return deps.json(
+        {
+          error: 'Durable Object REALTIME_HUB chỉ hoạt động trên hạ tầng Cloudflare Workers Edge.',
+        },
+        503,
+      );
+    }
+    const channel = url.searchParams.get('channel') || 'all';
+    return stub.fetch(
+      new Request(`https://realtime.internal/ws?channel=${encodeURIComponent(channel)}`, request),
+    );
+  }
+
+  // 4. Phase 3: Edge AI Hybrid Semantic Search (public items for guests; full CMS items for authenticated staff)
+  if (pathname === '/api/v1/ai/semantic-search' && method === 'POST') {
+    const body = (await request.json().catch(() => ({}))) as {
+      query?: string;
+      limit?: number;
+      includeAiSummary?: boolean;
+    };
+    const query = String(body.query || '').trim();
+    if (!query) {
+      return deps.json({ error: 'Vui lòng nhập từ khóa tìm kiếm.' }, 400);
+    }
+    const user = await getRequestUser(request, env);
+    const db = await deps.loadState(env, ctx);
+    const result = await runEdgeSemanticSearch(env, db, query, {
+      limit: body.limit,
+      includeAiSummary: Boolean(body.includeAiSummary),
+      allowPrivate: Boolean(user && isStaffRole(user.role)),
+    });
+    return deps.json(result);
+  }
+
+  // ---- Authenticated routes below ----
+  const isEdgeProtectedPath =
+    pathname.startsWith('/api/v1/d1/') ||
+    pathname.startsWith('/api/v1/edge/') ||
+    pathname.startsWith('/api/v1/jobs') ||
+    pathname.startsWith('/api/v1/email/') ||
+    pathname.startsWith('/api/v1/reports/pdf/') ||
+    pathname.startsWith('/api/v1/realtime/') ||
+    pathname === '/api/v1/media/sign' ||
+    pathname === '/api/v1/ai/student-evaluation';
+
+  if (!isEdgeProtectedPath) {
+    return null;
+  }
+
+  // Allow Bearer header OR short-lived query token for opening A4 PDF documents in a new tab
+  let user: AuthUser | null = await getRequestUser(request, env);
+  if (!user && pathname.startsWith('/api/v1/reports/pdf/')) {
+    const qToken = url.searchParams.get('token');
+    if (qToken) {
+      const fakeReq = new Request(request.url, {
+        headers: { Authorization: `Bearer ${qToken}` },
+      });
+      user = await getRequestUser(fakeReq, env);
+    }
+  }
+
+  if (!user) {
+    return deps.json({ error: 'Vui lòng đăng nhập phiên làm việc để sử dụng tính năng Cloudflare Edge.' }, 401);
+  }
+
+  // 5. Phase 1: D1 Direct SQL Paginated Queries
+  if (pathname === '/api/v1/d1/students' && method === 'GET') {
+    if (!isStaffRole(user.role)) return deps.json({ error: 'Không đủ quyền truy cập dữ liệu D1.' }, 403);
+    const db = await deps.loadState(env, ctx);
+    const result = await queryStudentsDirectD1(env.DB, db, {
+      search: url.searchParams.get('search') || '',
+      centerClass: url.searchParams.get('centerClass') || '',
+      status: url.searchParams.get('status') || '',
+      grade: Number(url.searchParams.get('grade') || 0),
+      page: Number(url.searchParams.get('page') || 1),
+      pageSize: Number(url.searchParams.get('pageSize') || 20),
+    });
+    return deps.json(result);
+  }
+
+  if (pathname === '/api/v1/d1/tuition' && method === 'GET') {
+    if (!isAdminRole(user.role)) return deps.json({ error: 'Chỉ Admin/SuperAdmin được tra cứu sổ học phí SQL.' }, 403);
+    const db = await deps.loadState(env, ctx);
+    const result = await queryTuitionDirectD1(env.DB, db, {
+      status: url.searchParams.get('status') || '',
+      monthLabel: url.searchParams.get('monthLabel') || '',
+      search: url.searchParams.get('search') || '',
+      page: Number(url.searchParams.get('page') || 1),
+      pageSize: Number(url.searchParams.get('pageSize') || 20),
+    });
+    return deps.json(result);
+  }
+
+  if (pathname === '/api/v1/d1/audit-logs' && method === 'GET') {
+    if (!isAdminRole(user.role)) return deps.json({ error: 'Chỉ Admin/SuperAdmin được xem Audit Log.' }, 403);
+    const db = await deps.loadState(env, ctx);
+    const result = await queryAuditLogsDirectD1(env.DB, db.auditLogs || [], {
+      search: url.searchParams.get('search') || '',
+      page: Number(url.searchParams.get('page') || 1),
+      pageSize: Number(url.searchParams.get('pageSize') || 20),
+    });
+    return deps.json(result);
+  }
+
+  // 6. Phase 1: Edge Telemetry & Cache Tag Purge
+  if (pathname === '/api/v1/edge/telemetry' && method === 'GET') {
+    if (!isStaffRole(user.role)) return deps.json({ error: 'Không đủ quyền xem thông số Edge.' }, 403);
+    if (env.DB) {
+      await ensureD1ExtendedSchema(env.DB).catch(() => undefined);
+    }
+    const [d1Counts, jobs, realtimeStats] = await Promise.all([
+      env.DB ? getD1RelationalCounts(env.DB) : Promise.resolve(null),
+      listEdgeJobs(env, 10),
+      (async () => {
+        const stub = getRealtimeHubStub(env);
+        if (!stub) return null;
+        try {
+          const r = await stub.fetch('https://realtime.internal/stats');
+          return (await r.json()) as Record<string, unknown>;
+        } catch {
+          return null;
+        }
+      })(),
+    ]);
+
+    return deps.json({
+      runtime: 'CLOUDFLARE_WORKERS',
+      bindings: {
+        d1: Boolean(env.DB),
+        kv: Boolean(env.NHANTRI_KV),
+        r2: Boolean(env.MEDIA_BUCKET),
+        durableObjects: Boolean(env.REALTIME_HUB),
+        workersAi: Boolean(env.AI),
+        nativeQueues: Boolean(env.TASK_QUEUE),
+        emailWorker: Boolean(env.EMAIL_SENDER || env.RESEND_API_KEY),
+        turnstile: getTurnstilePublicConfig(env).enabled,
+        signedR2: true,
+        browserRendering: Boolean(env.BROWSER),
+      },
+      d1Counts,
+      pendingJobsCount: jobs.filter((j) => j.status === 'PENDING').length,
+      totalJobsCount: jobs.length,
+      realtime: realtimeStats || {
+        mode: 'STANDBY',
+        activeConnections: 0,
+        activeInvoiceLocks: 0,
+      },
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  if (pathname === '/api/v1/edge/cache/purge' && method === 'POST') {
+    if (!isAdminRole(user.role)) return deps.json({ error: 'Chỉ Admin/SuperAdmin được xóa Edge Cache.' }, 403);
+    const body = (await request.json().catch(() => ({}))) as { tags?: EdgeCacheTag[] };
+    const allowed: EdgeCacheTag[] = ['public', 'bootstrap', 'timetable', 'courses', 'news', 'community'];
+    const tags =
+      Array.isArray(body.tags) && body.tags.length > 0
+        ? body.tags.filter((t) => allowed.includes(t))
+        : allowed;
+    const purged = await purgeEdgeCacheTags(env, tags, ctx);
+    await appendAuditLogD1(env.DB, {
+      actorName: user.name,
+      actorRole: user.role,
+      action: 'EDGE_CACHE_PURGE',
+      targetType: 'CACHE',
+      detail: `Xóa Edge Cache tags: ${purged.purgedTags.join(', ')}`,
+      ipAddress: getClientIp(request),
+    });
+    return deps.json({
+      ok: true,
+      ...purged,
+      message: `Đã xóa tức thời ${purged.purgedTags.length} nhóm Edge Cache trên toàn cầu Cloudflare.`,
+    });
+  }
+
+  // 7. Phase 2: Generate Signed R2 URL
+  if (pathname === '/api/v1/media/sign' && method === 'POST') {
+    if (!isStaffRole(user.role)) return deps.json({ error: 'Không đủ quyền cấp liên kết R2 bảo mật.' }, 403);
+    const body = (await request.json().catch(() => ({}))) as {
+      year?: string;
+      month?: string;
+      fileName?: string;
+      ttlSeconds?: number;
+    };
+    try {
+      const signed = await createSignedR2MediaUrl(
+        env,
+        String(body.year || ''),
+        String(body.month || ''),
+        String(body.fileName || ''),
+        Number(body.ttlSeconds || 900),
+      );
+      return deps.json(signed);
+    } catch (err) {
+      return deps.json({ error: err instanceof Error ? err.message : 'Không thể ký URL R2.' }, 400);
+    }
+  }
+
+  // 8. Phase 2: Background Job Queue
+  if (pathname === '/api/v1/jobs' && method === 'GET') {
+    if (!isAdminRole(user.role)) return deps.json({ error: 'Chỉ Admin/SuperAdmin được xem hàng đợi tác vụ.' }, 403);
+    const jobs = await listEdgeJobs(env, 40);
+    return deps.json({ jobs });
+  }
+
+  if (pathname === '/api/v1/jobs/enqueue' && method === 'POST') {
+    if (!isAdminRole(user.role)) return deps.json({ error: 'Chỉ Admin/SuperAdmin được tạo tác vụ nền.' }, 403);
+    const body = (await request.json().catch(() => ({}))) as {
+      type?: EdgeJobType;
+      payload?: Record<string, unknown>;
+    };
+    const allowedTypes: EdgeJobType[] = [
+      'TUITION_REMINDER_BATCH',
+      'EMAIL_REPORT_DISPATCH',
+      'R2_SNAPSHOT_BACKUP',
+      'D1_RELATIONAL_SYNC',
+    ];
+    if (!body.type || !allowedTypes.includes(body.type)) {
+      return deps.json({ error: 'Loại tác vụ nền không hợp lệ.' }, 400);
+    }
+    const job = await enqueueEdgeJob(env, {
+      type: body.type,
+      payload: body.payload || {},
+      createdBy: user.email || user.name,
+    });
+    await appendAuditLogD1(env.DB, {
+      actorName: user.name,
+      actorRole: user.role,
+      action: 'EDGE_JOB_ENQUEUED',
+      targetType: 'JOB',
+      targetId: job.id,
+      detail: `Đưa tác vụ ${job.type} vào hàng đợi xử lý nền`,
+      ipAddress: getClientIp(request),
+    });
+    return deps.json({ job, message: `Đã đưa tác vụ ${job.type} vào hàng đợi xử lý nền.` }, 201);
+  }
+
+  if (pathname === '/api/v1/jobs/run' && method === 'POST') {
+    if (!isAdminRole(user.role)) return deps.json({ error: 'Chỉ Admin/SuperAdmin được chạy hàng đợi.' }, 403);
+    const db = await deps.loadState(env, ctx);
+    const outcome = await processPendingEdgeJobs(env, db, 10);
+    return deps.json({
+      ...outcome,
+      message: `Đã xử lý ${outcome.processed} tác vụ (${outcome.completed} thành công, ${outcome.failed} lỗi).`,
+    });
+  }
+
+  // 9. Phase 2: Transactional Vietnamese Email Dispatch
+  if (pathname === '/api/v1/email/send' && method === 'POST') {
+    if (!isStaffRole(user.role)) return deps.json({ error: 'Không đủ quyền gửi email học vụ.' }, 403);
+    const body = (await request.json().catch(() => ({}))) as {
+      studentId?: string;
+      toEmail?: string;
+      kind?: EmailTemplateKind;
+      note?: string;
+    };
+    const db = await deps.loadState(env, ctx);
+    const student = (db.students || []).find((s) => s.id === body.studentId) || (db.students || [])[0];
+    if (!student) return deps.json({ error: 'Không tìm thấy học viên.' }, 404);
+    const kind: EmailTemplateKind =
+      body.kind === 'TUITION_RECEIPT' || body.kind === 'ATTENDANCE_ALERT' ? body.kind : 'SCORE_REPORT';
+    const rendered = buildCenterEmailTemplate(db, student, kind, body.note);
+    try {
+      const result = await dispatchCenterEmail(env, String(body.toEmail || ''), rendered);
+      await appendAuditLogD1(env.DB, {
+        actorName: user.name,
+        actorRole: user.role,
+        action: 'EMAIL_DISPATCH',
+        targetType: 'STUDENT',
+        targetId: student.id,
+        detail: `${kind} -> ${result.to} (${result.provider})`,
+        ipAddress: getClientIp(request),
+      });
+      return deps.json(result);
+    } catch (err) {
+      return deps.json({ error: err instanceof Error ? err.message : 'Không thể gửi email.' }, 400);
+    }
+  }
+
+  // 10. Phase 2: Official A4 PDF/Print Document Generator
+  const pdfMatch = pathname.match(/^\/api\/v1\/reports\/pdf\/(GRADE_REPORT|TUITION_RECEIPT|CERTIFICATE)\/([^/]+)$/);
+  if (pdfMatch && method === 'GET') {
+    const reportType = pdfMatch[1] as OfficialReportType;
+    const studentId = decodeURIComponent(pdfMatch[2]);
+    const allowedOwn =
+      user.linkedStudentId === studentId || (user.linkedStudentIds || []).includes(studentId);
+    if (!isStaffRole(user.role) && !allowedOwn) {
+      return deps.json({ error: 'Bạn không có quyền xem chứng từ của học viên này.' }, 403);
+    }
+    const db = await deps.loadState(env, ctx);
+    const student = (db.students || []).find((s) => s.id === studentId);
+    if (!student) {
+      return deps.json({ error: 'Không tìm thấy hồ sơ học viên.' }, 404);
+    }
+    const html = renderOfficialA4ReportHtml(db, student, reportType);
+    return new Response(html, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'private, no-store',
+        ...SECURITY_HEADERS,
+      },
+    });
+  }
+
+  // 11. Phase 3: Durable Object Realtime Stats & Broadcast
+  if (pathname === '/api/v1/realtime/stats' && method === 'GET') {
+    if (!isStaffRole(user.role)) return deps.json({ error: 'Không đủ quyền.' }, 403);
+    const stub = getRealtimeHubStub(env);
+    if (!stub) {
+      return deps.json({
+        mode: 'LOCAL_FALLBACK',
+        activeConnections: 0,
+        recentEventsCount: 0,
+        recentEvents: [],
+        activeInvoiceLocks: 0,
+      });
+    }
+    const res = await stub.fetch('https://realtime.internal/stats');
+    return deps.json(await res.json());
+  }
+
+  if (pathname === '/api/v1/realtime/broadcast' && method === 'POST') {
+    if (!isAdminRole(user.role) && user.role !== 'MANAGER') {
+      return deps.json({ error: 'Chỉ Ban Giám Đốc/Quản lý được phát thông báo trực tuyến.' }, 403);
+    }
+    const body = (await request.json().catch(() => ({}))) as {
+      channel?: 'attendance' | 'tuition' | 'community' | 'notifications' | 'system';
+      title?: string;
+      detail?: string;
+    };
+    const title = String(body.title || '').trim();
+    if (!title) return deps.json({ error: 'Vui lòng nhập tiêu đề thông báo.' }, 400);
+    const channel = body.channel || 'notifications';
+    publishRealtimeEvent(
+      env,
+      {
+        channel,
+        type: 'ADMIN_BROADCAST',
+        title,
+        detail: body.detail ? String(body.detail).trim() : undefined,
+        actor: user.name,
+      },
+      ctx,
+    );
+    return deps.json({ ok: true, message: 'Đã phát tín hiệu thời gian thực tới tất cả thiết bị đang mở.' });
+  }
+
+  // 12. Phase 3: Workers AI GDPT 2018 Student Evaluation Comment Generator
+  if (pathname === '/api/v1/ai/student-evaluation' && method === 'POST') {
+    if (!isStaffRole(user.role)) {
+      return deps.json({ error: 'Chỉ giáo viên và quản trị viên được tạo nhận xét AI.' }, 403);
+    }
+    const body = (await request.json().catch(() => ({}))) as { studentId?: string };
+    const db = await deps.loadState(env, ctx);
+    try {
+      const result = await generateStudentEvaluationEdgeAi(env, db, String(body.studentId || ''));
+      return deps.json(result);
+    } catch (err) {
+      return deps.json({ error: err instanceof Error ? err.message : 'Không thể tạo nhận xét AI.' }, 400);
+    }
+  }
+
+  return null;
+}

@@ -552,3 +552,239 @@ export async function downloadStudentIcs(studentId: string, filename: string): P
   a.remove();
   URL.revokeObjectURL(url);
 }
+
+// ============================================================
+// CLOUDFLARE EDGE PLATFORM API CLIENTS (PHASES 1, 2 & 3)
+// ============================================================
+
+export interface EdgeTelemetryPayload {
+  runtime: 'CLOUDFLARE_WORKERS' | 'NODE_EXPRESS';
+  bindings: {
+    d1: boolean;
+    kv: boolean;
+    r2: boolean;
+    durableObjects: boolean;
+    workersAi: boolean;
+    nativeQueues: boolean;
+    emailWorker: boolean;
+    turnstile: boolean;
+    signedR2: boolean;
+    browserRendering: boolean;
+  };
+  d1Counts: D1RelationalSyncCounts | null;
+  pendingJobsCount: number;
+  totalJobsCount: number;
+  realtime: {
+    mode: string;
+    activeConnections: number;
+    activeInvoiceLocks: number;
+    recentEvents?: Array<{
+      id: string;
+      channel: string;
+      type: string;
+      title: string;
+      detail?: string;
+      actor?: string;
+      timestamp: string;
+    }>;
+  };
+  timestamp: string;
+}
+
+export interface D1PaginatedResponse<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  source: 'D1_SQL' | 'STATE_FALLBACK';
+  queryMs: number;
+  summary?: Record<string, number>;
+}
+
+export interface EdgeJobItem {
+  id: string;
+  type: 'TUITION_REMINDER_BATCH' | 'EMAIL_REPORT_DISPATCH' | 'R2_SNAPSHOT_BACKUP' | 'D1_RELATIONAL_SYNC';
+  status: 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED';
+  attempts: number;
+  maxAttempts: number;
+  resultSummary?: string;
+  lastError?: string;
+  createdBy: string;
+  createdAt: string;
+  completedAt?: string;
+}
+
+export interface EdgeSemanticSearchResult {
+  query: string;
+  hits: Array<{
+    id: string;
+    category: 'STUDENT' | 'TEACHER' | 'COURSE' | 'TIMETABLE' | 'ARTICLE' | 'NOTIFICATION' | 'POLICY';
+    title: string;
+    snippet: string;
+    meta: string;
+    score: number;
+    targetTab?: string;
+  }>;
+  aiSummary: string | null;
+  engine: 'WORKERS_AI_HYBRID' | 'EDGE_BM25_SEMANTIC';
+  latencyMs: number;
+}
+
+export async function fetchEdgeTelemetry(): Promise<EdgeTelemetryPayload> {
+  return apiRequest<EdgeTelemetryPayload>('/api/v1/edge/telemetry');
+}
+
+export async function purgeCloudflareEdgeCache(tags?: string[]): Promise<{
+  ok: boolean;
+  purgedTags: string[];
+  message: string;
+}> {
+  return apiRequest('/api/v1/edge/cache/purge', {
+    method: 'POST',
+    body: JSON.stringify({ tags }),
+  });
+}
+
+export async function queryD1StudentsPage(params: {
+  search?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<D1PaginatedResponse<Record<string, unknown>>> {
+  const sp = new URLSearchParams();
+  if (params.search) sp.set('search', params.search);
+  sp.set('page', String(params.page || 1));
+  sp.set('pageSize', String(params.pageSize || 12));
+  return apiRequest(`/api/v1/d1/students?${sp.toString()}`);
+}
+
+export async function queryD1TuitionPage(params: {
+  search?: string;
+  status?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<D1PaginatedResponse<Record<string, unknown>>> {
+  const sp = new URLSearchParams();
+  if (params.search) sp.set('search', params.search);
+  if (params.status) sp.set('status', params.status);
+  sp.set('page', String(params.page || 1));
+  sp.set('pageSize', String(params.pageSize || 12));
+  return apiRequest(`/api/v1/d1/tuition?${sp.toString()}`);
+}
+
+export async function queryD1AuditLogsPage(params: {
+  search?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<D1PaginatedResponse<Record<string, unknown>>> {
+  const sp = new URLSearchParams();
+  if (params.search) sp.set('search', params.search);
+  sp.set('page', String(params.page || 1));
+  sp.set('pageSize', String(params.pageSize || 12));
+  return apiRequest(`/api/v1/d1/audit-logs?${sp.toString()}`);
+}
+
+export async function fetchEdgeJobs(): Promise<{ jobs: EdgeJobItem[] }> {
+  return apiRequest('/api/v1/jobs');
+}
+
+export async function enqueueBackgroundJob(
+  type: EdgeJobItem['type'],
+  payload?: Record<string, unknown>,
+): Promise<{ job: EdgeJobItem; message: string }> {
+  return apiRequest('/api/v1/jobs/enqueue', {
+    method: 'POST',
+    body: JSON.stringify({ type, payload }),
+  });
+}
+
+export async function runPendingBackgroundJobs(): Promise<{
+  processed: number;
+  completed: number;
+  failed: number;
+  message: string;
+}> {
+  return apiRequest('/api/v1/jobs/run', { method: 'POST', body: JSON.stringify({}) });
+}
+
+export async function sendTransactionalCenterEmail(input: {
+  studentId: string;
+  toEmail: string;
+  kind: 'SCORE_REPORT' | 'TUITION_RECEIPT' | 'ATTENDANCE_ALERT';
+  note?: string;
+}): Promise<{
+  sent: boolean;
+  provider: string;
+  to: string;
+  subject: string;
+  message: string;
+  previewHtml: string;
+}> {
+  return apiRequest('/api/v1/email/send', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function openOfficialA4PdfReport(
+  type: 'GRADE_REPORT' | 'TUITION_RECEIPT' | 'CERTIFICATE',
+  studentId: string,
+): Promise<string> {
+  const headers: Record<string, string> = {};
+  if (memoryAuthToken) {
+    headers.Authorization = `Bearer ${memoryAuthToken}`;
+  }
+  const res = await fetch(`/api/v1/reports/pdf/${type}/${encodeURIComponent(studentId)}`, { headers });
+  if (!res.ok) {
+    throw new Error('Không thể kết xuất biểu mẫu A4 cho học viên này.');
+  }
+  return res.text();
+}
+
+export async function createSignedMediaLink(input: {
+  year: string;
+  month: string;
+  fileName: string;
+  ttlSeconds?: number;
+}): Promise<{ signedUrl: string; expiresAt: string; ttlSeconds: number }> {
+  return apiRequest('/api/v1/media/sign', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function broadcastRealtimeNotification(input: {
+  channel: 'attendance' | 'tuition' | 'community' | 'notifications' | 'system';
+  title: string;
+  detail?: string;
+}): Promise<{ ok: boolean; message: string }> {
+  return apiRequest('/api/v1/realtime/broadcast', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function runEdgeAiSemanticSearch(
+  query: string,
+  includeAiSummary = true,
+): Promise<EdgeSemanticSearchResult> {
+  return apiRequest('/api/v1/ai/semantic-search', {
+    method: 'POST',
+    body: JSON.stringify({ query, includeAiSummary, limit: 12 }),
+  });
+}
+
+export async function generateEdgeAiStudentEvaluation(studentId: string): Promise<{
+  studentName: string;
+  studentCode: string;
+  avgScore: number | null;
+  attendanceRate: number;
+  evaluation: string;
+  engine: string;
+}> {
+  return apiRequest('/api/v1/ai/student-evaluation', {
+    method: 'POST',
+    body: JSON.stringify({ studentId }),
+  });
+}
+

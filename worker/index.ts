@@ -240,6 +240,9 @@ import {
   type WorkerEnv,
   type WorkerExecutionContext,
 } from './lib/types.ts';
+import { handleEdgePlatformRoutes } from './lib/edgeRoutes.ts';
+import { processPendingEdgeJobs } from './lib/jobQueue.ts';
+export { NhanTriRealtimeHub } from './lib/realtimeHub.ts';
 import {
   SECURITY_HEADERS,
   enforceBodySizeLimit,
@@ -572,6 +575,15 @@ export async function handleApiRequest(
         429,
       );
     }
+  }
+
+  // Clean Architecture Edge Platform Routes (Phase 1 D1 SQL/Cache/Turnstile, Phase 2 Jobs/Email/Signed R2/PDF, Phase 3 DO Realtime/Workers AI)
+  const edgePlatformResponse = await handleEdgePlatformRoutes(request, env, ctx, pathname, {
+    loadState: (e, c) => loadStateFromEdge(e, c ?? ctx),
+    json,
+  });
+  if (edgePlatformResponse) {
+    return edgePlatformResponse;
   }
 
   const user = await getRequestUser(request, env);
@@ -7230,6 +7242,29 @@ export default {
       }
     }
 
+    // Drain pending background jobs persisted in Cloudflare D1 `edge_jobs`
+    try {
+      await processPendingEdgeJobs(env, db, 8);
+    } catch {
+      // Non-blocking background queue drain
+    }
+
     await saveStateToEdge(env, db);
+  },
+  async queue(
+    batch: { messages: Array<{ body: unknown; ack?: () => void; retry?: () => void }> },
+    env: WorkerEnv,
+  ): Promise<void> {
+    const db = await loadStateFromEdge(env);
+    try {
+      await processPendingEdgeJobs(env, db, Math.max(5, batch.messages.length));
+      for (const msg of batch.messages) {
+        msg.ack?.();
+      }
+    } catch {
+      for (const msg of batch.messages) {
+        msg.retry?.();
+      }
+    }
   },
 };

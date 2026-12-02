@@ -44,6 +44,7 @@ import type {
 } from '../types';
 import { LevelVisibilityControl } from './LevelVisibilityControl';
 import { GmailAccessProvisioningPanel } from './GmailAccessProvisioningPanel';
+import { CloudflareEdgeCenter } from './CloudflareEdgeCenter';
 import { R2MediaVaultPanel } from './R2MediaVaultPanel';
 import { SchoolManagerPanel } from './SchoolManagerPanel';
 import { DEFAULT_LEVEL_VISIBILITY } from '../lib/gradeLevelConfig';
@@ -1851,6 +1852,14 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
                 </div>
               )}
             </div>
+          )}
+
+          {/* SECTION 2.6: CLOUDFLARE EDGE & AI OPERATIONS CENTER (PHASES 1, 2 & 3) */}
+          {canManageOperationalRbac && (
+            <CloudflareEdgeCenter
+              students={workspace?.students || workspaceStudents}
+              isAdmin={canManageOperationalRbac}
+            />
           )}
 
           {/* SECTION 2.65: CLOUDFLARE R2 MEDIA VAULT MANAGER */}

@@ -38,6 +38,7 @@ import { DEFAULT_AUTH_POLICY } from './lib/identityPolicy';
 import {
   apiRequest,
   canManageFinance,
+  getLatestStateVersion,
   isAdminOrSuper,
   isSuperAdminRole,
   isTimetableManager,
@@ -49,6 +50,11 @@ import {
   type BootstrapPayload,
   type WorkspacePayload,
 } from './lib/api';
+import {
+  startRealtimeConnection,
+  stopRealtimeConnection,
+  subscribeRealtimeEvents,
+} from './lib/realtimeClient';
 import {
   DEFAULT_LEVEL_VISIBILITY,
   formatLevelVisibilitySummary,
@@ -900,7 +906,32 @@ export default function App() {
     }
   }
 
+  useEffect(() => {
+    if (!currentUser) {
+      stopRealtimeConnection();
+      return;
+    }
+    startRealtimeConnection('all');
+    const unsubscribe = subscribeRealtimeEvents((ev) => {
+      if (ev.type === 'ADMIN_BROADCAST') {
+        showToast(`${ev.title}${ev.detail ? ` — ${ev.detail}` : ''}`);
+        return;
+      }
+      if (ev.type === 'STATE_SYNCED' && typeof ev.stateVersion === 'number') {
+        const currentVer = getLatestStateVersion() || 0;
+        if (ev.stateVersion > currentVer) {
+          void refreshWorkspace();
+        }
+      }
+    });
+    return () => {
+      unsubscribe();
+      stopRealtimeConnection();
+    };
+  }, [currentUser?.id]);
+
   async function handleLogout() {
+    stopRealtimeConnection();
     await logoutSession();
     try {
       await signOutGmail();

@@ -18,6 +18,18 @@ import {
 import { queryGdptGradebook } from './src/lib/gdptD1Repository.ts';
 import { FANPAGE_POSTS_FEED, OFFICIAL_FANPAGE_URL, REAL_CENTER_GALLERY } from './server/seedData.ts';
 import {
+  queryAuditLogsDirectD1,
+  queryStudentsDirectD1,
+  queryTuitionDirectD1,
+} from './worker/lib/d1Repository.ts';
+import { generateStudentEvaluationEdgeAi, runEdgeSemanticSearch } from './worker/lib/edgeAi.ts';
+import { buildCenterEmailTemplate, dispatchCenterEmail, type EmailTemplateKind } from './worker/lib/emailService.ts';
+import { enqueueEdgeJob, listEdgeJobs, processPendingEdgeJobs } from './worker/lib/jobQueue.ts';
+import { renderOfficialA4ReportHtml, type OfficialReportType } from './worker/lib/pdfGenerator.ts';
+import { createSignedR2MediaUrl } from './worker/lib/r2Media.ts';
+import { getTurnstilePublicConfig } from './worker/lib/turnstile.ts';
+import type { EdgeJobType, WorkerEnv } from './worker/lib/types.ts';
+import {
   ADMIN_EMAIL,
   DEMO_ACCOUNTS,
   extractAuth,
@@ -28,6 +40,7 @@ import {
   signSessionToken,
   SUPER_ADMIN_EMAIL,
   timingSafeStringEqual,
+  verifySessionToken,
   verifyFirebaseIdToken,
   verifyPassword,
   type AuthedRequest,
@@ -7514,6 +7527,263 @@ app.patch('/api/v1/scores/archives/:id/verify', requireAuth(['MANAGER', 'TEACHER
   }
   saveDb(db);
   res.json({ archive: result.archive, score: result.score });
+});
+
+// ============================================================
+// CLOUDFLARE EDGE PLATFORM PARITY ROUTES (PHASES 1, 2 & 3)
+// ============================================================
+
+const getLocalEdgeEnv = (): WorkerEnv => ({
+  SESSION_SECRET: process.env.SESSION_SECRET,
+  TURNSTILE_SITE_KEY: process.env.TURNSTILE_SITE_KEY,
+  TURNSTILE_SECRET_KEY: process.env.TURNSTILE_SECRET_KEY,
+  R2_SIGNING_SECRET: process.env.R2_SIGNING_SECRET,
+  RESEND_API_KEY: process.env.RESEND_API_KEY,
+  EMAIL_FROM: process.env.EMAIL_FROM,
+});
+
+const localRealtimeEvents: Array<{
+  id: string;
+  channel: string;
+  type: string;
+  title: string;
+  detail?: string;
+  actor?: string;
+  timestamp: string;
+}> = [];
+
+app.get('/api/v1/security/turnstile-config', (_req, res) => {
+  res.json(getTurnstilePublicConfig(getLocalEdgeEnv()));
+});
+
+app.get('/api/v1/d1/students', requireAuth(['ADMIN', 'MANAGER', 'TEACHER']), async (req, res) => {
+  const db = loadDb();
+  const data = await queryStudentsDirectD1(undefined, db, {
+    search: String(req.query.search || ''),
+    centerClass: String(req.query.centerClass || ''),
+    status: String(req.query.status || ''),
+    grade: Number(req.query.grade || 0),
+    page: Number(req.query.page || 1),
+    pageSize: Number(req.query.pageSize || 20),
+  });
+  res.json(data);
+});
+
+app.get('/api/v1/d1/tuition', requireAuth(['ADMIN']), async (req, res) => {
+  const db = loadDb();
+  const data = await queryTuitionDirectD1(undefined, db, {
+    status: String(req.query.status || ''),
+    monthLabel: String(req.query.monthLabel || ''),
+    search: String(req.query.search || ''),
+    page: Number(req.query.page || 1),
+    pageSize: Number(req.query.pageSize || 20),
+  });
+  res.json(data);
+});
+
+app.get('/api/v1/d1/audit-logs', requireAuth(['ADMIN']), async (req, res) => {
+  const db = loadDb();
+  const data = await queryAuditLogsDirectD1(undefined, db.auditLogs || [], {
+    search: String(req.query.search || ''),
+    page: Number(req.query.page || 1),
+    pageSize: Number(req.query.pageSize || 20),
+  });
+  res.json(data);
+});
+
+app.get('/api/v1/edge/telemetry', requireAuth(['ADMIN', 'MANAGER', 'TEACHER']), async (_req, res) => {
+  const env = getLocalEdgeEnv();
+  const jobs = await listEdgeJobs(env, 10);
+  res.json({
+    runtime: 'NODE_EXPRESS',
+    bindings: {
+      d1: false,
+      kv: false,
+      r2: false,
+      durableObjects: false,
+      workersAi: false,
+      nativeQueues: false,
+      emailWorker: Boolean(env.RESEND_API_KEY),
+      turnstile: getTurnstilePublicConfig(env).enabled,
+      signedR2: true,
+      browserRendering: false,
+    },
+    d1Counts: null,
+    pendingJobsCount: jobs.filter((j) => j.status === 'PENDING').length,
+    totalJobsCount: jobs.length,
+    realtime: {
+      mode: 'LOCAL_DEV_PREVIEW',
+      activeConnections: 1,
+      activeInvoiceLocks: 0,
+      recentEvents: localRealtimeEvents.slice(0, 10),
+    },
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.post('/api/v1/edge/cache/purge', requireAuth(['ADMIN']), (req, res) => {
+  const tags = Array.isArray(req.body?.tags) && req.body.tags.length > 0
+    ? req.body.tags
+    : ['public', 'bootstrap', 'timetable', 'courses', 'news', 'community'];
+  res.json({
+    ok: true,
+    purgedTags: tags,
+    epoch: String(Date.now()),
+    message: `Đã làm mới ${tags.length} nhóm bộ nhớ đệm thành công.`,
+  });
+});
+
+app.post('/api/v1/media/sign', requireAuth(['ADMIN', 'MANAGER', 'TEACHER']), async (req, res) => {
+  try {
+    const signed = await createSignedR2MediaUrl(
+      getLocalEdgeEnv(),
+      String(req.body?.year || ''),
+      String(req.body?.month || ''),
+      String(req.body?.fileName || ''),
+      Number(req.body?.ttlSeconds || 900),
+    );
+    res.json(signed);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Không thể ký URL.' });
+  }
+});
+
+app.get('/api/v1/jobs', requireAuth(['ADMIN']), async (_req, res) => {
+  const jobs = await listEdgeJobs(getLocalEdgeEnv(), 40);
+  res.json({ jobs });
+});
+
+app.post('/api/v1/jobs/enqueue', requireAuth(['ADMIN']), async (req: AuthedRequest, res) => {
+  const user = req.user!;
+  const type = String(req.body?.type || '') as EdgeJobType;
+  const allowed: EdgeJobType[] = [
+    'TUITION_REMINDER_BATCH',
+    'EMAIL_REPORT_DISPATCH',
+    'R2_SNAPSHOT_BACKUP',
+    'D1_RELATIONAL_SYNC',
+  ];
+  if (!allowed.includes(type)) {
+    res.status(400).json({ error: 'Loại tác vụ nền không hợp lệ.' });
+    return;
+  }
+  const job = await enqueueEdgeJob(getLocalEdgeEnv(), {
+    type,
+    payload: req.body?.payload || {},
+    createdBy: user.email || user.name,
+  });
+  res.status(201).json({ job, message: `Đã đưa tác vụ ${job.type} vào hàng đợi xử lý nền.` });
+});
+
+app.post('/api/v1/jobs/run', requireAuth(['ADMIN']), async (_req, res) => {
+  const db = loadDb();
+  const outcome = await processPendingEdgeJobs(getLocalEdgeEnv(), db, 10);
+  res.json({
+    ...outcome,
+    message: `Đã xử lý ${outcome.processed} tác vụ (${outcome.completed} thành công, ${outcome.failed} lỗi).`,
+  });
+});
+
+app.post('/api/v1/email/send', requireAuth(['ADMIN', 'MANAGER', 'TEACHER']), async (req, res) => {
+  const db = loadDb();
+  const student = (db.students || []).find((s) => s.id === req.body?.studentId) || (db.students || [])[0];
+  if (!student) {
+    res.status(404).json({ error: 'Không tìm thấy học viên.' });
+    return;
+  }
+  const kind: EmailTemplateKind =
+    req.body?.kind === 'TUITION_RECEIPT' || req.body?.kind === 'ATTENDANCE_ALERT'
+      ? req.body.kind
+      : 'SCORE_REPORT';
+  const rendered = buildCenterEmailTemplate(db, student, kind, req.body?.note);
+  try {
+    const result = await dispatchCenterEmail(getLocalEdgeEnv(), String(req.body?.toEmail || ''), rendered);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Không thể gửi email.' });
+  }
+});
+
+app.get('/api/v1/reports/pdf/:type/:studentId', (req: AuthedRequest, res) => {
+  const qToken = typeof req.query.token === 'string' ? req.query.token : '';
+  const user = req.user || (qToken ? verifySessionToken(qToken) : null);
+  if (!user) {
+    res.status(401).json({ error: 'Vui lòng đăng nhập để xuất chứng từ A4.' });
+    return;
+  }
+  const type = req.params.type as OfficialReportType;
+  if (!['GRADE_REPORT', 'TUITION_RECEIPT', 'CERTIFICATE'].includes(type)) {
+    res.status(400).json({ error: 'Loại biểu mẫu A4 không hợp lệ.' });
+    return;
+  }
+  const db = loadDb();
+  const student = (db.students || []).find((s) => s.id === req.params.studentId);
+  if (!student) {
+    res.status(404).json({ error: 'Không tìm thấy học viên.' });
+    return;
+  }
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(renderOfficialA4ReportHtml(db, student, type));
+});
+
+app.get('/api/v1/realtime/stats', requireAuth(['ADMIN', 'MANAGER', 'TEACHER']), (_req, res) => {
+  res.json({
+    mode: 'LOCAL_DEV_PREVIEW',
+    activeConnections: 1,
+    recentEventsCount: localRealtimeEvents.length,
+    recentEvents: localRealtimeEvents.slice(0, 12),
+    activeInvoiceLocks: 0,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.post('/api/v1/realtime/broadcast', requireAuth(['ADMIN', 'MANAGER']), (req: AuthedRequest, res) => {
+  const user = req.user!;
+  const title = String(req.body?.title || '').trim();
+  if (!title) {
+    res.status(400).json({ error: 'Vui lòng nhập tiêu đề thông báo.' });
+    return;
+  }
+  localRealtimeEvents.unshift({
+    id: `evt_${Date.now()}`,
+    channel: String(req.body?.channel || 'notifications'),
+    type: 'ADMIN_BROADCAST',
+    title,
+    detail: req.body?.detail ? String(req.body.detail).trim() : undefined,
+    actor: user.name,
+    timestamp: new Date().toISOString(),
+  });
+  if (localRealtimeEvents.length > 20) localRealtimeEvents.length = 20;
+  res.json({ ok: true, message: 'Đã ghi nhận thông báo trực tuyến (Local Preview).' });
+});
+
+app.post('/api/v1/ai/semantic-search', async (req: AuthedRequest, res) => {
+  const query = String(req.body?.query || '').trim();
+  if (!query) {
+    res.status(400).json({ error: 'Vui lòng nhập từ khóa tìm kiếm.' });
+    return;
+  }
+  const user = req.user;
+  const db = loadDb();
+  const result = await runEdgeSemanticSearch(getLocalEdgeEnv(), db, query, {
+    limit: Number(req.body?.limit || 12),
+    includeAiSummary: Boolean(req.body?.includeAiSummary),
+    allowPrivate: Boolean(user && ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user.role)),
+  });
+  res.json(result);
+});
+
+app.post('/api/v1/ai/student-evaluation', requireAuth(['ADMIN', 'MANAGER', 'TEACHER']), async (req, res) => {
+  const db = loadDb();
+  try {
+    const result = await generateStudentEvaluationEdgeAi(
+      getLocalEdgeEnv(),
+      db,
+      String(req.body?.studentId || ''),
+    );
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Không thể tạo nhận xét.' });
+  }
 });
 
 // Global JSON body syntax error & unexpected API error handler (never leaks HTML stack traces)
