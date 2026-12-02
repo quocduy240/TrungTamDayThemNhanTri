@@ -44,6 +44,7 @@ import type {
 } from '../types';
 import { LevelVisibilityControl } from './LevelVisibilityControl';
 import { GmailAccessProvisioningPanel } from './GmailAccessProvisioningPanel';
+import { R2MediaVaultPanel } from './R2MediaVaultPanel';
 import { SchoolManagerPanel } from './SchoolManagerPanel';
 import { DEFAULT_LEVEL_VISIBILITY } from '../lib/gradeLevelConfig';
 import type { SnapshotDiffPreview } from '../lib/operationsEngine';
@@ -62,7 +63,9 @@ import {
   formatVnd,
   isSuperAdminRole,
   roleLabel,
+  syncD1RelationalTables,
   type BootstrapPayload,
+  type D1RelationalSyncCounts,
   type WorkspacePayload,
 } from '../lib/api';
 
@@ -139,8 +142,11 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
       d1Bound: boolean;
       d1GdptSummariesCount: number;
       r2Bound: boolean;
+      r2MediaCount?: number;
       kvBound: boolean;
+      kvCacheReady?: boolean;
       localUploadsCount: number;
+      d1RelationalCounts?: D1RelationalSyncCounts | null;
     };
     counts: {
       students: number;
@@ -158,10 +164,12 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
       bankWebhookConfigured: boolean;
       productionMode: boolean;
       firestoreDecoupled: boolean;
+      tokenRevocationEnabled?: boolean;
     };
     timestamp: string;
   } | null>(null);
   const [diagLoading, setDiagLoading] = useState(false);
+  const [d1SyncBusy, setD1SyncBusy] = useState(false);
 
   // Phase 4: Snapshot Backup/Restore & Archive Restore state
   const [backupBusy, setBackupBusy] = useState(false);
@@ -232,6 +240,23 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
       setErrorMsg(err instanceof Error ? err.message : 'Không thể tải thông số hạ tầng lưu trữ.');
     } finally {
       setDiagLoading(false);
+    }
+  }
+
+  async function handleSyncD1Relational() {
+    setD1SyncBusy(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      const res = await syncD1RelationalTables();
+      setStatusMsg(
+        `${res.message} (${res.counts.students} HS · ${res.counts.teachers} GV · ${res.counts.timetableSlots} TKB · ${res.counts.scoreRecords} điểm · ${res.counts.tuitionRecords} học phí).`,
+      );
+      await handleLoadDiagnostics();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể đồng bộ các bảng SQL của Cloudflare D1.');
+    } finally {
+      setD1SyncBusy(false);
     }
   }
 
@@ -1714,15 +1739,26 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
                     Kiểm tra phiên bản khóa ghi đồng thời (Optimistic Lock), trạng thái kết nối Cloudflare D1, kho ảnh R2/Local và tổng số bản ghi hệ thống.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleLoadDiagnostics()}
-                  disabled={diagLoading}
-                  className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer whitespace-nowrap disabled:opacity-60"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${diagLoading ? 'animate-spin' : ''}`} />
-                  <span>{diagLoading ? 'Đang kiểm tra...' : 'Tải thông số hạ tầng'}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleSyncD1Relational()}
+                    disabled={d1SyncBusy}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  >
+                    <Database className="w-3.5 h-3.5" />
+                    <span>{d1SyncBusy ? 'Đang đồng bộ SQL...' : 'Đồng bộ 7 bảng SQL D1'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleLoadDiagnostics()}
+                    disabled={diagLoading}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${diagLoading ? 'animate-spin' : ''}`} />
+                    <span>{diagLoading ? 'Đang kiểm tra...' : 'Tải thông số hạ tầng'}</span>
+                  </button>
+                </div>
               </div>
 
               {diagnostics && (
@@ -1743,19 +1779,19 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
                       </div>
                     </div>
                     <div className="p-3 rounded-lg border border-slate-200 bg-slate-50">
-                      <div className="text-slate-500">Cloudflare D1 / GDPT</div>
+                      <div className="text-slate-500">Cloudflare D1 / SQL</div>
                       <div className="font-mono-num font-bold text-slate-900 mt-1">
                         {diagnostics.storage.d1Bound
-                          ? `D1 Bật · ${diagnostics.storage.d1GdptSummariesCount} tổng kết`
+                          ? `D1 Bật · ${diagnostics.storage.d1RelationalCounts?.students ?? diagnostics.counts.students} HS SQL`
                           : 'JSON Store cục bộ'}
                       </div>
                     </div>
                     <div className="p-3 rounded-lg border border-slate-200 bg-slate-50">
-                      <div className="text-slate-500">Kho ảnh bài thi (R2/Local)</div>
+                      <div className="text-slate-500">Kho Media (R2/Local)</div>
                       <div className="font-mono-num font-bold text-slate-900 mt-1">
                         {diagnostics.storage.r2Bound
-                          ? 'Cloudflare R2 Sẵn sàng'
-                          : `Local: ${diagnostics.storage.localUploadsCount} ảnh`}
+                          ? `R2 · ${diagnostics.storage.r2MediaCount ?? 0} tệp`
+                          : `Local: ${diagnostics.storage.localUploadsCount} tệp`}
                       </div>
                     </div>
                   </div>
@@ -1789,21 +1825,25 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
                         </span>
                       </div>
                       <div className="px-2.5 py-1.5 rounded-md bg-slate-50 border border-slate-200 flex items-center justify-between">
-                        <span className="text-slate-600">Cloudflare KV</span>
+                        <span className="text-slate-600">KV Edge Cache</span>
                         <span className={diagnostics.storage.kvBound ? 'font-bold text-emerald-700' : 'font-bold text-slate-500'}>
-                          {diagnostics.storage.kvBound ? 'Đã gắn' : 'Local Dev'}
+                          {diagnostics.storage.kvBound
+                            ? diagnostics.storage.kvCacheReady
+                              ? 'KV-HIT Sẵn sàng'
+                              : 'Đã gắn'
+                            : 'Local Dev'}
                         </span>
                       </div>
                       <div className="px-2.5 py-1.5 rounded-md bg-slate-50 border border-slate-200 flex items-center justify-between">
-                        <span className="text-slate-600">Ngắt Firestore</span>
+                        <span className="text-slate-600">Thu hồi JWT (Logout)</span>
                         <span className="font-bold text-emerald-700">
-                          {diagnostics.security.firestoreDecoupled ? '100% D1-First' : 'Chưa'}
+                          {diagnostics.security.tokenRevocationEnabled ? 'Bật (KV Revoke)' : 'Cơ bản'}
                         </span>
                       </div>
                       <div className="px-2.5 py-1.5 rounded-md bg-slate-50 border border-slate-200 flex items-center justify-between">
                         <span className="text-slate-600">Chế độ Chính thức</span>
                         <span className={diagnostics.security.productionMode ? 'font-bold text-emerald-700' : 'font-bold text-amber-700'}>
-                          {diagnostics.security.productionMode ? 'Đang bật' : 'Chưa bật'}
+                          {diagnostics.security.productionMode ? 'Khóa thật (Tắt Mock)' : 'Chưa bật'}
                         </span>
                       </div>
                     </div>
@@ -1811,6 +1851,17 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
                 </div>
               )}
             </div>
+          )}
+
+          {/* SECTION 2.65: CLOUDFLARE R2 MEDIA VAULT MANAGER */}
+          {canManageOperationalRbac && (
+            <R2MediaVaultPanel
+              canDelete={canManageOperationalRbac}
+              onSelectUrl={(url) => {
+                setForm((prev) => ({ ...prev, heroImageUrl: url }));
+                setStatusMsg('Đã chọn ảnh từ kho Cloudflare R2 làm Ảnh đại diện chính (vào tab Nội dung để nhấn Lưu).');
+              }}
+            />
           )}
 
           {/* SECTION 2.7: SNAPSHOT BACKUP/RESTORE (SHA-256) & ARCHIVE TRASH RESTORE */}

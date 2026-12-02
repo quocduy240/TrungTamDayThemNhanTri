@@ -1,0 +1,270 @@
+import type { MediaUploadResult } from '../../src/types.ts';
+import { SECURITY_HEADERS } from './security.ts';
+import type { MediaVaultItem, WorkerEnv } from './types.ts';
+
+const WORKER_MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const WORKER_MAX_PDF_BYTES = 8 * 1024 * 1024;
+
+type AllowedMediaExt = 'jpg' | 'png' | 'webp' | 'pdf';
+
+const WORKER_ALLOWED_MEDIA: Record<string, { ext: AllowedMediaExt; mime: string; maxBytes: number }> = {
+  'image/jpeg': { ext: 'jpg', mime: 'image/jpeg', maxBytes: WORKER_MAX_IMAGE_BYTES },
+  'image/jpg': { ext: 'jpg', mime: 'image/jpeg', maxBytes: WORKER_MAX_IMAGE_BYTES },
+  'image/png': { ext: 'png', mime: 'image/png', maxBytes: WORKER_MAX_IMAGE_BYTES },
+  'image/webp': { ext: 'webp', mime: 'image/webp', maxBytes: WORKER_MAX_IMAGE_BYTES },
+  'application/pdf': { ext: 'pdf', mime: 'application/pdf', maxBytes: WORKER_MAX_PDF_BYTES },
+};
+
+export function detectWorkerMediaMagicMime(
+  bytes: Uint8Array,
+): 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf' | null {
+  if (bytes.length < 12) return null;
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  // PNG: 89 50 4E 47
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+  // WebP: RIFF....WEBP
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  // PDF: %PDF-
+  if (
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46 &&
+    bytes[4] === 0x2d
+  ) {
+    return 'application/pdf';
+  }
+  return null;
+}
+
+export function decodeBase64ToBytes(
+  rawInput: string,
+  declaredMime?: string,
+): {
+  bytes: Uint8Array;
+  mimeType: string;
+  ext: AllowedMediaExt;
+} {
+  const raw = String(rawInput || '').trim();
+  if (!raw) throw new Error('Không có dữ liệu tệp hợp lệ để tải lên.');
+  let mimeHint = String(declaredMime || '').trim().toLowerCase();
+  let b64 = raw;
+  const match = raw.match(/^data:([a-zA-Z0-9/+.-]+);base64,([A-Za-z0-9+/=\s]+)$/);
+  if (match) {
+    mimeHint = match[1].toLowerCase();
+    b64 = match[2].replace(/\s+/g, '');
+  }
+  const declaredMeta = WORKER_ALLOWED_MEDIA[mimeHint];
+  if (!declaredMeta) {
+    throw new Error('Chỉ hỗ trợ tệp ảnh JPEG, PNG, WebP hoặc tài liệu PDF.');
+  }
+  const binary = atob(b64);
+  if (binary.length === 0) throw new Error('Dữ liệu tệp trống hoặc không hợp lệ.');
+  if (binary.length > declaredMeta.maxBytes) {
+    const mb = Math.round(declaredMeta.maxBytes / (1024 * 1024));
+    throw new Error(`Tệp vượt quá giới hạn ${mb} MB. Vui lòng nén nhỏ tệp trước khi tải lên.`);
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const detected = detectWorkerMediaMagicMime(bytes);
+  if (!detected || !WORKER_ALLOWED_MEDIA[detected]) {
+    throw new Error('Nội dung tệp không khớp chữ ký hợp lệ (JPEG/PNG/WebP/PDF).');
+  }
+  const meta = WORKER_ALLOWED_MEDIA[detected];
+  return { bytes, mimeType: meta.mime, ext: meta.ext };
+}
+
+export function isValidMediaSegments(year: string, month: string, fileName: string): boolean {
+  return (
+    /^\d{4}$/.test(year) &&
+    /^\d{2}$/.test(month) &&
+    /^[a-zA-Z0-9_-]{8,64}\.(?:jpg|png|webp|pdf)$/.test(fileName)
+  );
+}
+
+export async function uploadMediaToR2(
+  env: WorkerEnv,
+  input: {
+    dataUrlOrBase64: string;
+    mimeType?: string;
+    uploadedBy?: string;
+    originalName?: string;
+  },
+): Promise<MediaUploadResult> {
+  const decoded = decodeBase64ToBytes(input.dataUrlOrBase64, input.mimeType);
+  const now = new Date();
+  const year = String(now.getUTCFullYear());
+  const month = String(now.getUTCMonth() + 1).padStart(2, '0');
+  const fileId = crypto.randomUUID().replace(/-/g, '');
+  const fileName = `${fileId}.${decoded.ext}`;
+  const key = `uploads/${year}/${month}/${fileName}`;
+
+  if (env.MEDIA_BUCKET) {
+    const safeOriginal = String(input.originalName || '')
+      .replace(/[^\w.\-\u00C0-\u024F\u1E00-\u1EFF ]+/g, '')
+      .trim()
+      .slice(0, 120);
+    await env.MEDIA_BUCKET.put(key, decoded.bytes, {
+      httpMetadata: {
+        contentType: decoded.mimeType,
+        cacheControl: 'public, max-age=31536000, immutable',
+        contentDisposition: decoded.ext === 'pdf' ? 'inline' : undefined,
+      },
+      customMetadata: {
+        uploadedBy: String(input.uploadedBy || 'system').slice(0, 100),
+        originalName: safeOriginal || fileName,
+      },
+    });
+    return {
+      url: `/api/v1/media/${year}/${month}/${fileName}`,
+      key,
+      mimeType: decoded.mimeType,
+      sizeBytes: decoded.bytes.length,
+      storage: 'R2',
+    };
+  }
+
+  // Fallback only if MEDIA_BUCKET isn't attached in local worker preview
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < decoded.bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...decoded.bytes.subarray(i, i + chunkSize));
+  }
+  return {
+    url: `data:${decoded.mimeType};base64,${btoa(binary)}`,
+    key,
+    mimeType: decoded.mimeType,
+    sizeBytes: decoded.bytes.length,
+    storage: 'LOCAL',
+  };
+}
+
+export async function serveMediaFromR2(
+  request: Request,
+  env: WorkerEnv,
+  year: string,
+  month: string,
+  fileName: string,
+): Promise<Response> {
+  if (!isValidMediaSegments(year, month, fileName)) {
+    return new Response(JSON.stringify({ error: 'Đường dẫn tệp media không hợp lệ.' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS },
+    });
+  }
+  if (!env.MEDIA_BUCKET) {
+    return new Response(JSON.stringify({ error: 'Kho lưu trữ Cloudflare R2 chưa được gắn.' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS },
+    });
+  }
+  const key = `uploads/${year}/${month}/${fileName}`;
+  const obj = await env.MEDIA_BUCKET.get(key);
+  if (!obj || !obj.body) {
+    return new Response(JSON.stringify({ error: 'Không tìm thấy tệp trên Cloudflare R2.' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS },
+    });
+  }
+
+  const etag = obj.httpEtag || `"${key}"`;
+  const ifNoneMatch = request.headers.get('If-None-Match');
+  if (ifNoneMatch && ifNoneMatch === etag) {
+    return new Response(null, {
+      status: 304,
+      headers: {
+        ETag: etag,
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        ...SECURITY_HEADERS,
+      },
+    });
+  }
+
+  const ext = fileName.split('.').pop()?.toLowerCase();
+  const fallbackMime =
+    ext === 'png'
+      ? 'image/png'
+      : ext === 'webp'
+        ? 'image/webp'
+        : ext === 'pdf'
+          ? 'application/pdf'
+          : 'image/jpeg';
+
+  return new Response(obj.body, {
+    status: 200,
+    headers: {
+      'Content-Type': obj.httpMetadata?.contentType || fallbackMime,
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      ETag: etag,
+      'Content-Disposition': ext === 'pdf' ? `inline; filename="${fileName}"` : 'inline',
+      ...SECURITY_HEADERS,
+    },
+  });
+}
+
+export async function listR2Media(env: WorkerEnv, limit = 120): Promise<MediaVaultItem[]> {
+  if (!env.MEDIA_BUCKET) return [];
+  const listed = await env.MEDIA_BUCKET.list({
+    prefix: 'uploads/',
+    limit: Math.min(250, Math.max(1, limit)),
+    include: ['httpMetadata', 'customMetadata'],
+  });
+  const items: MediaVaultItem[] = [];
+  for (const obj of listed.objects || []) {
+    const match = obj.key.match(/^uploads\/(\d{4})\/(\d{2})\/([a-zA-Z0-9_-]+\.(?:jpg|png|webp|pdf))$/);
+    if (!match) continue;
+    const [, year, month, fileName] = match;
+    const ext = fileName.split('.').pop()?.toLowerCase();
+    const fallbackMime =
+      ext === 'png'
+        ? 'image/png'
+        : ext === 'webp'
+          ? 'image/webp'
+          : ext === 'pdf'
+            ? 'application/pdf'
+            : 'image/jpeg';
+    items.push({
+      key: obj.key,
+      url: `/api/v1/media/${year}/${month}/${fileName}`,
+      fileName,
+      year,
+      month,
+      sizeBytes: Number(obj.size || 0),
+      mimeType: obj.httpMetadata?.contentType || fallbackMime,
+      uploadedAt: obj.uploaded ? new Date(obj.uploaded).toISOString() : new Date().toISOString(),
+      storage: 'R2',
+      originalName: obj.customMetadata?.originalName,
+      uploadedBy: obj.customMetadata?.uploadedBy,
+    });
+  }
+  items.sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
+  return items;
+}
+
+export async function deleteR2Media(
+  env: WorkerEnv,
+  year: string,
+  month: string,
+  fileName: string,
+): Promise<boolean> {
+  if (!env.MEDIA_BUCKET || !isValidMediaSegments(year, month, fileName)) {
+    return false;
+  }
+  const key = `uploads/${year}/${month}/${fileName}`;
+  await env.MEDIA_BUCKET.delete(key);
+  return true;
+}

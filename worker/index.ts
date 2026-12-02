@@ -235,136 +235,43 @@ import {
   runAcademicYearRollover,
   type BankTransactionInput,
 } from '../src/lib/lifecycleEngine.ts';
+import {
+  WorkerStateConflictError,
+  type WorkerEnv,
+  type WorkerExecutionContext,
+} from './lib/types.ts';
+import {
+  SECURITY_HEADERS,
+  enforceBodySizeLimit,
+  getRequestUser,
+  hashPasscode,
+  isWorkerRateLimited,
+  isWorkerRateLimitedDistributed,
+  revokeToken,
+  signToken,
+  timingSafeEqual,
+  timingSafeStringEqual,
+  verifyMutationOrigin,
+  verifyPasscode,
+} from './lib/security.ts';
+import {
+  getD1RelationalCounts,
+  getIsolateStateVersion,
+  getKvBootstrapCache,
+  loadState as loadStateFromEdge,
+  saveState as saveStateToEdge,
+  setKvBootstrapCache,
+  syncRelationalD1Tables,
+} from './lib/storage.ts';
+import {
+  decodeBase64ToBytes,
+  deleteR2Media,
+  listR2Media,
+  serveMediaFromR2,
+  uploadMediaToR2,
+} from './lib/r2Media.ts';
 
-// Minimal Cloudflare Runtime binding interfaces (no extra @cloudflare/workers-types install needed)
-interface D1PreparedStatement {
-  bind(...values: unknown[]): D1PreparedStatement;
-  first<T = Record<string, unknown>>(colName?: string): Promise<T | null>;
-  all<T = Record<string, unknown>>(): Promise<{ results?: T[] }>;
-  run(): Promise<{ success?: boolean; meta?: { changes?: number } }>;
-}
-
-interface D1Database {
-  prepare(query: string): D1PreparedStatement;
-  exec(query: string): Promise<unknown>;
-  batch<T = unknown>(statements: D1PreparedStatement[]): Promise<T[]>;
-}
-
-interface R2ObjectBody {
-  body: ReadableStream | null;
-  httpMetadata?: { contentType?: string };
-  size?: number;
-  text(): Promise<string>;
-}
-
-interface R2ListResult {
-  objects: { key: string; size: number; uploaded: Date }[];
-}
-
-interface R2Bucket {
-  get(key: string): Promise<R2ObjectBody | null>;
-  put(
-    key: string,
-    value: ArrayBuffer | Uint8Array | string | ReadableStream,
-    options?: { httpMetadata?: { contentType?: string; cacheControl?: string } },
-  ): Promise<unknown>;
-  list(options?: { prefix?: string; limit?: number }): Promise<R2ListResult>;
-  delete(keys: string | string[]): Promise<void>;
-}
-
-interface KVNamespace {
-  get(key: string): Promise<string | null>;
-  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
-}
-
-interface AssetsFetcher {
-  fetch(input: Request | string): Promise<Response>;
-}
-
-export interface WorkerEnv {
-  ASSETS?: AssetsFetcher;
-  DB?: D1Database;
-  NHANTRI_KV?: KVNamespace;
-  MEDIA_BUCKET?: R2Bucket;
-  GEMINI_API_KEY?: string;
-  SESSION_SECRET?: string;
-  ADMIN_PASSCODE?: string;
-  ALLOW_DEMO_LOGIN?: string;
-  BANK_WEBHOOK_SECRET?: string;
-}
-
-class WorkerStateConflictError extends Error {
-  currentVersion: number;
-  constructor(currentVersion: number, message?: string) {
-    super(
-      message ||
-        `Dữ liệu hệ thống đã được cập nhật ở phiên bản v${currentVersion}. Vui lòng tải lại dữ liệu mới nhất trước khi lưu để tránh ghi đè.`,
-    );
-    this.name = 'WorkerStateConflictError';
-    this.currentVersion = currentVersion;
-  }
-}
-
-const WORKER_MAX_MEDIA_BYTES = 5 * 1024 * 1024;
-const WORKER_ALLOWED_MEDIA: Record<string, { ext: 'jpg' | 'png' | 'webp'; mime: string }> = {
-  'image/jpeg': { ext: 'jpg', mime: 'image/jpeg' },
-  'image/jpg': { ext: 'jpg', mime: 'image/jpeg' },
-  'image/png': { ext: 'png', mime: 'image/png' },
-  'image/webp': { ext: 'webp', mime: 'image/webp' },
-};
-
-function detectWorkerImageMagicMime(bytes: Uint8Array): 'image/jpeg' | 'image/png' | 'image/webp' | null {
-  if (bytes.length < 12) return null;
-  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
-  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
-  if (
-    bytes[0] === 0x52 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x46 &&
-    bytes[8] === 0x57 &&
-    bytes[9] === 0x45 &&
-    bytes[10] === 0x42 &&
-    bytes[11] === 0x50
-  ) {
-    return 'image/webp';
-  }
-  return null;
-}
-
-function decodeBase64ToBytes(rawInput: string, declaredMime?: string): {
-  bytes: Uint8Array;
-  mimeType: string;
-  ext: 'jpg' | 'png' | 'webp';
-} {
-  const raw = String(rawInput || '').trim();
-  if (!raw) throw new Error('Không có dữ liệu ảnh hợp lệ để tải lên.');
-  let mimeHint = String(declaredMime || '').trim().toLowerCase();
-  let b64 = raw;
-  const match = raw.match(/^data:([a-zA-Z0-9/+.-]+);base64,([A-Za-z0-9+/=\s]+)$/);
-  if (match) {
-    mimeHint = match[1].toLowerCase();
-    b64 = match[2].replace(/\s+/g, '');
-  }
-  if (!WORKER_ALLOWED_MEDIA[mimeHint]) {
-    throw new Error('Chỉ hỗ trợ định dạng ảnh JPEG, PNG hoặc WebP.');
-  }
-  const binary = atob(b64);
-  if (binary.length === 0) throw new Error('Dữ liệu ảnh trống hoặc không hợp lệ.');
-  if (binary.length > WORKER_MAX_MEDIA_BYTES) {
-    throw new Error('Ảnh vượt quá giới hạn 5 MB. Vui lòng nén nhỏ ảnh trước khi tải lên.');
-  }
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  const detected = detectWorkerImageMagicMime(bytes);
-  if (!detected || !WORKER_ALLOWED_MEDIA[detected]) {
-    throw new Error('Nội dung tệp không phải ảnh JPEG/PNG/WebP hợp lệ.');
-  }
-  const meta = WORKER_ALLOWED_MEDIA[detected];
-  return { bytes, mimeType: meta.mime, ext: meta.ext };
-}
+export type { WorkerEnv } from './lib/types.ts';
 
 const SUPER_ADMIN_EMAIL = 'duyweb5@gmail.com';
 const ADMIN_EMAIL = 'lethituman2021@gmail.com';
@@ -425,104 +332,6 @@ const ALLOWED_SAMPLE_FILES = new Set([
   'IMG_9538_cadb03a1.webp',
   'IMG_9534_fd106b28.webp',
 ]);
-
-// Lazily initialized inside request handlers (Cloudflare Workers disallows crypto.getRandomValues in global scope)
-let runtimeFallbackSecret: string | null = null;
-
-function getSessionSecret(env: WorkerEnv): string {
-  const configured = env.SESSION_SECRET?.trim();
-  if (configured) return configured;
-  if (!runtimeFallbackSecret) {
-    const bytes = crypto.getRandomValues(new Uint8Array(32));
-    runtimeFallbackSecret = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  }
-  return runtimeFallbackSecret;
-}
-
-let isolateMemoryDb: DatabaseState | null = null;
-let d1Initialized = false;
-const workerRateLimiter = new SlidingWindowRateLimiter(600);
-
-const SECURITY_HEADERS: Record<string, string> = {
-  'X-Content-Type-Options': 'nosniff',
-  'X-Frame-Options': 'SAMEORIGIN',
-  'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
-  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
-  'Content-Security-Policy': [
-    "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com https://www.gstatic.com",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' data: https://fonts.gstatic.com",
-    "img-src 'self' data: blob: https: http:",
-    "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://apis.google.com",
-    "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://www.youtube.com https://www.youtube-nocookie.com https://drive.google.com",
-    "object-src 'none'",
-    "base-uri 'self'",
-    "frame-ancestors 'self'",
-  ].join('; '),
-};
-
-function isWorkerRateLimited(req: Request, key: string, maxRequests: number, windowMs: number): boolean {
-  const ip = req.headers.get('CF-Connecting-IP') || req.headers.get('X-Forwarded-For') || 'edge';
-  return workerRateLimiter.isLimited(ip, key, maxRequests, windowMs);
-}
-
-async function isWorkerRateLimitedDistributed(
-  req: Request,
-  env: WorkerEnv,
-  key: string,
-  maxRequests: number,
-  windowMs: number,
-): Promise<boolean> {
-  if (isWorkerRateLimited(req, key, maxRequests, windowMs)) {
-    return true;
-  }
-  if (!env.NHANTRI_KV) return false;
-  try {
-    const ip = (req.headers.get('CF-Connecting-IP') || req.headers.get('X-Forwarded-For') || 'edge')
-      .split(',')[0]
-      .trim()
-      .slice(0, 64);
-    const bucket = Math.floor(Date.now() / Math.max(windowMs, 60_000));
-    const kvKey = `rl:${key}:${ip}:${bucket}`;
-    const raw = await env.NHANTRI_KV.get(kvKey);
-    const count = Number(raw || 0);
-    if (count >= maxRequests) return true;
-    const ttlSeconds = Math.max(60, Math.ceil(windowMs / 1000) + 15);
-    await env.NHANTRI_KV.put(kvKey, String(count + 1), { expirationTtl: ttlSeconds });
-  } catch {
-    // Non-blocking fallback to isolate rate limiter
-  }
-  return false;
-}
-
-function verifyMutationOrigin(request: Request, pathname: string): Response | null {
-  const method = request.method.toUpperCase();
-  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) return null;
-  if (pathname === '/api/v1/payments/bank-webhook') return null;
-
-  const origin = request.headers.get('Origin');
-  if (!origin) return null;
-  try {
-    const originUrl = new URL(origin);
-    const reqUrl = new URL(request.url);
-    const host = originUrl.hostname.toLowerCase();
-    const allowed =
-      originUrl.host === reqUrl.host ||
-      host === 'daythemnhantri.com' ||
-      host === 'www.daythemnhantri.com' ||
-      host.endsWith('.workers.dev') ||
-      host === 'localhost' ||
-      host === '127.0.0.1';
-    if (!allowed) {
-      return json({ error: 'Yêu cầu thay đổi dữ liệu không đến từ tên miền hợp lệ.' }, 403);
-    }
-  } catch {
-    return json({ error: 'Header Origin không hợp lệ.' }, 403);
-  }
-  return null;
-}
 
 function getAllowedStudentIds(user: AuthUser | null): string[] {
   if (!user) return [];
@@ -596,8 +405,9 @@ function json(data: unknown, status = 200, cacheControl = 'no-store'): Response 
     'Cache-Control': cacheControl,
     ...SECURITY_HEADERS,
   };
-  if (isolateMemoryDb && typeof isolateMemoryDb.stateVersion === 'number') {
-    headers['X-State-Version'] = String(isolateMemoryDb.stateVersion);
+  const stateVer = getIsolateStateVersion();
+  if (stateVer !== null) {
+    headers['X-State-Version'] = String(stateVer);
   }
   return new Response(JSON.stringify(data), {
     status,
@@ -637,7 +447,7 @@ function sanitizePolicyPatch(current: AuthPolicy, patch: Record<string, unknown>
     allowStudentPersonalGmail: pickBool('allowStudentPersonalGmail'),
     minGradeForPersonalGmail: Math.min(12, Math.max(6, Math.round(rawMinGrade || 8))),
     requireAuthForClassroom: pickBool('requireAuthForClassroom'),
-    allowDemoPreview: pickBool('allowDemoPreview'),
+    allowDemoPreview: false,
   };
 }
 
@@ -687,367 +497,7 @@ function sanitizeEmailList(raw: unknown): string[] {
   return Array.from(new Set(cleaned)).slice(0, 5);
 }
 
-// ============================================================
-// EDGE-NATIVE STORAGE (D1 -> KV -> IN-MEMORY FALLBACK)
-// ============================================================
-
-function normalizeWorkerState(parsed: DatabaseState): DatabaseState {
-  if (parsed.productionMode !== true) {
-    parsed.productionMode = true;
-    parsed.productionActivatedAt = parsed.productionActivatedAt || new Date().toISOString();
-    parsed.authPolicy = {
-      ...DEFAULT_AUTH_POLICY,
-      ...(parsed.authPolicy || {}),
-      allowDemoPreview: false,
-    };
-  }
-  if (!Array.isArray(parsed.rooms)) {
-    parsed.rooms = structuredClone(INITIAL_DB.rooms);
-  }
-  if (!Array.isArray(parsed.teacherLeaves)) {
-    parsed.teacherLeaves = [];
-  }
-  if (!Array.isArray(parsed.families)) {
-    parsed.families = [];
-  }
-  parsed.teachers = (parsed.teachers || []).map((t) => ({
-    ...t,
-    teacherGroup:
-      t.teacherGroup ||
-      (t.subjects.some((s) => s.toLowerCase().includes('trả bài')) ? 'TUTOR_REVIEW' : 'SUBJECT'),
-    availability:
-      Array.isArray(t.availability) && t.availability.length > 0 ? t.availability : [...ALL_SHIFT_KEYS],
-  }));
-  if (!Array.isArray(parsed.socialChannels)) {
-    parsed.socialChannels = structuredClone(INITIAL_DB.socialChannels);
-  }
-  if (!Array.isArray(parsed.socialPosts)) {
-    parsed.socialPosts = [];
-  }
-  if (!parsed.notificationConfig) {
-    parsed.notificationConfig = structuredClone(INITIAL_DB.notificationConfig);
-  }
-  if (!Array.isArray(parsed.notificationPrefs)) {
-    parsed.notificationPrefs = [];
-  }
-  if (!Array.isArray(parsed.classCheckins)) {
-    parsed.classCheckins = [];
-  }
-  if (!Array.isArray(parsed.reminderDispatchLogs)) {
-    parsed.reminderDispatchLogs = [];
-  }
-  parsed.printTemplates = ensureSystemPrintTemplates(parsed.printTemplates);
-  if (!Array.isArray(parsed.archivedStudents)) parsed.archivedStudents = [];
-  if (!Array.isArray(parsed.archivedTeachers)) parsed.archivedTeachers = [];
-  if (!Array.isArray(parsed.editorialArticles)) {
-    parsed.editorialArticles = structuredClone(DEFAULT_EDITORIAL_ARTICLES);
-  }
-  parsed.reusableBlocks = ensureDefaultReusableBlocks(parsed.reusableBlocks);
-  if (!Array.isArray(parsed.promoBanners)) {
-    parsed.promoBanners = structuredClone(DEFAULT_PROMO_BANNERS);
-  }
-  parsed.levelVisibility = sanitizeLevelVisibility(parsed.levelVisibility);
-  ensureDomainCollections(parsed);
-  parsed.subjectCatalog = sanitizeSubjectCatalog(parsed.subjectCatalog, [
-    ...(parsed.teachers || []).flatMap((t) => (t.teacherGroup === 'SUBJECT' ? t.subjects || [] : [])),
-    ...(parsed.timetable || []).filter((s) => s.slotType === 'MAIN').map((s) => s.subject),
-  ]);
-  if (Array.isArray(parsed.courses)) {
-    parsed.courses = parsed.courses.map((c) => {
-      if (c.level === 'CAP_1' && !c.grades.includes('Lớp 1')) {
-        const seedCap1 = INITIAL_DB.courses.find((sc) => sc.level === 'CAP_1');
-        return {
-          ...c,
-          title: c.title.includes('Khối 3, 4, 5')
-            ? c.title.replace('Khối 3, 4, 5', 'Khối 1, 2, 3, 4, 5')
-            : c.title,
-          titleEn: c.titleEn.includes('3, 4, 5')
-            ? c.titleEn.replace('3, 4, 5', '1–5')
-            : c.titleEn,
-          grades: seedCap1?.grades || 'Lớp 1 · Lớp 2 · Lớp 3 · Lớp 4 · Lớp 5',
-        };
-      }
-      return c;
-    });
-  }
-  if (!Array.isArray(parsed.exams)) {
-    parsed.exams = [];
-  }
-  parsed.students = (parsed.students || []).map((st) => {
-    let homeroomTeacherId = st.homeroomTeacherId;
-    if (!homeroomTeacherId && st.homeroomTeacher) {
-      const key = normalizeLookupKey(st.homeroomTeacher);
-      const matchedT = (parsed.teachers || []).find(
-        (t) => normalizeLookupKey(t.shortName) === key || normalizeLookupKey(t.name) === key,
-      );
-      if (matchedT) homeroomTeacherId = matchedT.id;
-    }
-    let roomId = st.roomId;
-    if (!roomId && st.room) {
-      const key = normalizeLookupKey(st.room);
-      const matchedR = (parsed.rooms || []).find(
-        (r) => normalizeLookupKey(r.name) === key || normalizeLookupKey(r.code) === key,
-      );
-      if (matchedR) roomId = matchedR.id;
-    }
-    return {
-      ...st,
-      qrToken: st.qrToken || buildDeterministicQrToken(st.id, st.code),
-      homeroomTeacherId,
-      roomId,
-    };
-  });
-  return parsed;
-}
-
-async function loadState(env: WorkerEnv): Promise<DatabaseState> {
-  if (env.DB) {
-    try {
-      if (!d1Initialized) {
-        await env.DB.exec(
-          'CREATE TABLE IF NOT EXISTS nhantri_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1)',
-        );
-        try {
-          await env.DB.exec('ALTER TABLE nhantri_state ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
-        } catch {
-          // Column already exists
-        }
-        d1Initialized = true;
-      }
-      const row = await env.DB.prepare('SELECT value, version FROM nhantri_state WHERE key = ?')
-        .bind('main')
-        .first<{ value: string; version?: number }>();
-      if (row?.value) {
-        const parsed = normalizeWorkerState(JSON.parse(row.value) as DatabaseState);
-        parsed.stateVersion =
-          typeof row.version === 'number' && row.version >= 1
-            ? row.version
-            : typeof parsed.stateVersion === 'number' && parsed.stateVersion >= 1
-              ? parsed.stateVersion
-              : 1;
-        return parsed;
-      }
-      const fresh = normalizeWorkerState(structuredClone(INITIAL_DB));
-      fresh.stateVersion = 1;
-      await saveState(env, fresh);
-      return fresh;
-    } catch {
-      // Fallback safely to memory if D1 isn't ready
-    }
-  }
-
-  if (env.NHANTRI_KV) {
-    try {
-      const raw = await env.NHANTRI_KV.get('nhantri:state');
-      if (raw) {
-        const parsed = normalizeWorkerState(JSON.parse(raw) as DatabaseState);
-        if (typeof parsed.stateVersion !== 'number' || parsed.stateVersion < 1) parsed.stateVersion = 1;
-        return parsed;
-      }
-      const fresh = normalizeWorkerState(structuredClone(INITIAL_DB));
-      fresh.stateVersion = 1;
-      await saveState(env, fresh);
-      return fresh;
-    } catch {
-      // Fallback to memory
-    }
-  }
-
-  if (!isolateMemoryDb) {
-    isolateMemoryDb = normalizeWorkerState(structuredClone(INITIAL_DB));
-    isolateMemoryDb.stateVersion = 1;
-  }
-  return isolateMemoryDb;
-}
-
-async function saveState(
-  env: WorkerEnv,
-  state: DatabaseState,
-  expectedVersion?: number,
-): Promise<number> {
-  const currentVersion =
-    typeof state.stateVersion === 'number' && state.stateVersion >= 1 ? state.stateVersion : 1;
-
-  if (typeof expectedVersion === 'number' && Number.isFinite(expectedVersion) && expectedVersion > 0) {
-    if (expectedVersion !== currentVersion) {
-      throw new WorkerStateConflictError(currentVersion);
-    }
-  }
-
-  const nextVersion = currentVersion + 1;
-  state.stateVersion = nextVersion;
-  isolateMemoryDb = state;
-  const serialized = JSON.stringify(state);
-
-  if (env.DB) {
-    if (typeof expectedVersion === 'number' && Number.isFinite(expectedVersion) && expectedVersion > 0) {
-      const upd = await env.DB.prepare(
-        'UPDATE nhantri_state SET value = ?, version = ? WHERE key = ? AND version = ?',
-      )
-        .bind(serialized, nextVersion, 'main', expectedVersion)
-        .run();
-      if (upd?.meta && upd.meta.changes === 0) {
-        const latest = await env.DB.prepare('SELECT version FROM nhantri_state WHERE key = ?')
-          .bind('main')
-          .first<{ version?: number }>();
-        state.stateVersion = latest?.version || currentVersion;
-        throw new WorkerStateConflictError(latest?.version || currentVersion);
-      }
-    } else {
-      try {
-        await env.DB.prepare(
-          'INSERT INTO nhantri_state (key, value, version) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, version = excluded.version',
-        )
-          .bind('main', serialized, nextVersion)
-          .run();
-      } catch {
-        // ignore transient D1 write failure
-      }
-    }
-  }
-  if (env.NHANTRI_KV) {
-    try {
-      await env.NHANTRI_KV.put('nhantri:state', serialized);
-    } catch {
-      // ignore transient KV write failure
-    }
-  }
-  return nextVersion;
-}
-
-// ============================================================
-// WEB CRYPTO HMAC AUTH & PBKDF2 PASSCODE HASHING
-// ============================================================
-
-function toBase64Url(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-}
-
-function fromBase64Url(input: string): Uint8Array<ArrayBuffer> {
-  const padded = input.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((input.length + 3) % 4);
-  const binary = atob(padded);
-  const buffer = new ArrayBuffer(binary.length);
-  const bytes = new Uint8Array(buffer);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
-function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a[i] ^ b[i];
-  }
-  return diff === 0;
-}
-
-async function timingSafeStringEqual(a: string, b: string): Promise<boolean> {
-  const enc = new TextEncoder();
-  const [ha, hb] = await Promise.all([
-    crypto.subtle.digest('SHA-256', enc.encode(a)),
-    crypto.subtle.digest('SHA-256', enc.encode(b)),
-  ]);
-  return timingSafeEqual(new Uint8Array(ha), new Uint8Array(hb));
-}
-
-async function hmacSign(payload: string, secret: string): Promise<string> {
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    'raw',
-    enc.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(payload));
-  return toBase64Url(new Uint8Array(sig));
-}
-
-async function signToken(user: AuthUser, env: WorkerEnv): Promise<string> {
-  const secret = getSessionSecret(env);
-  const payload = toBase64Url(
-    new TextEncoder().encode(JSON.stringify({ ...user, exp: Date.now() + 1000 * 60 * 60 * 12 })),
-  );
-  const sig = await hmacSign(payload, secret);
-  return `${payload}.${sig}`;
-}
-
-async function verifyToken(token: string, env: WorkerEnv): Promise<AuthUser | null> {
-  try {
-    const [payload, sig] = token.split('.');
-    if (!payload || !sig) return null;
-    const secret = getSessionSecret(env);
-    const expected = await hmacSign(payload, secret);
-    if (!timingSafeEqual(new TextEncoder().encode(sig), new TextEncoder().encode(expected))) {
-      return null;
-    }
-    const decoded = JSON.parse(new TextDecoder().decode(fromBase64Url(payload)));
-    if (typeof decoded.exp !== 'number' || decoded.exp < Date.now()) return null;
-    return {
-      id: decoded.id,
-      name: decoded.name,
-      email: decoded.email,
-      photoURL: decoded.photoURL,
-      role: decoded.role,
-      linkedStudentId: decoded.linkedStudentId,
-      linkedStudentIds: Array.isArray(decoded.linkedStudentIds) ? decoded.linkedStudentIds : undefined,
-      linkedTeacherId: decoded.linkedTeacherId,
-      authProvider: decoded.authProvider,
-      loginChannel: decoded.loginChannel,
-    };
-  } catch {
-    return null;
-  }
-}
-
-async function hashPasscode(password: string): Promise<string> {
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const keyMaterial = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(password),
-    'PBKDF2',
-    false,
-    ['deriveBits'],
-  );
-  const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
-    keyMaterial,
-    256,
-  );
-  return `pbkdf2:${toBase64Url(salt)}:${toBase64Url(new Uint8Array(bits))}`;
-}
-
-async function verifyPasscode(password: string, stored: string): Promise<boolean> {
-  const parts = stored.split(':');
-  if (parts.length !== 3 || parts[0] !== 'pbkdf2') return false;
-  const salt = fromBase64Url(parts[1]);
-  const expected = fromBase64Url(parts[2]);
-  const keyMaterial = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(password),
-    'PBKDF2',
-    false,
-    ['deriveBits'],
-  );
-  const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
-    keyMaterial,
-    256,
-  );
-  return timingSafeEqual(new Uint8Array(bits), expected);
-}
-
-async function getRequestUser(req: Request, env: WorkerEnv): Promise<AuthUser | null> {
-  const header = req.headers.get('Authorization') || '';
-  if (!header.startsWith('Bearer ')) return null;
-  return verifyToken(header.slice(7).trim(), env);
-}
+// Storage (D1 + KV) and Web Crypto HMAC/PBKDF2 helpers are modularized in ./lib/storage.ts & ./lib/security.ts
 
 // ============================================================
 // GEMINI AI HELPERS (CLOUDFLARE EDGE COMPATIBLE)
@@ -1098,14 +548,22 @@ async function loadSafeSampleBase64(
 export async function handleApiRequest(
   request: Request,
   env: WorkerEnv,
-  ctx?: { waitUntil(promise: Promise<unknown>): void },
+  ctx?: WorkerExecutionContext,
 ): Promise<Response> {
   const url = new URL(request.url);
   const pathname = url.pathname;
   const method = request.method.toUpperCase();
 
-  const originDenied = verifyMutationOrigin(request, pathname);
+  const originDenied = verifyMutationOrigin(request, pathname, (data, status) => json(data, status));
   if (originDenied) return originDenied;
+
+  const sizeDenied = enforceBodySizeLimit(request, pathname, (data, status) => json(data, status));
+  if (sizeDenied) return sizeDenied;
+
+  // Per-request closures binding Cloudflare ExecutionContext (ctx.waitUntil) safely without shared globals
+  const loadState = (e: WorkerEnv) => loadStateFromEdge(e, ctx);
+  const saveState = (e: WorkerEnv, s: DatabaseState, expectedVersion?: number) =>
+    saveStateToEdge(e, s, expectedVersion, ctx);
 
   if (pathname.startsWith('/api/v1/ai/') && method === 'POST') {
     if (await isWorkerRateLimitedDistributed(request, env, 'ai-edge', 30, 5 * 60_000)) {
@@ -1143,8 +601,34 @@ export async function handleApiRequest(
     }
   };
 
-  // 1. BOOTSTRAP (STRICTLY PUBLIC — NO TIMETABLE OR TEACHER PII)
+  // 1. BOOTSTRAP (STRICTLY PUBLIC — KV EDGE CACHED + ETAG 304)
   if (method === 'GET' && pathname === '/api/v1/bootstrap') {
+    const cached = await getKvBootstrapCache(env);
+    if (cached) {
+      const etag = `W/"v${cached.version}"`;
+      if (request.headers.get('If-None-Match') === etag) {
+        return new Response(null, {
+          status: 304,
+          headers: {
+            ETag: etag,
+            'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
+            'X-Edge-Cache': 'KV-HIT',
+            ...SECURITY_HEADERS,
+          },
+        });
+      }
+      return new Response(cached.payload, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
+          ETag: etag,
+          'X-State-Version': String(cached.version),
+          'X-Edge-Cache': 'KV-HIT',
+          ...SECURITY_HEADERS,
+        },
+      });
+    }
     const db = await loadState(env);
     const levelVis = sanitizeLevelVisibility(db.levelVisibility);
     const hasEnvPass = Boolean(env.ADMIN_PASSCODE && env.ADMIN_PASSCODE.trim());
@@ -1170,7 +654,7 @@ export async function handleApiRequest(
             ov.campus1 || 'Cơ sở 1: 35 Lý Thường Kiệt, TP. Long Xuyên, Tỉnh An Giang',
             ov.campus2 || 'Cơ sở 2: Trung Tâm Nhân Trí 2 — TP. Long Xuyên, Tỉnh An Giang',
           ];
-    return json({
+    const bootstrapPayload = {
       center: {
         name: ov.centerName || 'TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ',
         shortName: ov.shortName || 'Nhân Trí',
@@ -1238,20 +722,47 @@ export async function handleApiRequest(
       schools: sanitizeSchoolCatalog(db.schools),
       communityPosts: projectPublicCommunityPosts(db),
       teacherResources: (db.teacherResources || []).filter((r) => r.status === 'PUBLISHED').slice(0, 60),
-      productionMode: db.productionMode !== false,
-    }, 200, 'no-store');
+      productionMode: true,
+    };
+    const serializedBootstrap = JSON.stringify(bootstrapPayload);
+    const ver = db.stateVersion || 1;
+    const etag = `W/"v${ver}"`;
+    if (ctx?.waitUntil) {
+      ctx.waitUntil(setKvBootstrapCache(env, ver, serializedBootstrap));
+    } else {
+      await setKvBootstrapCache(env, ver, serializedBootstrap);
+    }
+    return new Response(serializedBootstrap, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
+        ETag: etag,
+        'X-State-Version': String(ver),
+        'X-Edge-Cache': 'D1-FILL',
+        ...SECURITY_HEADERS,
+      },
+    });
   }
 
   // 2. AUTH ROUTES
+  if (method === 'POST' && pathname === '/api/v1/auth/logout') {
+    const header = request.headers.get('Authorization') || '';
+    if (header.startsWith('Bearer ')) {
+      await revokeToken(header.slice(7).trim(), env);
+    }
+    return json({ ok: true, revoked: true });
+  }
+
   if (method === 'POST' && pathname === '/api/v1/auth/role-session') {
-    if (isWorkerRateLimited(request, 'role-session', 10, 5 * 60_000)) {
+    if (await isWorkerRateLimitedDistributed(request, env, 'role-session', 10, 5 * 60_000)) {
       return json({ error: 'Bạn đã thử xác thực quá nhiều lần. Vui lòng thử lại sau 5 phút.' }, 429);
     }
     const db = await loadState(env);
     const policy = getPolicy(db);
-    if (env.ALLOW_DEMO_LOGIN === 'false' || !policy.allowDemoPreview) {
+    if (db.productionMode !== false || env.ALLOW_DEMO_LOGIN === 'false' || !policy.allowDemoPreview) {
       return json(
-        { error: 'Chế độ xem thử nhanh hiện đang tắt theo Chính sách Định danh. Vui lòng đăng nhập bằng SĐT / Mã HS hoặc Gmail.' },
+        { error: 'Hệ thống đang vận hành chính thức trên Cloudflare (đã tắt hoàn toàn chế độ Demo/Mockdata). Vui lòng đăng nhập bằng Gmail, SĐT/PIN Phụ huynh hoặc Mã Học sinh.' },
         403,
       );
     }
@@ -5080,74 +4591,65 @@ export async function handleApiRequest(
   if (method === 'POST' && pathname === '/api/v1/media/upload') {
     const denied = requireRole(['MANAGER', 'TEACHER']);
     if (denied) return denied;
-    if (isWorkerRateLimited(request, 'media-upload', 30, 5 * 60_000)) {
-      return json({ error: 'Bạn tải ảnh quá nhanh. Vui lòng thử lại sau vài phút.' }, 429);
+    if (await isWorkerRateLimitedDistributed(request, env, 'media-upload', 30, 5 * 60_000)) {
+      return json({ error: 'Bạn tải tệp quá nhanh. Vui lòng thử lại sau vài phút.' }, 429);
     }
-    if (!env.MEDIA_BUCKET) {
-      return json({ error: 'Kho lưu trữ ảnh Cloudflare R2 (MEDIA_BUCKET) chưa được cấu hình.' }, 503);
-    }
-    const b = await readJson<{ imageBase64?: string; mimeType?: string }>();
+    const b = await readJson<{ imageBase64?: string; fileBase64?: string; mimeType?: string; originalName?: string }>();
     try {
-      const decoded = decodeBase64ToBytes(b.imageBase64 || '', b.mimeType);
-      const now = new Date();
-      const year = String(now.getUTCFullYear());
-      const month = String(now.getUTCMonth() + 1).padStart(2, '0');
-      const fileId = crypto.randomUUID().replace(/-/g, '');
-      const fileName = `${fileId}.${decoded.ext}`;
-      const key = `uploads/${year}/${month}/${fileName}`;
-      await env.MEDIA_BUCKET.put(key, decoded.bytes, {
-        httpMetadata: {
-          contentType: decoded.mimeType,
-          cacheControl: 'public, max-age=31536000, immutable',
-        },
+      const uploaded = await uploadMediaToR2(env, {
+        dataUrlOrBase64: b.imageBase64 || b.fileBase64 || '',
+        mimeType: b.mimeType,
+        uploadedBy: user!.email,
+        originalName: b.originalName,
       });
       const db = await loadState(env);
       appendAuditLog(db, {
         actorEmail: user!.email,
         actorRole: user!.role,
         action: 'MEDIA_UPLOADED',
-        targetLabel: key,
-        detail: `Tải ảnh ${decoded.mimeType} (${Math.round(decoded.bytes.length / 1024)} KB) lên Cloudflare R2.`,
+        targetLabel: uploaded.key,
+        detail: `Tải tệp ${uploaded.mimeType} (${Math.round(uploaded.sizeBytes / 1024)} KB) lên kho ${uploaded.storage}.`,
       });
       await saveState(env, db);
-      return json(
-        {
-          url: `/api/v1/media/${year}/${month}/${fileName}`,
-          key,
-          mimeType: decoded.mimeType,
-          sizeBytes: decoded.bytes.length,
-          storage: 'R2',
-        },
-        201,
-      );
+      return json(uploaded, 201);
     } catch (err) {
-      return json({ error: err instanceof Error ? err.message : 'Không thể lưu ảnh tải lên.' }, 400);
+      return json({ error: err instanceof Error ? err.message : 'Không thể lưu tệp tải lên.' }, 400);
     }
   }
 
-  const mediaGetMatch = pathname.match(/^\/api\/v1\/media\/(\d{4})\/(\d{2})\/([a-zA-Z0-9_-]{8,64}\.(?:jpg|png|webp))$/);
-  if (method === 'GET' && mediaGetMatch) {
-    if (!env.MEDIA_BUCKET) {
-      return json({ error: 'Không tìm thấy tệp ảnh.' }, 404);
-    }
-    const key = `uploads/${mediaGetMatch[1]}/${mediaGetMatch[2]}/${mediaGetMatch[3]}`;
-    const obj = await env.MEDIA_BUCKET.get(key);
-    if (!obj || !obj.body) {
-      return json({ error: 'Không tìm thấy tệp ảnh.' }, 404);
-    }
-    const ext = mediaGetMatch[3].split('.').pop()?.toLowerCase();
-    const contentType =
-      obj.httpMetadata?.contentType ||
-      (ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg');
-    return new Response(obj.body, {
-      status: 200,
-      headers: {
-        ...SECURITY_HEADERS,
-        'Content-Type': contentType,
-        'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': 'public, max-age=31536000, immutable',
-      },
+  if (method === 'GET' && pathname === '/api/v1/media/list') {
+    const denied = requireRole(['MANAGER', 'TEACHER']);
+    if (denied) return denied;
+    const limit = Math.min(250, Math.max(1, Number(url.searchParams.get('limit') || 120)));
+    const items = await listR2Media(env, limit);
+    const totalBytes = items.reduce((acc, it) => acc + it.sizeBytes, 0);
+    return json({
+      storage: env.MEDIA_BUCKET ? 'R2' : 'NONE',
+      items,
+      totalCount: items.length,
+      totalBytes,
     });
+  }
+
+  const mediaMatch = pathname.match(/^\/api\/v1\/media\/(\d{4})\/(\d{2})\/([a-zA-Z0-9_-]{8,64}\.(?:jpg|png|webp|pdf))$/);
+  if (method === 'GET' && mediaMatch) {
+    return serveMediaFromR2(request, env, mediaMatch[1], mediaMatch[2], mediaMatch[3]);
+  }
+  if (method === 'DELETE' && mediaMatch) {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const deleted = await deleteR2Media(env, mediaMatch[1], mediaMatch[2], mediaMatch[3]);
+    if (!deleted) return json({ error: 'Không tìm thấy tệp hoặc R2 chưa được gắn.' }, 404);
+    const db = await loadState(env);
+    appendAuditLog(db, {
+      actorEmail: user!.email,
+      actorRole: user!.role,
+      action: 'MEDIA_DELETED',
+      targetLabel: `uploads/${mediaMatch[1]}/${mediaMatch[2]}/${mediaMatch[3]}`,
+      detail: 'Xóa tệp khỏi kho lưu trữ Cloudflare R2.',
+    });
+    await saveState(env, db);
+    return json({ ok: true, deleted: true });
   }
 
   if (method === 'POST' && pathname === '/api/v1/timetable/smart-sync') {
@@ -5827,6 +5329,7 @@ export async function handleApiRequest(
     if (denied) return denied;
     const db = await loadState(env);
     let d1GdptSummariesCount = 0;
+    let d1RelationalCounts = null;
     if (env.DB) {
       try {
         const row = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM subject_summaries').first<{ cnt: number }>();
@@ -5834,7 +5337,18 @@ export async function handleApiRequest(
       } catch {
         d1GdptSummariesCount = 0;
       }
+      d1RelationalCounts = await getD1RelationalCounts(env.DB);
     }
+    let r2MediaCount = 0;
+    if (env.MEDIA_BUCKET) {
+      try {
+        const items = await listR2Media(env, 250);
+        r2MediaCount = items.length;
+      } catch {
+        r2MediaCount = 0;
+      }
+    }
+    const kvCacheReady = Boolean(await getKvBootstrapCache(env));
     const geminiKey = (env.GEMINI_API_KEY || '').trim();
     return json({
       runtime: 'CLOUDFLARE_WORKERS',
@@ -5843,8 +5357,11 @@ export async function handleApiRequest(
         d1Bound: Boolean(env.DB),
         d1GdptSummariesCount,
         r2Bound: Boolean(env.MEDIA_BUCKET),
+        r2MediaCount,
         kvBound: Boolean(env.NHANTRI_KV),
+        kvCacheReady,
         localUploadsCount: 0,
+        d1RelationalCounts,
       },
       counts: {
         students: db.students.length,
@@ -5862,8 +5379,33 @@ export async function handleApiRequest(
         bankWebhookConfigured: Boolean(env.BANK_WEBHOOK_SECRET?.trim()),
         productionMode: Boolean(db.productionMode),
         firestoreDecoupled: true,
+        tokenRevocationEnabled: true,
       },
       timestamp: new Date().toISOString(),
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/system/d1-sync-relational') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    if (!env.DB) {
+      return json({ error: 'Cloudflare D1 binding (DB) chưa được gắn trong môi trường này.' }, 503);
+    }
+    const counts = await syncRelationalD1Tables(env.DB, db);
+    appendAuditLog(db, {
+      actorEmail: user!.email,
+      actorRole: user!.role,
+      action: 'D1_RELATIONAL_SYNC',
+      targetLabel: 'nhantri-db',
+      detail: `Đồng bộ 7 bảng SQL D1 (${counts.students} HS, ${counts.teachers} GV, ${counts.timetableSlots} TKB, ${counts.scoreRecords} điểm, ${counts.tuitionRecords} học phí).`,
+    });
+    await saveState(env, db);
+    return json({
+      ok: true,
+      syncedToD1: true,
+      message: 'Đã đồng bộ toàn bộ dữ liệu hoạt động sang 7 bảng SQL của Cloudflare D1 thành công.',
+      counts,
     });
   }
 
@@ -7638,7 +7180,7 @@ export default {
     return new Response('Static assets binding (ASSETS) not configured.', { status: 404 });
   },
   async scheduled(_controller: unknown, env: WorkerEnv): Promise<void> {
-    const db = await loadState(env);
+    const db = await loadStateFromEdge(env);
     await dispatchUpcomingReminders(db, { triggeredBy: 'CRON' });
 
     // Nightly/Daily automatic SHA-256 snapshot backup to Cloudflare R2 (keep 30 days)
@@ -7665,6 +7207,6 @@ export default {
       }
     }
 
-    await saveState(env, db);
+    await saveStateToEdge(env, db);
   },
 };

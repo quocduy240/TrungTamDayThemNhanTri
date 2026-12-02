@@ -11,6 +11,8 @@ import {
   StateConflictError,
   saveLocalMediaImage,
   readLocalMediaImage,
+  listLocalMediaImages,
+  deleteLocalMediaImage,
   countLocalMediaImages,
 } from './server/db.ts';
 import { queryGdptGradebook } from './src/lib/gdptD1Repository.ts';
@@ -22,6 +24,7 @@ import {
   hashPassword,
   isBootstrappedAdminEmail,
   requireAuth,
+  revokeSessionToken,
   signSessionToken,
   SUPER_ADMIN_EMAIL,
   timingSafeStringEqual,
@@ -408,7 +411,7 @@ function sanitizePolicyPatch(current: AuthPolicy, patch: Record<string, unknown>
     allowStudentPersonalGmail: pickBool('allowStudentPersonalGmail'),
     minGradeForPersonalGmail: Math.min(12, Math.max(6, Math.round(rawMinGrade || 8))),
     requireAuthForClassroom: pickBool('requireAuthForClassroom'),
-    allowDemoPreview: pickBool('allowDemoPreview'),
+    allowDemoPreview: false,
   };
 }
 
@@ -552,6 +555,14 @@ app.get('/api/v1/bootstrap', (_req, res) => {
 // AUTHENTICATION & RBAC ROUTES
 // ============================================================
 
+app.post('/api/v1/auth/logout', (req, res) => {
+  const header = req.headers.authorization || '';
+  if (header.startsWith('Bearer ')) {
+    revokeSessionToken(header.slice(7).trim());
+  }
+  res.json({ ok: true, revoked: true });
+});
+
 app.post('/api/v1/auth/role-session', (req, res) => {
   const clientIp = req.ip || 'local';
   if (isRateLimited(clientIp, 'role-session', 10, 5 * 60_000)) {
@@ -560,9 +571,9 @@ app.post('/api/v1/auth/role-session', (req, res) => {
   }
   const db = loadDb();
   const policy = getPolicy(db);
-  if (process.env.ALLOW_DEMO_LOGIN === 'false' || !policy.allowDemoPreview) {
+  if (db.productionMode !== false || process.env.ALLOW_DEMO_LOGIN === 'false' || !policy.allowDemoPreview) {
     res.status(403).json({
-      error: 'Chế độ xem thử nhanh hiện đang tắt theo Chính sách Định danh. Vui lòng đăng nhập bằng SĐT / Mã HS hoặc Gmail.',
+      error: 'Hệ thống đang vận hành chính thức (đã tắt hoàn toàn chế độ Demo/Mockdata). Vui lòng đăng nhập bằng Gmail, SĐT/PIN Phụ huynh hoặc Mã Học sinh.',
     });
     return;
   }
@@ -4851,16 +4862,56 @@ app.post('/api/v1/media/upload', requireAuth(['MANAGER', 'TEACHER']), (req: Auth
   }
 });
 
+app.get('/api/v1/media/list', requireAuth(['MANAGER', 'TEACHER']), (req, res) => {
+  const limit = Math.min(250, Math.max(1, Number(req.query.limit || 120)));
+  const items = listLocalMediaImages(limit);
+  const totalBytes = items.reduce((acc, it) => acc + it.sizeBytes, 0);
+  res.json({
+    storage: 'LOCAL',
+    items,
+    totalCount: items.length,
+    totalBytes,
+  });
+});
+
 app.get('/api/v1/media/:year/:month/:file', (req, res) => {
   const found = readLocalMediaImage(req.params.year, req.params.month, req.params.file);
   if (!found) {
-    res.status(404).json({ error: 'Không tìm thấy tệp ảnh.' });
+    res.status(404).json({ error: 'Không tìm thấy tệp media.' });
+    return;
+  }
+  if (req.headers['if-none-match'] === found.etag) {
+    res.setHeader('ETag', found.etag);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.status(304).end();
     return;
   }
   res.setHeader('Content-Type', found.mimeType);
+  res.setHeader('ETag', found.etag);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  if (found.mimeType === 'application/pdf') {
+    res.setHeader('Content-Disposition', `inline; filename="${req.params.file}"`);
+  }
   res.send(found.buffer);
+});
+
+app.delete('/api/v1/media/:year/:month/:file', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const deleted = deleteLocalMediaImage(req.params.year, req.params.month, req.params.file);
+  if (!deleted) {
+    res.status(404).json({ error: 'Không tìm thấy tệp để xóa.' });
+    return;
+  }
+  const db = loadDb();
+  appendAuditLog(db, {
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'MEDIA_DELETED',
+    targetLabel: `uploads/${req.params.year}/${req.params.month}/${req.params.file}`,
+    detail: 'Xóa tệp khỏi kho lưu trữ media.',
+  });
+  saveDb(db);
+  res.json({ ok: true, deleted: true });
 });
 
 app.post('/api/v1/timetable/smart-sync', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
@@ -5586,6 +5637,7 @@ app.patch('/api/v1/rbac/users/:uid', requireAuth(['ADMIN']), (req: AuthedRequest
 app.get('/api/v1/system/diagnostics', requireAuth(['ADMIN']), (_req, res) => {
   const db = loadDb();
   const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const localUploadsCount = countLocalMediaImages();
   res.json({
     runtime: 'NODE_EXPRESS',
     stateVersion: db.stateVersion || 1,
@@ -5593,8 +5645,11 @@ app.get('/api/v1/system/diagnostics', requireAuth(['ADMIN']), (_req, res) => {
       d1Bound: false,
       d1GdptSummariesCount: 0,
       r2Bound: false,
+      r2MediaCount: 0,
       kvBound: false,
-      localUploadsCount: countLocalMediaImages(),
+      kvCacheReady: false,
+      localUploadsCount,
+      d1RelationalCounts: null,
     },
     counts: {
       students: db.students.length,
@@ -5612,8 +5667,28 @@ app.get('/api/v1/system/diagnostics', requireAuth(['ADMIN']), (_req, res) => {
       bankWebhookConfigured: Boolean(process.env.BANK_WEBHOOK_SECRET?.trim()),
       productionMode: Boolean(db.productionMode),
       firestoreDecoupled: true,
+      tokenRevocationEnabled: true,
     },
     timestamp: new Date().toISOString(),
+  });
+});
+
+app.post('/api/v1/system/d1-sync-relational', requireAuth(['ADMIN']), (_req, res) => {
+  const db = loadDb();
+  res.json({
+    ok: true,
+    syncedToD1: false,
+    message: 'Đang chạy trên Node Express cục bộ. Khi triển khai trên Cloudflare Workers, thao tác này đồng bộ trực tiếp toàn bộ bản ghi vào 7 bảng SQL của Cloudflare D1.',
+    counts: {
+      teachers: db.teachers.length,
+      students: db.students.length,
+      timetableSlots: db.timetable.length,
+      scoreRecords: db.scores.length,
+      attendanceRecords: db.attendance.length,
+      tuitionRecords: db.tuition.length,
+      feedbackTickets: (db.tickets || []).length,
+      syncedAt: new Date().toISOString(),
+    },
   });
 });
 

@@ -26,11 +26,13 @@ const DB_FILE = path.join(DATA_DIR, 'nhantri-db.json');
 const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
 
 export const MAX_MEDIA_UPLOAD_BYTES = 5 * 1024 * 1024;
-const ALLOWED_MEDIA_EXT: Record<string, { ext: 'jpg' | 'png' | 'webp'; mime: string }> = {
-  'image/jpeg': { ext: 'jpg', mime: 'image/jpeg' },
-  'image/jpg': { ext: 'jpg', mime: 'image/jpeg' },
-  'image/png': { ext: 'png', mime: 'image/png' },
-  'image/webp': { ext: 'webp', mime: 'image/webp' },
+export const MAX_PDF_UPLOAD_BYTES = 8 * 1024 * 1024;
+const ALLOWED_MEDIA_EXT: Record<string, { ext: 'jpg' | 'png' | 'webp' | 'pdf'; mime: string; maxBytes: number }> = {
+  'image/jpeg': { ext: 'jpg', mime: 'image/jpeg', maxBytes: MAX_MEDIA_UPLOAD_BYTES },
+  'image/jpg': { ext: 'jpg', mime: 'image/jpeg', maxBytes: MAX_MEDIA_UPLOAD_BYTES },
+  'image/png': { ext: 'png', mime: 'image/png', maxBytes: MAX_MEDIA_UPLOAD_BYTES },
+  'image/webp': { ext: 'webp', mime: 'image/webp', maxBytes: MAX_MEDIA_UPLOAD_BYTES },
+  'application/pdf': { ext: 'pdf', mime: 'application/pdf', maxBytes: MAX_PDF_UPLOAD_BYTES },
 };
 
 export class StateConflictError extends Error {
@@ -56,16 +58,13 @@ function ensureDataDir(): void {
 }
 
 function normalizeDbState(parsed: DatabaseState): DatabaseState {
-  const isLegacyUnmigrated = parsed.productionMode !== true;
-  if (isLegacyUnmigrated) {
-    parsed.productionMode = true;
-    parsed.productionActivatedAt = parsed.productionActivatedAt || new Date().toISOString();
-    parsed.authPolicy = {
-      ...DEFAULT_AUTH_POLICY,
-      ...(parsed.authPolicy || {}),
-      allowDemoPreview: false,
-    };
-  }
+  parsed.productionMode = true;
+  parsed.productionActivatedAt = parsed.productionActivatedAt || new Date().toISOString();
+  parsed.authPolicy = {
+    ...DEFAULT_AUTH_POLICY,
+    ...(parsed.authPolicy || {}),
+    allowDemoPreview: false,
+  };
   if (!Array.isArray(parsed.rooms)) {
     parsed.rooms = structuredClone(INITIAL_DB.rooms);
   }
@@ -112,11 +111,11 @@ function normalizeDbState(parsed: DatabaseState): DatabaseState {
   if (!Array.isArray(parsed.archivedTeachers)) {
     parsed.archivedTeachers = [];
   }
-  if (!Array.isArray(parsed.editorialArticles)) {
+  if (typeof parsed.editorialArticles === 'undefined' || !Array.isArray(parsed.editorialArticles)) {
     parsed.editorialArticles = structuredClone(DEFAULT_EDITORIAL_ARTICLES);
   }
   parsed.reusableBlocks = ensureDefaultReusableBlocks(parsed.reusableBlocks);
-  if (!Array.isArray(parsed.promoBanners)) {
+  if (typeof parsed.promoBanners === 'undefined' || !Array.isArray(parsed.promoBanners)) {
     parsed.promoBanners = structuredClone(DEFAULT_PROMO_BANNERS);
   }
   if (!Array.isArray(parsed.timetableSpecialBlocks)) {
@@ -254,7 +253,7 @@ export function saveDb(state: DatabaseState, expectedVersion?: number): number {
   return state.stateVersion;
 }
 
-function detectImageMagicMime(buf: Buffer): 'image/jpeg' | 'image/png' | 'image/webp' | null {
+function detectImageMagicMime(buf: Buffer): 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf' | null {
   if (buf.length < 12) return null;
   if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
   if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
@@ -270,13 +269,22 @@ function detectImageMagicMime(buf: Buffer): 'image/jpeg' | 'image/png' | 'image/
   ) {
     return 'image/webp';
   }
+  if (
+    buf[0] === 0x25 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x44 &&
+    buf[3] === 0x46 &&
+    buf[4] === 0x2d
+  ) {
+    return 'application/pdf';
+  }
   return null;
 }
 
 export function saveLocalMediaImage(dataUrlOrBase64: string, declaredMime?: string): MediaUploadResult {
   const raw = String(dataUrlOrBase64 || '').trim();
   if (!raw) {
-    throw new Error('Không có dữ liệu ảnh hợp lệ để tải lên.');
+    throw new Error('Không có dữ liệu tệp hợp lệ để tải lên.');
   }
 
   let mimeHint = String(declaredMime || '').trim().toLowerCase();
@@ -289,20 +297,21 @@ export function saveLocalMediaImage(dataUrlOrBase64: string, declaredMime?: stri
 
   const allowedMeta = ALLOWED_MEDIA_EXT[mimeHint];
   if (!allowedMeta) {
-    throw new Error('Chỉ hỗ trợ định dạng ảnh JPEG, PNG hoặc WebP.');
+    throw new Error('Chỉ hỗ trợ định dạng ảnh JPEG, PNG, WebP hoặc tài liệu PDF.');
   }
 
   const buf = Buffer.from(base64Payload, 'base64');
   if (buf.length === 0) {
-    throw new Error('Dữ liệu ảnh trống hoặc mã hóa base64 không hợp lệ.');
+    throw new Error('Dữ liệu tệp trống hoặc mã hóa base64 không hợp lệ.');
   }
-  if (buf.length > MAX_MEDIA_UPLOAD_BYTES) {
-    throw new Error('Ảnh vượt quá giới hạn 5 MB. Vui lòng nén nhỏ ảnh trước khi tải lên.');
+  if (buf.length > allowedMeta.maxBytes) {
+    const mb = Math.round(allowedMeta.maxBytes / (1024 * 1024));
+    throw new Error(`Tệp vượt quá giới hạn ${mb} MB. Vui lòng nén nhỏ tệp trước khi tải lên.`);
   }
 
   const detectedMime = detectImageMagicMime(buf);
   if (!detectedMime || !ALLOWED_MEDIA_EXT[detectedMime]) {
-    throw new Error('Nội dung tệp không phải ảnh JPEG/PNG/WebP hợp lệ.');
+    throw new Error('Nội dung tệp không phải ảnh JPEG/PNG/WebP hoặc PDF hợp lệ.');
   }
 
   const finalMeta = ALLOWED_MEDIA_EXT[detectedMime];
@@ -334,23 +343,44 @@ export function readLocalMediaImage(
   year: string,
   month: string,
   fileName: string,
-): { buffer: Buffer; mimeType: string } | null {
+): { buffer: Buffer; mimeType: string; etag: string } | null {
   if (!/^\d{4}$/.test(year) || !/^\d{2}$/.test(month)) return null;
-  if (!/^[a-zA-Z0-9_-]{8,64}\.(?:jpg|png|webp)$/.test(fileName)) return null;
+  if (!/^[a-zA-Z0-9_-]{8,64}\.(?:jpg|png|webp|pdf)$/.test(fileName)) return null;
 
   const targetFile = path.resolve(UPLOADS_DIR, year, month, fileName);
   if (!targetFile.startsWith(UPLOADS_DIR + path.sep)) return null;
   if (!fs.existsSync(targetFile)) return null;
 
+  const stat = fs.statSync(targetFile);
   const buffer = fs.readFileSync(targetFile);
   const ext = fileName.split('.').pop()?.toLowerCase();
-  const mimeType = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
-  return { buffer, mimeType };
+  const mimeType =
+    ext === 'png'
+      ? 'image/png'
+      : ext === 'webp'
+        ? 'image/webp'
+        : ext === 'pdf'
+          ? 'application/pdf'
+          : 'image/jpeg';
+  const etag = `"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+  return { buffer, mimeType, etag };
 }
 
-export function countLocalMediaImages(): number {
-  if (!fs.existsSync(UPLOADS_DIR)) return 0;
-  let total = 0;
+export interface LocalMediaVaultItem {
+  key: string;
+  url: string;
+  fileName: string;
+  year: string;
+  month: string;
+  sizeBytes: number;
+  mimeType: string;
+  uploadedAt: string;
+  storage: 'LOCAL';
+}
+
+export function listLocalMediaImages(limit = 120): LocalMediaVaultItem[] {
+  if (!fs.existsSync(UPLOADS_DIR)) return [];
+  const items: LocalMediaVaultItem[] = [];
   try {
     for (const yearEntry of fs.readdirSync(UPLOADS_DIR, { withFileTypes: true })) {
       if (!yearEntry.isDirectory() || !/^\d{4}$/.test(yearEntry.name)) continue;
@@ -359,16 +389,51 @@ export function countLocalMediaImages(): number {
         if (!monthEntry.isDirectory() || !/^\d{2}$/.test(monthEntry.name)) continue;
         const monthDir = path.resolve(yearDir, monthEntry.name);
         for (const fileEntry of fs.readdirSync(monthDir, { withFileTypes: true })) {
-          if (fileEntry.isFile() && /\.(?:jpg|png|webp)$/i.test(fileEntry.name)) {
-            total += 1;
-          }
+          if (!fileEntry.isFile() || !/\.(?:jpg|png|webp|pdf)$/i.test(fileEntry.name)) continue;
+          const filePath = path.resolve(monthDir, fileEntry.name);
+          const stat = fs.statSync(filePath);
+          const ext = fileEntry.name.split('.').pop()?.toLowerCase();
+          const mimeType =
+            ext === 'png'
+              ? 'image/png'
+              : ext === 'webp'
+                ? 'image/webp'
+                : ext === 'pdf'
+                  ? 'application/pdf'
+                  : 'image/jpeg';
+          items.push({
+            key: `uploads/${yearEntry.name}/${monthEntry.name}/${fileEntry.name}`,
+            url: `/api/v1/media/${yearEntry.name}/${monthEntry.name}/${fileEntry.name}`,
+            fileName: fileEntry.name,
+            year: yearEntry.name,
+            month: monthEntry.name,
+            sizeBytes: stat.size,
+            mimeType,
+            uploadedAt: stat.mtime.toISOString(),
+            storage: 'LOCAL',
+          });
         }
       }
     }
   } catch {
-    return total;
+    return items;
   }
-  return total;
+  items.sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
+  return items.slice(0, Math.min(250, Math.max(1, limit)));
+}
+
+export function deleteLocalMediaImage(year: string, month: string, fileName: string): boolean {
+  if (!/^\d{4}$/.test(year) || !/^\d{2}$/.test(month)) return false;
+  if (!/^[a-zA-Z0-9_-]{8,64}\.(?:jpg|png|webp|pdf)$/.test(fileName)) return false;
+  const targetFile = path.resolve(UPLOADS_DIR, year, month, fileName);
+  if (!targetFile.startsWith(UPLOADS_DIR + path.sep)) return false;
+  if (!fs.existsSync(targetFile)) return false;
+  fs.unlinkSync(targetFile);
+  return true;
+}
+
+export function countLocalMediaImages(): number {
+  return listLocalMediaImages(500).length;
 }
 
 export { CLOUDFLARE_D1_SCHEMA_SQL } from './schemaSql.ts';

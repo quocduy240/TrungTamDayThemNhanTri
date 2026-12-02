@@ -16,6 +16,7 @@ import {
   MessageSquare,
   Pencil,
   Plus,
+  Search,
   Settings,
   ShieldCheck,
   Tv,
@@ -41,6 +42,7 @@ import {
   type WorkspacePayload,
 } from '../lib/api';
 import { BrandLogo } from './BrandLogo';
+import { CmsCommandPalette } from './CmsCommandPalette';
 import { LevelVisibilityControl } from './LevelVisibilityControl';
 import { PWAInstallButton } from './PWAInstallPrompt';
 
@@ -131,7 +133,19 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quickEntryOpen, setQuickEntryOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const quickEntryRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, []);
 
   useEffect(() => {
     if (!quickEntryOpen) return;
@@ -726,6 +740,18 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              title="Tìm nhanh học sinh, giáo viên, phân hệ (Ctrl+K)"
+              className="inline-flex items-center justify-center gap-2 min-h-[38px] px-2.5 sm:px-3 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200/80 border border-slate-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Search className="w-3.5 h-3.5 text-slate-500" />
+              <span className="hidden md:inline">Tìm nhanh...</span>
+              <kbd className="hidden lg:inline-block px-1.5 py-0.5 text-[10px] font-mono-num font-semibold text-slate-500 bg-white border border-slate-200 rounded">
+                ⌘K
+              </kbd>
+            </button>
             {canQuickEntry && (
               <div ref={quickEntryRef} className="relative">
                 <button
@@ -1026,6 +1052,24 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
           </div>
         </nav>
       </div>
+
+      <CmsCommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        workspace={workspace}
+        navItems={navGroups.flatMap((g) =>
+          g.hubs.flatMap((h) =>
+            h.children.map((c) => ({
+              id: c.id,
+              label: c.label,
+              groupTitle: g.title,
+            })),
+          ),
+        )}
+        canQuickEntry={canQuickEntry}
+        onSelectTab={onSelectTab}
+        onTriggerQuickEntry={onTriggerQuickEntry}
+      />
     </div>
   );
 };

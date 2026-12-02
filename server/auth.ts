@@ -118,15 +118,50 @@ export function verifyPassword(password: string, stored: string): boolean {
   return crypto.timingSafeEqual(hashBuffer, keyBuffer);
 }
 
+const revokedSessionJtis = new Map<string, number>();
+
+function pruneRevokedSessions(): void {
+  if (revokedSessionJtis.size < 200) return;
+  const now = Date.now();
+  for (const [jti, exp] of revokedSessionJtis.entries()) {
+    if (exp <= now) revokedSessionJtis.delete(jti);
+  }
+}
+
 export function signSessionToken(user: AuthUser): string {
   const payload = Buffer.from(
     JSON.stringify({
       ...user,
+      jti: crypto.randomUUID(),
       exp: Date.now() + 1000 * 60 * 60 * 12,
     }),
   ).toString('base64url');
   const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
   return `${payload}.${sig}`;
+}
+
+export function revokeSessionToken(token: string): boolean {
+  try {
+    const [payload, sig] = token.split('.');
+    if (!payload || !sig) return false;
+    const expected = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+    const sigBuf = Buffer.from(sig);
+    const expBuf = Buffer.from(expected);
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return false;
+    }
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      jti?: string;
+      exp?: number;
+    };
+    const jti = typeof parsed.jti === 'string' && parsed.jti ? parsed.jti : sig.slice(0, 32);
+    const exp = typeof parsed.exp === 'number' ? parsed.exp : Date.now() + 1000 * 60 * 60;
+    pruneRevokedSessions();
+    revokedSessionJtis.set(jti, exp);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function verifySessionToken(token: string): AuthUser | null {
@@ -141,6 +176,11 @@ export function verifySessionToken(token: string): AuthUser | null {
     }
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
     if (typeof parsed.exp !== 'number' || parsed.exp < Date.now()) {
+      return null;
+    }
+    const jti = typeof parsed.jti === 'string' && parsed.jti ? parsed.jti : sig.slice(0, 32);
+    const revokedUntil = revokedSessionJtis.get(jti);
+    if (revokedUntil && revokedUntil > Date.now()) {
       return null;
     }
     return {

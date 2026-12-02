@@ -41,6 +41,7 @@ import {
   isAdminOrSuper,
   isSuperAdminRole,
   isTimetableManager,
+  logoutSession,
   registerSilentSessionRefresher,
   roleLabel,
   setAuthToken,
@@ -900,6 +901,7 @@ export default function App() {
   }
 
   async function handleLogout() {
+    await logoutSession();
     try {
       await signOutGmail();
     } catch {
@@ -910,7 +912,7 @@ export default function App() {
     setWorkspace(null);
     setEditMode(false);
     setViewShell('FRONTEND');
-    showToast('Đã đăng xuất an toàn.');
+    showToast('Đã đăng xuất an toàn và thu hồi phiên trên máy chủ.');
   }
 
   async function handleQuickSaveConfig(patch: Partial<SiteConfig>) {

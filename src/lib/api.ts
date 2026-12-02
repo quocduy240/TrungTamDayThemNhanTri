@@ -256,13 +256,87 @@ export async function apiRequest<T>(
   return (await res.text()) as unknown as T;
 }
 
+export async function logoutSession(): Promise<void> {
+  const token = memoryAuthToken;
+  memoryAuthToken = null;
+  if (!token) return;
+  try {
+    await fetch('/api/v1/auth/logout', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    });
+  } catch {
+    // Non-blocking logout revocation
+  }
+}
+
+export interface MediaVaultItem {
+  key: string;
+  url: string;
+  fileName: string;
+  year: string;
+  month: string;
+  sizeBytes: number;
+  mimeType: string;
+  uploadedAt: string;
+  storage: 'R2' | 'LOCAL';
+  originalName?: string;
+  uploadedBy?: string;
+}
+
 export async function uploadMediaImage(
   imageBase64: string,
   mimeType?: string,
+  originalName?: string,
 ): Promise<MediaUploadResult> {
   return apiRequest<MediaUploadResult>('/api/v1/media/upload', {
     method: 'POST',
-    body: JSON.stringify({ imageBase64, mimeType }),
+    body: JSON.stringify({ imageBase64, mimeType, originalName }),
+  });
+}
+
+export async function listMediaVault(limit = 120): Promise<{
+  storage: 'R2' | 'LOCAL' | 'NONE';
+  items: MediaVaultItem[];
+  totalCount: number;
+  totalBytes: number;
+}> {
+  return apiRequest(`/api/v1/media/list?limit=${Math.min(250, Math.max(1, limit))}`);
+}
+
+export async function deleteMediaVaultFile(
+  year: string,
+  month: string,
+  fileName: string,
+): Promise<{ ok: boolean; deleted: boolean }> {
+  return apiRequest(`/api/v1/media/${encodeURIComponent(year)}/${encodeURIComponent(month)}/${encodeURIComponent(fileName)}`, {
+    method: 'DELETE',
+  });
+}
+
+export interface D1RelationalSyncCounts {
+  teachers: number;
+  students: number;
+  timetableSlots: number;
+  scoreRecords: number;
+  attendanceRecords: number;
+  tuitionRecords: number;
+  feedbackTickets: number;
+  syncedAt: string;
+}
+
+export async function syncD1RelationalTables(): Promise<{
+  ok: boolean;
+  syncedToD1: boolean;
+  message: string;
+  counts: D1RelationalSyncCounts;
+}> {
+  return apiRequest('/api/v1/system/d1-sync-relational', {
+    method: 'POST',
+    body: JSON.stringify({}),
   });
 }
 
