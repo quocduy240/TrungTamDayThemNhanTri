@@ -789,8 +789,8 @@ export const DEFAULT_EDITORIAL_ARTICLES: EditorialArticle[] = [
     slug: 'thong-bao-chieu-sinh-nam-hoc-moi-2026-2027',
     category: 'Chiêu sinh & Khai giảng',
     excerpt:
-      'Trung tâm Nhân Trí mở các lớp Tiểu học (Kèm & Bán trú), THCS và THPT với sĩ số nhỏ, đội ngũ Giáo viên Bộ môn kết hợp Giáo viên Trả bài 1-1 mỗi ngày.',
-    coverImageUrl: '',
+      'Trung tâm Nhân Trí mở các lớp Tiểu học (Kèm & Bán trú), THCS và THPT với sĩ số tinh gọn, kết hợp Giáo viên Bộ môn và Giáo viên Trả bài sát sao mỗi ngày.',
+    coverImageUrl: '/assets/activities/classroom_review.jpg',
     contentHtml:
       '<h2>Lộ trình học vững kiến thức nền tảng — Tự tin bứt phá điểm số</h2><p>Nhằm đồng hành cùng Quý Phụ huynh và các em học sinh trong năm học mới, <strong>Trung tâm Dạy thêm Học thêm Nhân Trí</strong> chính thức mở đợt ghi danh các khối lớp từ Tiểu học đến THPT với phương pháp học chủ động, kiểm tra sát năng lực thực tế từng em.</p><h3>Điểm khác biệt trong mô hình kèm cặp tại Nhân Trí</h3><ul><li><strong>Phân lớp theo năng lực:</strong> Học sinh được kiểm tra đầu vào miễn phí để xếp đúng lớp Cơ bản hoặc Nâng cao.</li><li><strong>Kết hợp 2 lớp giáo viên:</strong> Giáo viên Bộ môn giảng chuyên sâu kết hợp Giáo viên Trả bài kiểm tra thuộc bài &amp; hoàn thành bài tập ngay tại lớp.</li><li><strong>Học bạ Online minh bạch:</strong> Phụ huynh theo dõi lịch học, chuyên cần và bảng điểm từng tuần ngay trên điện thoại.</li></ul>' +
       DEFAULT_REUSABLE_BLOCKS[2].htmlContent +
@@ -799,9 +799,99 @@ export const DEFAULT_EDITORIAL_ARTICLES: EditorialArticle[] = [
     authorEmail: '',
     status: 'PUBLISHED',
     featured: true,
-    createdAt: '2026-11-20T08:00:00.000Z',
-    updatedAt: '2026-11-27T08:00:00.000Z',
-    publishedAt: '2026-11-20T08:00:00.000Z',
+    createdAt: '2026-11-28T08:00:00.000Z',
+    updatedAt: '2026-11-28T08:00:00.000Z',
+    publishedAt: '2026-11-28T08:00:00.000Z',
+  },
+  {
+    id: 'art-bi-quyet-toan-thcs',
+    title: 'Bí quyết học vững Toán THCS & chinh phục Hình học không còn sợ bài chứng minh',
+    slug: 'bi-quyet-hoc-vung-toan-thcs-chinh-phuc-hinh-hoc',
+    category: 'Kinh nghiệm Học tập',
+    excerpt:
+      'Hướng dẫn phương pháp vẽ hình chính xác, phân tích giả thiết – kết luận ngược và cách luyện bài tập mỗi ngày để học sinh khối 6–9 tự tin đạt điểm 8+ đến 9+.',
+    coverImageUrl: '/assets/activities/math_geometry.jpg',
+    contentHtml:
+      '<h2>Làm chủ tư duy Đại số và Hình học ngay từ lớp 6 – 9</h2><p>Nhiều học sinh THCS thường mất điểm đáng tiếc ở phần chứng minh hình học do chưa biết cách xâu chuỗi định lý. Tại Trung tâm Nhân Trí, thầy cô hướng dẫn các em tách nhỏ bài toán theo sơ đồ tư duy ngược và thực hành trực tiếp ngay tại ca trả bài.</p><ul><li><strong>Ghi nhớ bằng sơ đồ:</strong> Tổng hợp nhanh dấu hiệu nhận biết tam giác bằng nhau, tứ giác đặc biệt và hệ thức lượng.</li><li><strong>Sửa lỗi trình bày chi tiết:</strong> Chấm kỹ từng bước lập luận để tránh trừ điểm trình bày trong bài kiểm tra 1 tiết và học kỳ.</li></ul>',
+    authorName: 'Tổ Chuyên môn Toán – KHTN',
+    authorEmail: '',
+    status: 'PUBLISHED',
+    featured: false,
+    createdAt: '2026-11-26T08:30:00.000Z',
+    updatedAt: '2026-11-26T08:30:00.000Z',
+    publishedAt: '2026-11-26T08:30:00.000Z',
+  },
+  {
+    id: 'art-luyen-thi-lop-10-angiang',
+    title: 'Lộ trình ôn thi Tuyển sinh vào Lớp 10 tại Long Xuyên: Chiến lược chắc điểm Toán – Văn – Anh',
+    slug: 'lo-trinh-on-thi-tuyen-sinh-lop-10-long-xuyen',
+    category: 'Luyện thi & Kiểm tra',
+    excerpt:
+      'Kế hoạch ôn luyện 3 giai đoạn sát cấu trúc Sở GD&ĐT An Giang, thi thử định kỳ chấm điểm chuẩn và kèm bù ngay phần kiến thức còn hổng cho học sinh khối 9.',
+    coverImageUrl: '/assets/activities/exam_prep.jpg',
+    contentHtml:
+      '<h2>3 chặng vàng giúp học sinh lớp 9 tự tin vào trường công lập mơ ước</h2><p>Kỳ thi Tuyển sinh vào Lớp 10 là cột mốc quan trọng đối với học sinh THCS. Nhân Trí xây dựng lộ trình 3 giai đoạn rõ ràng: <strong>Củng cố nền tảng → Luyện chuyên đề trọng tâm → Tổng ôn &amp; Thi thử chuẩn giờ</strong>.</p><ul><li>Hệ thống ngân hàng đề chuẩn GDPT 2018 cập nhật liên tục.</li><li>Đối chiếu lỗi sai từng bài kiểm tra và gửi báo cáo tiến bộ trực tiếp qua Zalo cho phụ huynh.</li></ul>',
+    authorName: 'Ban Học vụ Nhân Trí',
+    authorEmail: '',
+    status: 'PUBLISHED',
+    featured: false,
+    createdAt: '2026-11-24T09:00:00.000Z',
+    updatedAt: '2026-11-24T09:00:00.000Z',
+    publishedAt: '2026-11-24T09:00:00.000Z',
+  },
+  {
+    id: 'art-tieng-anh-tu-tin',
+    title: 'Phương pháp học Tiếng Anh vững ngữ pháp, tăng phản xạ đọc hiểu và tự tin giao tiếp',
+    slug: 'phuong-phap-hoc-tieng-anh-vung-ngu-phap-tu-tin',
+    category: 'Chuyên đề Bộ môn',
+    excerpt:
+      'Kết hợp học từ vựng theo ngữ cảnh, luyện phát âm chuẩn và thực hành đề kiểm tra trên lớp giúp các em không còn học vẹt mà hiểu sâu bản chất câu.',
+    coverImageUrl: '/assets/activities/english_speaking.jpg',
+    contentHtml:
+      '<h2>Học Tiếng Anh nhẹ nhàng, nhớ lâu và ứng dụng thực tế</h2><p>Thay vì chép từ vựng rời rạc, học sinh tại Nhân Trí được luyện đặt câu theo chủ đề sách giáo khoa mới, đối thoại nhóm ngắn 10 phút đầu giờ và làm bài tập củng cố ngữ pháp chuẩn xác.</p><ul><li>Kiểm tra từ vựng nhẹ nhàng tại ca Trả bài mỗi buổi học.</li><li>Rèn kỹ năng làm bài đọc hiểu, viết lại câu và nghe hiểu đạt điểm cao ở trường.</li></ul>',
+    authorName: 'Tổ Ngoại ngữ Nhân Trí',
+    authorEmail: '',
+    status: 'PUBLISHED',
+    featured: false,
+    createdAt: '2026-11-22T14:00:00.000Z',
+    updatedAt: '2026-11-22T14:00:00.000Z',
+    publishedAt: '2026-11-22T14:00:00.000Z',
+  },
+  {
+    id: 'art-tieu-hoc-ren-nen-tang',
+    title: 'Kèm sát Tiểu học Lớp 1–5 tại Nhân Trí: Rèn chữ, hoàn thành bài tập gọn gàng tại lớp',
+    slug: 'kem-sat-tieu-hoc-lop-1-5-ren-chu-hoan-thanh-bai-tap',
+    category: 'Tiểu học & Rèn nền tảng',
+    excerpt:
+      'Không gian học thân thiện, cô giáo ân cần hướng dẫn từng nét chữ, phép tính và tập thói quen tự giác học tập để tối về nhà cả gia đình thảnh thơi sum họp.',
+    coverImageUrl: '/assets/activities/primary_tutoring.jpg',
+    contentHtml:
+      '<h2>Xây nền tảng vững vàng và niềm vui đến lớp cho học sinh Tiểu học</h2><p>Bậc Tiểu học là giai đoạn vàng hình thành thói quen học tập tự giác. Đội ngũ giáo viên Tiểu học tại Nhân Trí luôn kiên nhẫn kèm từng em từ cách cầm bút, trình bày vở sạch đẹp đến tư duy giải toán có lời văn.</p><ul><li>Hỗ trợ bán trú cơm nước nghỉ trưa và đưa rước an toàn cho phụ huynh bận rộn.</li><li>Phụ đạo bù bài miễn phí khi các em nghỉ ốm hoặc chưa kịp hiểu bài trên trường.</li></ul>',
+    authorName: 'Tổ Giáo viên Tiểu học',
+    authorEmail: '',
+    status: 'PUBLISHED',
+    featured: false,
+    createdAt: '2026-11-19T10:00:00.000Z',
+    updatedAt: '2026-11-19T10:00:00.000Z',
+    publishedAt: '2026-11-19T10:00:00.000Z',
+  },
+  {
+    id: 'art-tuyen-duong-ket-noi-phu-huynh',
+    title: 'Tuyên dương học sinh tiến bộ vượt bậc & Đồng hành cùng Phụ huynh qua Học bạ Online',
+    slug: 'tuyen-duong-hoc-sinh-tien-bo-dong-hanh-phu-huynh',
+    category: 'Hoạt động Trung tâm',
+    excerpt:
+      'Ghi nhận nỗ lực bền bỉ của các em học sinh đạt điểm cao và tiến bộ rõ rệt trong tháng, đồng thời chia sẻ cách phụ huynh xem báo cáo chuyên cần – điểm số trên điện thoại.',
+    coverImageUrl: '/assets/activities/award_ceremony.jpg',
+    contentHtml:
+      '<h2>Mỗi bước tiến nhỏ đều xứng đáng được ghi nhận và sẻ chia</h2><p>Tại Nhân Trí, thầy cô không chỉ khen thưởng những điểm 9, điểm 10 mà còn trân trọng sự tiến bộ từng ngày của từng học sinh. Những lời động viên kịp thời từ thầy cô và gia đình là động lực lớn nhất giúp các em tự tin tỏa sáng.</p><ul><li>Trao quà tuyên dương hằng tháng cho nhóm học tập chăm chỉ và học sinh bứt phá điểm số.</li><li>Cập nhật minh bạch trên Học bạ Online và gửi thông báo nhanh qua Zalo Phụ huynh.</li></ul>',
+    authorName: 'Ban Quản Trị Nhân Trí',
+    authorEmail: '',
+    status: 'PUBLISHED',
+    featured: false,
+    createdAt: '2026-11-16T15:30:00.000Z',
+    updatedAt: '2026-11-16T15:30:00.000Z',
+    publishedAt: '2026-11-16T15:30:00.000Z',
   },
 ];
 

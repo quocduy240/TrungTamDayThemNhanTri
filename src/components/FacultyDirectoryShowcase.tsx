@@ -31,7 +31,7 @@ export const FacultyDirectoryShowcase: React.FC<FacultyDirectoryShowcaseProps> =
   teachers,
   seasonTheme,
 }) => {
-  const [viewMode, setViewMode] = useState<FacultyViewMode>('VERTICAL_GRID');
+  const [viewMode, setViewMode] = useState<FacultyViewMode>('HORIZONTAL_COMPACT');
   const displayedTeachers = teachers.slice(0, 8);
 
   return (
@@ -53,12 +53,25 @@ export const FacultyDirectoryShowcase: React.FC<FacultyDirectoryShowcaseProps> =
           </p>
         </div>
 
-        {/* Clean 2-Option Segmented View Switcher */}
+        {/* Clean 2-Option Segmented View Switcher (Horizontal Default) */}
         <div
           role="group"
           aria-label="Chọn kiểu hiển thị đội ngũ giáo viên"
           className="inline-flex items-center p-1 bg-slate-100 border border-slate-200/90 rounded-xl self-start md:self-auto"
         >
+          <button
+            type="button"
+            onClick={() => setViewMode('HORIZONTAL_COMPACT')}
+            aria-pressed={viewMode === 'HORIZONTAL_COMPACT'}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+              viewMode === 'HORIZONTAL_COMPACT'
+                ? 'bg-white text-slate-950 shadow-sm'
+                : 'text-slate-600 hover:text-slate-950'
+            }`}
+          >
+            <Rows3 className="w-3.5 h-3.5" />
+            <span>Thẻ ngang</span>
+          </button>
           <button
             type="button"
             onClick={() => setViewMode('VERTICAL_GRID')}
@@ -71,19 +84,6 @@ export const FacultyDirectoryShowcase: React.FC<FacultyDirectoryShowcaseProps> =
           >
             <LayoutGrid className="w-3.5 h-3.5" />
             <span>Thẻ dọc</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('HORIZONTAL_COMPACT')}
-            aria-pressed={viewMode === 'HORIZONTAL_COMPACT'}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-              viewMode === 'HORIZONTAL_COMPACT'
-                ? 'bg-white text-slate-950 shadow-sm'
-                : 'text-slate-600 hover:text-slate-950'
-            }`}
-          >
-            <Rows3 className="w-3.5 h-3.5" />
-            <span>Thẻ ngang gọn</span>
           </button>
         </div>
       </div>

@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, BookOpen, Calendar, Megaphone, X } from 'lucide-react';
 import {
+  DEFAULT_EDITORIAL_ARTICLES,
   isBannerVisibleNow,
   sanitizeRichHtml,
   sanitizeSafeUrl,
 } from '../lib/contentStudioEngine';
+import { autoSelectContextualImageForArticle } from '../lib/activityImageGallery';
 import type {
   BannerPlacement,
   EditorialArticle,
@@ -329,16 +331,42 @@ export interface FrontendEditorialFeedProps {
 export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({ articles }) => {
   const [activeArticle, setActiveArticle] = useState<EditorialArticle | null>(null);
 
-  const published = useMemo(
-    () =>
-      (articles || [])
-        .filter((a) => a.status === 'PUBLISHED')
-        .sort((a, b) => {
-          if (a.featured !== b.featured) return a.featured ? -1 : 1;
-          return (b.publishedAt || b.updatedAt).localeCompare(a.publishedAt || a.updatedAt);
-        }),
-    [articles],
-  );
+  const published = useMemo(() => {
+    const dbPublished = (articles || []).filter((a) => a.status === 'PUBLISHED');
+    // Merge starter showcase articles so the section displays 6 rich ready-to-edit cards even on legacy DBs
+    const seenIds = new Set(dbPublished.map((a) => a.id));
+    const merged: EditorialArticle[] = [...dbPublished];
+    if (merged.length < 6) {
+      for (const starter of DEFAULT_EDITORIAL_ARTICLES) {
+        if (!seenIds.has(starter.id)) {
+          merged.push(starter);
+          seenIds.add(starter.id);
+        }
+        if (merged.length >= 6) break;
+      }
+    }
+    const sorted = merged.sort((a, b) => {
+      if (a.featured !== b.featured) return a.featured ? -1 : 1;
+      return (b.publishedAt || b.updatedAt).localeCompare(a.publishedAt || a.updatedAt);
+    });
+    const usedCovers: string[] = [];
+    return sorted.map((art) => {
+      const explicitCover = sanitizeSafeUrl(art.coverImageUrl || '', true);
+      if (explicitCover) {
+        usedCovers.push(explicitCover);
+        return { ...art, coverImageUrl: explicitCover };
+      }
+      const auto = autoSelectContextualImageForArticle({
+        title: art.title,
+        excerpt: art.excerpt,
+        category: art.category,
+        seed: art.id,
+        existingUrls: usedCovers,
+      });
+      usedCovers.push(auto.url);
+      return { ...art, coverImageUrl: auto.url };
+    });
+  }, [articles]);
 
   return (
     <div className="space-y-8">
@@ -346,59 +374,73 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({ ar
       <Gdpt2018FrontendTranscriptLookup layoutVariant="HORIZONTAL_BAR" />
 
       {published.length > 0 && (
-        <section className="space-y-5">
+        <section className="space-y-6">
           <div className="flex flex-wrap items-end justify-between gap-2">
             <div>
-              <p className="text-xs font-extrabold uppercase tracking-widest text-blue-800">
+              <p className="text-xs font-extrabold tracking-wide text-blue-800">
                 Bản tin &amp; Thông báo chính thức
               </p>
-              <h3 className="mt-1 text-2xl font-extrabold tracking-tight text-slate-900">
+              <h3 className="mt-1 text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950">
                 Bài viết mới từ Trung tâm Nhân Trí
               </h3>
             </div>
+            <p className="text-xs sm:text-sm text-slate-500">
+              Cập nhật lịch khai giảng, phương pháp học và kinh nghiệm luyện thi tại Long Xuyên.
+            </p>
           </div>
 
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 sm:gap-6">
             {published.slice(0, 6).map((art) => {
               const safeCover = sanitizeSafeUrl(art.coverImageUrl || '', true);
               return (
                 <article
                   key={art.id}
                   onClick={() => setActiveArticle(art)}
-                  className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-md"
+                  className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs transition-all duration-200 hover:-translate-y-1 hover:border-blue-300 hover:shadow-lg"
                 >
-                  {safeCover ? (
-                    <div className="h-44 w-full overflow-hidden bg-slate-100">
+                  <div className="aspect-[16/10] w-full overflow-hidden bg-slate-100 border-b border-slate-100">
+                    {safeCover ? (
                       <img
                         src={safeCover}
                         alt={art.title}
-                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          const target = e.currentTarget;
+                          if (target.dataset.fallbackApplied === '1') return;
+                          target.dataset.fallbackApplied = '1';
+                          target.src = '/assets/activities/classroom_review.jpg';
+                        }}
+                        className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                       />
-                    </div>
-                  ) : (
-                    <div className="flex h-36 w-full items-center justify-center bg-gradient-to-br from-blue-900 to-slate-900 text-amber-300">
-                      <BookOpen className="h-10 w-10" />
-                    </div>
-                  )}
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-blue-900 to-slate-900 text-amber-300">
+                        <BookOpen className="h-10 w-10" />
+                      </div>
+                    )}
+                  </div>
                   <div className="flex flex-1 flex-col justify-between p-5">
                     <div>
-                      <div className="flex items-center justify-between text-xs text-slate-500">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                         <span className="font-bold text-blue-800">{art.category}</span>
-                        <span className="inline-flex items-center gap-1 tabular-nums">
+                        <span className="inline-flex items-center gap-1 tabular-nums shrink-0">
                           <Calendar className="h-3.5 w-3.5" />
                           {new Date(art.publishedAt || art.updatedAt).toLocaleDateString('vi-VN')}
                         </span>
                       </div>
-                      <h4 className="mt-2 line-clamp-2 text-base font-extrabold text-slate-900 group-hover:text-blue-900">
+                      <h4 className="mt-2 line-clamp-2 text-base font-extrabold text-slate-950 leading-snug group-hover:text-blue-900 transition-colors">
                         {art.title}
                       </h4>
                       {art.excerpt && (
-                        <p className="mt-2 line-clamp-3 text-sm text-slate-600">{art.excerpt}</p>
+                        <p className="mt-2 line-clamp-3 text-sm text-slate-600 leading-relaxed">
+                          {art.excerpt}
+                        </p>
                       )}
                     </div>
-                    <div className="mt-4 flex items-center gap-1 text-xs font-extrabold text-blue-800">
+                    <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-extrabold text-blue-800">
                       <span>Đọc bài viết đầy đủ</span>
-                      <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-1" />
+                      <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
                     </div>
                   </div>
                 </article>

@@ -9,6 +9,7 @@ import {
   ChevronUp,
   FileSpreadsheet,
   GraduationCap,
+  HelpCircle,
   RefreshCw,
   Save,
   Search,
@@ -2008,6 +2009,7 @@ export const Gdpt2018FrontendTranscriptLookup: React.FC<{
   const [fetchedScores, setFetchedScores] = useState<ScoreRecord[]>([]);
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
   const [showOtherLookupInSplit, setShowOtherLookupInSplit] = useState(false);
+  const [showLookupHelp, setShowLookupHelp] = useState(false);
 
   const hasAuthenticatedScores = Array.isArray(workspaceScores);
   const availableStudents =
@@ -2099,24 +2101,73 @@ export const Gdpt2018FrontendTranscriptLookup: React.FC<{
         className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-900">
-              Bảng điểm chuẩn GDPT 2018 · Thông tư 22/2021
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold text-blue-900">
+              Học bạ Online Chuẩn GDPT 2018 · Khối 6 – 12
             </p>
-            <h2 className="text-base sm:text-lg font-bold text-slate-950 tracking-tight mt-0.5">
+            <h2 className="text-base sm:text-lg font-extrabold text-slate-950 tracking-tight mt-0.5">
               Cổng Tra cứu Điểm số Học sinh &amp; Phụ huynh
             </h2>
           </div>
-          {activeStudent && (
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setShowOtherLookupInSplit((v) => !v)}
-              className="min-h-[36px] px-3 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+              onClick={() => setShowLookupHelp((v) => !v)}
+              aria-expanded={showLookupHelp}
+              aria-label="Hướng dẫn cách tra cứu điểm"
+              title="Hướng dẫn cách tra cứu điểm"
+              className={`w-10 h-10 rounded-full border inline-flex items-center justify-center transition-all cursor-pointer shrink-0 ${
+                showLookupHelp
+                  ? 'bg-blue-900 text-white border-blue-900 shadow-sm'
+                  : 'bg-blue-50 text-blue-900 border-blue-200 hover:bg-blue-100'
+              }`}
             >
-              {showOtherLookupInSplit ? 'Ẩn khung tra mã khác' : 'Tra mã học sinh khác'}
+              <HelpCircle className="w-5 h-5" />
             </button>
-          )}
+            {activeStudent && (
+              <button
+                type="button"
+                onClick={() => setShowOtherLookupInSplit((v) => !v)}
+                className="min-h-[40px] px-3 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer whitespace-nowrap"
+              >
+                {showOtherLookupInSplit ? 'Ẩn khung tra mã khác' : 'Tra mã khác'}
+              </button>
+            )}
+          </div>
         </div>
+
+        {showLookupHelp && (
+          <div className="rounded-xl bg-blue-50/75 border border-blue-200 p-4 text-xs text-slate-700 space-y-2.5 animate-fade-in">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-extrabold text-blue-950 flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-blue-800 shrink-0" />
+                <span>Hướng dẫn tra cứu điểm bảo mật 2 lớp</span>
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowLookupHelp(false)}
+                aria-label="Thu gọn hướng dẫn"
+                className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-500 hover:bg-white hover:text-slate-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <ol className="grid sm:grid-cols-3 gap-2.5">
+              <li className="bg-white/90 border border-blue-100 rounded-lg p-2.5">
+                <span className="font-mono-num font-extrabold text-blue-900">01.</span>{' '}
+                Nhập <strong>Mã học sinh</strong> (VD: <span className="font-mono-num">NT26-7A1-001</span>).
+              </li>
+              <li className="bg-white/90 border border-blue-100 rounded-lg p-2.5">
+                <span className="font-mono-num font-extrabold text-blue-900">02.</span>{' '}
+                Nhập <strong>4 số cuối SĐT Phụ huynh</strong> hoặc <strong>Mã PIN</strong> gia đình.
+              </li>
+              <li className="bg-white/90 border border-blue-100 rounded-lg p-2.5">
+                <span className="font-mono-num font-extrabold text-blue-900">03.</span>{' '}
+                Bấm <strong>Tra cứu Điểm</strong> để xem ĐĐGtx, Giữa kì, Cuối kì &amp; Tổng kết chuẩn TT22.
+              </li>
+            </ol>
+          </div>
+        )}
 
         <div className="grid lg:grid-cols-12 gap-5 items-start">
           {/* Left 4 columns: Identity Summary + KPI Stack + Verification Form */}
@@ -2253,67 +2304,120 @@ export const Gdpt2018FrontendTranscriptLookup: React.FC<{
     );
   }
 
-  // Variant 1: Horizontal Search Bar Layout (Wide Public Landing Page)
+  // Variant 1: Clean Compact Horizontal Search Bar Layout (Wide Public Landing Page + Mobile Optimized)
   return (
     <section
       id="gdpt2018-transcript-lookup"
-      className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5"
+      className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4 shadow-xs"
     >
-      <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-          <div className="space-y-1">
-            <p className="text-xs font-semibold uppercase tracking-wider text-blue-900 flex items-center gap-1.5">
-              <GraduationCap className="w-4 h-4 shrink-0" />
-              <span>Học bạ Online Chuẩn GDPT 2018 · Khối 6 – 12</span>
-            </p>
-            <h2 className="text-xl font-bold tracking-tight text-slate-950">
-              Cổng Tra cứu Điểm số Học sinh &amp; Phụ huynh
-            </h2>
-            <p className="text-xs text-slate-600 max-w-2xl leading-relaxed">
-              Tra cứu bảo mật 2 lớp bằng <strong>Mã học sinh</strong> và <strong>4 số cuối SĐT Phụ huynh (hoặc Mã PIN)</strong> để xem đầy đủ điểm ĐĐGtx, Giữa kì, Cuối kì và ĐTB môn chuẩn Thông tư 22/2021/TT-BGDĐT.
-            </p>
-          </div>
+      {/* Compact Header Row with Stylized "?" Help Toggle */}
+      <div className="flex items-start sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs font-bold text-blue-900 flex items-center gap-1.5">
+            <GraduationCap className="w-4 h-4 shrink-0" />
+            <span className="truncate">Học bạ Online Chuẩn GDPT 2018 · Khối 6 – 12</span>
+          </p>
+          <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-950 mt-0.5 leading-snug">
+            Cổng Tra cứu Điểm số Học sinh &amp; Phụ huynh
+          </h2>
         </div>
 
-        {/* Unified Horizontal Lookup Bar */}
-        <form
-          onSubmit={handlePublicSearch}
-          className="p-2 bg-slate-50 border border-slate-200 rounded-xl flex flex-col md:flex-row items-stretch md:items-center gap-2"
+        <button
+          type="button"
+          onClick={() => setShowLookupHelp((v) => !v)}
+          aria-expanded={showLookupHelp}
+          aria-label="Hướng dẫn cách tra cứu điểm"
+          title="Hướng dẫn cách tra cứu điểm"
+          className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-full border text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap ${
+            showLookupHelp
+              ? 'bg-blue-900 text-white border-blue-900 shadow-sm'
+              : 'bg-blue-50 text-blue-900 border-blue-200 hover:bg-blue-100'
+          }`}
         >
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <HelpCircle className="w-4 h-4 shrink-0" />
+          <span className="hidden xs:inline sm:inline">{showLookupHelp ? 'Ẩn hướng dẫn' : 'Hướng dẫn'}</span>
+        </button>
+      </div>
+
+      {/* Collapsible Companion Guide Panel (Hidden by default for ultra-clean UI) */}
+      {showLookupHelp && (
+        <div className="rounded-xl bg-blue-50/75 border border-blue-200 p-4 text-xs text-slate-700 space-y-3 animate-fade-in">
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-extrabold text-blue-950 flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-blue-800 shrink-0" />
+              <span>Cách tra cứu điểm nhanh &amp; bảo mật 2 lớp (Chuẩn Thông tư 22/2021)</span>
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowLookupHelp(false)}
+              aria-label="Đóng hướng dẫn"
+              className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-500 hover:bg-white hover:text-slate-900 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="bg-white/95 border border-blue-100 rounded-xl p-3 space-y-1">
+              <p className="font-mono-num text-[11px] font-extrabold text-blue-900">Bước 01 · Mã học sinh</p>
+              <p className="leading-relaxed">
+                Nhập chính xác <strong>Mã học sinh</strong> do Trung tâm cấp (VD:{' '}
+                <span className="font-mono-num font-semibold text-slate-900">NT26-7A1-001</span>).
+              </p>
+            </div>
+            <div className="bg-white/95 border border-blue-100 rounded-xl p-3 space-y-1">
+              <p className="font-mono-num text-[11px] font-extrabold text-blue-900">Bước 02 · Xác thực bảo mật</p>
+              <p className="leading-relaxed">
+                Nhập <strong>4 số cuối SĐT Phụ huynh</strong> đã đăng ký hoặc <strong>Mã PIN</strong> gia đình.
+              </p>
+            </div>
+            <div className="bg-white/95 border border-blue-100 rounded-xl p-3 space-y-1">
+              <p className="font-mono-num text-[11px] font-extrabold text-blue-900">Bước 03 · Xem bảng điểm</p>
+              <p className="leading-relaxed">
+                Bấm <strong>Tra cứu Điểm</strong> để xem chi tiết điểm ĐĐGtx, Giữa kì, Cuối kì và ĐTB từng môn.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Compact Responsive Lookup Form */}
+      <form
+        onSubmit={handlePublicSearch}
+        className="p-2 bg-slate-50 border border-slate-200 rounded-xl flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
+      >
+        <div className="relative flex-1 min-w-0">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Mã học sinh (VD: NT26-7A1-001)"
+            className="w-full min-h-[44px] pl-9 pr-3 text-sm font-medium font-mono-num bg-white border border-slate-300 rounded-lg text-slate-950 focus:border-blue-900 focus:outline-none"
+          />
+        </div>
+
+        {!hasAuthenticatedScores && (
+          <div className="relative sm:w-56 md:w-64 shrink-0">
+            <ShieldCheck className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Nhập Mã học sinh (VD: NT26-7A1-001)"
+              type="password"
+              inputMode="numeric"
+              value={verifySecret}
+              onChange={(e) => setVerifySecret(e.target.value)}
+              placeholder="4 số cuối SĐT PH / PIN"
               className="w-full min-h-[44px] pl-9 pr-3 text-sm font-medium font-mono-num bg-white border border-slate-300 rounded-lg text-slate-950 focus:border-blue-900 focus:outline-none"
             />
           </div>
+        )}
 
-          {!hasAuthenticatedScores && (
-            <div className="relative md:w-64">
-              <ShieldCheck className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="password"
-                inputMode="numeric"
-                value={verifySecret}
-                onChange={(e) => setVerifySecret(e.target.value)}
-                placeholder="4 số cuối SĐT PH / Mã PIN"
-                className="w-full min-h-[44px] pl-9 pr-3 text-sm font-medium font-mono-num bg-white border border-slate-300 rounded-lg text-slate-950 focus:border-blue-900 focus:outline-none"
-              />
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={searching}
-            className="min-h-[44px] px-5 rounded-lg text-sm font-semibold bg-blue-900 text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer whitespace-nowrap transition-colors"
-          >
-            {searching ? 'Đang tra cứu...' : 'Tra cứu Điểm'}
-          </button>
-        </form>
-      </div>
+        <button
+          type="submit"
+          disabled={searching}
+          className="min-h-[44px] px-5 rounded-lg text-sm font-bold bg-blue-900 text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer whitespace-nowrap transition-colors shrink-0"
+        >
+          {searching ? 'Đang tra cứu...' : 'Tra cứu Điểm'}
+        </button>
+      </form>
 
       {lookupError && (
         <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-800 flex items-start gap-2">
@@ -2336,21 +2440,7 @@ export const Gdpt2018FrontendTranscriptLookup: React.FC<{
           transcript={transcript}
           allowStudentSwitcher={false}
         />
-      ) : (
-        <div className="p-5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
-          <div className="flex items-start gap-2.5">
-            <ShieldCheck className="w-4 h-4 text-blue-900 shrink-0 mt-0.5" />
-            <p className="leading-relaxed">
-              Bảo mật riêng tư: hệ thống chỉ hiển thị bảng điểm khi khớp chính xác{' '}
-              <strong className="text-slate-900">Mã học sinh</strong> và{' '}
-              <strong className="text-slate-900">4 số cuối SĐT Phụ huynh hoặc Mã PIN</strong>.
-            </p>
-          </div>
-          <span className="font-mono-num text-[11px] font-medium text-slate-500 shrink-0">
-            Chuẩn Thông tư 22/2021
-          </span>
-        </div>
-      )}
+      ) : null}
     </section>
   );
 };

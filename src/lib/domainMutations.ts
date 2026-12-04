@@ -69,7 +69,7 @@ export const SEED_COMMUNITY_POSTS: CommunityPost[] = [
     content:
       'Thầy cô Bộ môn và Giáo viên Trả kiểm bài sẽ thường xuyên cập nhật hình ảnh buổi học tích cực, tuyên dương các nhóm tiến bộ vượt bậc và gửi lời động viên tới các em học sinh. Các em và Quý phụ huynh hãy bình luận gửi lời chúc và đặt mục tiêu tuần mới cùng lớp nhé!',
     moodTag: 'PROUD',
-    imageUrls: ['/assets/aistudio/IMG_9559_62d21d91.webp', '/assets/aistudio/IMG_9562_82e248a8.webp'],
+    imageUrls: ['/assets/activities/award_ceremony.jpg', '/assets/aistudio/IMG_9559_62d21d91.webp'],
     likesCount: 28,
     likedByKeys: [],
     sharesCount: 9,
@@ -110,7 +110,7 @@ export const SEED_COMMUNITY_POSTS: CommunityPost[] = [
     content:
       'Các nhóm trả bài tuần này đều giữ kỷ luật rất tốt, chủ động hỏi ngay các phần còn vướng môn Toán, Lý, Hóa và Tiếng Anh. Thầy cô rất tự hào về tinh thần vượt khó của các em trước kỳ kiểm tra giữa kỳ!',
     moodTag: 'ENCOURAGE',
-    imageUrls: ['/assets/aistudio/IMG_9565_0c342f59.webp'],
+    imageUrls: ['/assets/activities/classroom_review.jpg', '/assets/activities/primary_tutoring.jpg'],
     likesCount: 19,
     likedByKeys: [],
     sharesCount: 5,
@@ -133,6 +133,17 @@ export function ensureDomainCollections(db: DatabaseState): void {
   if (!Array.isArray(db.teacherResources)) db.teacherResources = [];
   if (!Array.isArray(db.communityPosts)) {
     db.communityPosts = db.productionMode ? [] : structuredClone(SEED_COMMUNITY_POSTS);
+  } else {
+    // Self-heal legacy broken seed image filenames if persisted in older local/D1 snapshots
+    for (const post of db.communityPosts) {
+      if (Array.isArray(post.imageUrls)) {
+        post.imageUrls = post.imageUrls.map((url) => {
+          if (url.includes('IMG_9562_82e248a8')) return '/assets/activities/award_ceremony.jpg';
+          if (url.includes('IMG_9565_0c342f59')) return '/assets/activities/classroom_review.jpg';
+          return url;
+        });
+      }
+    }
   }
   if (!db.communityModerationConfig) {
     db.communityModerationConfig = { ...DEFAULT_COMMUNITY_MODERATION_CONFIG };
