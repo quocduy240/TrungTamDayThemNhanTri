@@ -111,6 +111,9 @@ import { ModuleQuickGuideBar } from './ModuleQuickGuideBar';
 import { EnrollmentMarqueeBar } from './EnrollmentMarqueeBar';
 import { HeroIntroCarousel } from './HeroIntroCarousel';
 import { SoanTraBaiShowcase } from './SoanTraBaiShowcase';
+import { OnboardingStepsInfographic } from './OnboardingStepsInfographic';
+import { CoursePackagesShowcase } from './CoursePackagesShowcase';
+import { FacultyDirectoryShowcase } from './FacultyDirectoryShowcase';
 
 const BrandedPrintModal = lazy(() =>
   import('./BrandedPrintModal').then((m) => ({ default: m.BrandedPrintModal })),
@@ -2789,167 +2792,34 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             />
           </div>
 
-          {/* Course Storefront (1-Click Editable Course Titles & Monthly Prices!) */}
-          <section id="khoa-hoc" className="max-w-7xl mx-auto px-6 py-16">
-            <div className="mb-8">
-              <ModuleQuickGuideBar
-                guideId="guest-onboarding-flow"
-                title="Đăng ký học tại Nhân Trí trong 3 bước đơn giản"
-                accent="amber"
-                steps={[
-                  {
-                    step: '01',
-                    label: 'Chọn khối lớp & chương trình học',
-                    hint: 'Xem lộ trình bám sát sách giáo khoa mới và thời lượng học mỗi tuần bên dưới.',
-                  },
-                  {
-                    step: '02',
-                    label: 'Xem quy trình học & ưu đãi học phí',
-                    hint: 'Tìm hiểu mô hình kèm sát tại lớp, bảng học phí công khai và ưu đãi đóng nguyên năm.',
-                    actionLabel: 'Xem quy trình học',
-                    onAction: () => {
-                      document.getElementById('quy-trinh')?.scrollIntoView({ behavior: 'smooth' });
-                    },
-                  },
-                  {
-                    step: '03',
-                    label: 'Đăng ký học thử hoặc nhắn Zalo Cô Mẫn',
-                    hint: `Gửi thông tin trực tuyến hoặc liên hệ trực tiếp Cô Mẫn (${contactLinks.hotlineLabel}) để xếp lớp phù hợp.`,
-                    actionLabel: 'Đăng ký tư vấn ngay',
-                    onAction: () => {
-                      document.getElementById('tu-van')?.scrollIntoView({ behavior: 'smooth' });
-                    },
-                  },
-                ]}
+          {/* Vivid 3-Step Onboarding Infographic + Full-Width Course Storefront */}
+          <section id="khoa-hoc" className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16 space-y-12 sm:space-y-14">
+            <OnboardingStepsInfographic
+              seasonTheme={seasonTheme}
+              hotlineLabel={contactLinks.hotlineLabel}
+              zaloUrl={contactLinks.zaloUrl}
+              onJumpCourses={() => {
+                document.getElementById('danh-sach-khoa-hoc')?.scrollIntoView({ behavior: 'smooth' });
+              }}
+              onJumpProcess={() => {
+                document.getElementById('quy-trinh')?.scrollIntoView({ behavior: 'smooth' });
+              }}
+              onJumpConsult={() => {
+                document.getElementById('tu-van')?.scrollIntoView({ behavior: 'smooth' });
+              }}
+            />
+
+            <div id="danh-sach-khoa-hoc">
+              <CoursePackagesShowcase
+                courses={visibleCourses}
+                siteConfig={siteConfig}
+                hotlineDigits={hotlineDigits}
+                seasonTheme={seasonTheme}
+                isEditingActive={isEditingActive}
+                onQuickSaveCourse={onQuickSaveCourse}
+                onOpenCourseModal={openCourseModal}
               />
             </div>
-
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
-              <div>
-                <p className="text-xs font-semibold text-blue-900">Chương trình chuẩn GDPT 2018</p>
-                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 mt-1">
-                  Các gói khóa học tại Trung Tâm Nhân Trí
-                </h2>
-              </div>
-              <p className="text-sm text-slate-600 max-w-md">
-                Chọn đúng lộ trình theo cấp học. Đăng ký trực tuyến để nhận ngay Thời khóa biểu cá nhân hóa qua Zalo.
-              </p>
-            </div>
-
-            {visibleCourses.length === 0 ? (
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-8 text-center space-y-3">
-                <p className="text-base font-bold text-slate-900">
-                  Trung tâm đang cập nhật lịch chiêu sinh các khối lớp mới
-                </p>
-                <p className="text-sm text-slate-600 max-w-lg mx-auto">
-                  Quý Phụ huynh và Học sinh vui lòng liên hệ trực tiếp Zalo {siteConfig.hotlineZalo} để được tư vấn lộ trình phù hợp.
-                </p>
-                <a
-                  href={sanitizeSafeUrl(siteConfig.zaloUrl, false) || `tel:${hotlineDigits}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg"
-                >
-                  <Phone className="w-4 h-4" />
-                  <span>Nhắn Zalo {siteConfig.hotlineZalo}</span>
-                </a>
-              </div>
-            ) : (
-            <div
-              className={`grid gap-6 ${
-                visibleCourses.length === 1
-                  ? 'max-w-xl mx-auto'
-                  : visibleCourses.length === 2
-                    ? 'lg:grid-cols-2 max-w-4xl mx-auto'
-                    : 'lg:grid-cols-3'
-              }`}
-            >
-              {visibleCourses.map((course) => (
-                <article
-                  key={course.id}
-                  className="flex flex-col justify-between bg-white border border-slate-200 rounded-xl overflow-hidden hover:border-blue-300 transition-colors"
-                >
-                  <div>
-                    <div className="aspect-[16/10] bg-slate-100 overflow-hidden border-b border-slate-100">
-                      <img
-                        src={normalizeAssetUrl(course.imageUrl)}
-                        alt={course.title}
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                    <div className="p-6 space-y-4">
-                      <div className="text-xs text-slate-500 flex items-center gap-2">
-                        <span className="font-semibold text-blue-900">{course.grades}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>Ưu đãi năm -{siteConfig.annualDiscountPercent}%</span>
-                      </div>
-
-                      <InlineEditable
-                        as="h3"
-                        value={course.title}
-                        editMode={isEditingActive}
-                        onSave={(val) => onQuickSaveCourse({ ...course, title: val })}
-                        className="text-lg font-bold text-slate-950 block"
-                      />
-
-                      <div className="pb-4 border-b border-slate-100">
-                        <div className="flex items-baseline gap-1.5">
-                          <InlineEditable
-                            value={String(course.monthlyPrice)}
-                            inputType="number"
-                            editMode={isEditingActive}
-                            displayFormatter={(v) => formatVnd(Number(v) || 0)}
-                            onSave={(val) =>
-                              onQuickSaveCourse({
-                                ...course,
-                                monthlyPrice: Math.max(0, Number(val) || course.monthlyPrice),
-                              })
-                            }
-                            className="font-mono-num text-2xl font-bold text-slate-950"
-                          />
-                          <span className="text-xs text-slate-500">
-                            {course.billingModel === 'PER_SUBJECT' ? '/ môn / tháng' : '/ tháng'}
-                          </span>
-                        </div>
-                        {course.boardingAddonPrice && (
-                          <p className="text-xs text-slate-500 mt-1 font-mono-num">
-                            Bán trú cơm nước: +{formatVnd(course.boardingAddonPrice)} · Đưa rước: +
-                            {formatVnd(course.shuttleAddonPrice || 0)}
-                          </p>
-                        )}
-                      </div>
-
-                      <ul className="space-y-2.5 text-sm text-slate-700">
-                        {course.highlights.map((h, i) => (
-                          <li key={i} className="flex items-start gap-2.5">
-                            <Check className="w-4 h-4 text-blue-900 shrink-0 mt-0.5" />
-                            <span>{h}</span>
-                          </li>
-                        ))}
-                      </ul>
-
-                      <p className="text-xs text-slate-500 pt-2">
-                        Môn học: {course.subjects.join(' · ')}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="px-6 pb-6">
-                    <button
-                      type="button"
-                      onClick={() => openCourseModal(course)}
-                      className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors cursor-pointer"
-                    >
-                      Đăng ký &amp; Tính học phí
-                    </button>
-                  </div>
-                </article>
-              ))}
-            </div>
-            )}
           </section>
 
           {/* Redesigned Interactive Module Soạn Trả Bài (4-Step Visual Journey) */}
@@ -2961,67 +2831,11 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             onOpenParentPortal={() => onChangeFrontendMode('PARENT')}
           />
 
-          {/* Faculty Directory */}
-          <section id="doi-ngu-gv" className="max-w-7xl mx-auto px-6 py-16">
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
-              <div>
-                <p className="text-xs font-semibold text-blue-900">Tốt nghiệp Thạc sĩ, Cử nhân · Tận tâm, tận lực</p>
-                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 mt-1">
-                  Đội ngũ Giáo viên đứng lớp
-                </h2>
-              </div>
-              <p className="text-sm text-slate-600">
-                {bootstrap.teachers.length} thầy cô phụ trách chuyên môn và trả bài tại Cơ sở 1 &amp; Cơ sở 2.
-              </p>
-            </div>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
-              {bootstrap.teachers.slice(0, 8).map((t) => {
-                const avatar = resolveTeacherAvatarDisplay(t);
-                return (
-                  <article
-                    key={t.id}
-                    className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col"
-                  >
-                    {avatar.visible && avatar.src && (
-                      <div className="aspect-square w-full bg-slate-100 border-b border-slate-100 overflow-hidden">
-                        <img
-                          src={avatar.src}
-                          alt={`Giáo viên ${t.name}`}
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
-                          onError={(e) => {
-                            const fallback = resolveTeacherAvatarDisplay({
-                              ...t,
-                              avatarMode: 'PRESET',
-                              avatarUrl: undefined,
-                            });
-                            if (fallback.src && e.currentTarget.src !== fallback.src) {
-                              e.currentTarget.src = fallback.src;
-                            }
-                          }}
-                          className="w-full h-full object-cover"
-                        />
-                      </div>
-                    )}
-                    <div className="p-5 flex-1 flex flex-col justify-between">
-                      <div>
-                        <p className="text-base font-bold text-slate-950 leading-snug">{t.name}</p>
-                        <p className="text-xs text-blue-900 font-semibold mt-1">
-                          {t.subjects.join(' · ')}
-                        </p>
-                      </div>
-                      <div className="mt-3.5 pt-3 border-t border-slate-100 text-xs text-slate-600 space-y-1">
-                        <p className="text-slate-700 font-medium">{t.degree}</p>
-                        <p className="font-mono-num text-slate-500">
-                          {t.experienceYears} năm kinh nghiệm · {t.roomDefault}
-                        </p>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          </section>
+          {/* Dual-View Faculty Directory with Enhanced Hover Feedback */}
+          <FacultyDirectoryShowcase
+            teachers={bootstrap.teachers}
+            seasonTheme={seasonTheme}
+          />
 
           {/* Fee Estimator + 24/7 AI Consultation */}
           <section id="tu-van" className="bg-slate-950 text-white py-16">

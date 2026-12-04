@@ -333,15 +333,20 @@ export const SoanTraBaiShowcase: React.FC<SoanTraBaiShowcaseProps> = ({
 
         {/* Authentic Center Photo Strip below the 4-step visual module */}
         {gallery.length > 1 && (
-          <div className="mt-10 pt-8 border-t border-slate-200/80">
-            <p className="text-xs font-extrabold uppercase tracking-wider text-slate-500 mb-4">
-              Khoảnh khắc thực tế tại lớp học Nhân Trí Long Xuyên
-            </p>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="mt-12 sm:mt-14 pt-10 border-t border-slate-200/80">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-6">
+              <p className="text-xs sm:text-sm font-extrabold tracking-wide text-slate-800">
+                Khoảnh khắc thực tế tại lớp học Nhân Trí Long Xuyên
+              </p>
+              <span className="text-xs text-slate-500">
+                Cơ sở 1 · Cơ sở 2 · Hình ảnh ghi nhận trực tiếp tại lớp
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6">
               {gallery.slice(1, 5).map((photo) => (
                 <figure
                   key={photo.id}
-                  className="group bg-white border border-slate-200/90 rounded-xl overflow-hidden shadow-xs hover:shadow-md transition-all"
+                  className="group flex flex-col bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-xs transition-all duration-200 ease-out hover:-translate-y-1 hover:shadow-lg hover:border-slate-300"
                 >
                   <div className="aspect-[4/3] bg-slate-100 overflow-hidden">
                     <img
@@ -350,14 +355,14 @@ export const SoanTraBaiShowcase: React.FC<SoanTraBaiShowcaseProps> = ({
                       loading="lazy"
                       decoding="async"
                       referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                     />
                   </div>
-                  <figcaption className="p-3.5">
-                    <p className="text-xs sm:text-sm font-bold text-slate-950 line-clamp-1">
+                  <figcaption className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-1.5">
+                    <p className="text-sm font-bold text-slate-950 leading-snug line-clamp-1">
                       {photo.title}
                     </p>
-                    <p className="text-[11px] sm:text-xs text-slate-600 mt-0.5 line-clamp-2">
+                    <p className="text-xs text-slate-600 leading-relaxed line-clamp-2">
                       {photo.caption}
                     </p>
                   </figcaption>
