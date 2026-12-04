@@ -114,6 +114,14 @@ import { SoanTraBaiShowcase } from './SoanTraBaiShowcase';
 import { OnboardingStepsInfographic } from './OnboardingStepsInfographic';
 import { CoursePackagesShowcase } from './CoursePackagesShowcase';
 import { FacultyDirectoryShowcase } from './FacultyDirectoryShowcase';
+import {
+  ClassroomPortalFeatureShowcase,
+  ParentPortalFeatureShowcase,
+  PortalSeasonalBackdropMotif,
+  PortalSeasonalTopBar,
+  PortalVisualPhotoStage,
+  resolveExamSubjectCoverImage,
+} from './PortalModeVisualEnhancements';
 
 const BrandedPrintModal = lazy(() =>
   import('./BrandedPrintModal').then((m) => ({ default: m.BrandedPrintModal })),
@@ -1322,15 +1330,40 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
       {frontendMode === 'TEACHER_STUDENT' && (
         <main>
           {authPolicy.requireAuthForClassroom && !currentUser ? (
-            <ClassroomAuthGate
-              policy={authPolicy}
-              siteConfig={siteConfig}
-              authBusy={authBusy}
-              onStudentLogin={onStudentLogin}
-              onSignInGmail={onSignInGmail}
-              onQuickPreviewRole={onQuickPreviewRole}
-              onOpenQuickLookup={() => setShowQuickLookup(true)}
-            />
+            <>
+              <ClassroomAuthGate
+                policy={authPolicy}
+                siteConfig={siteConfig}
+                authBusy={authBusy}
+                seasonTheme={seasonTheme}
+                activeSeason={activeSeason}
+                allowVisitorPreview={seasonalConfig.allowVisitorPreview}
+                onPreviewSeason={(s) => setPreviewSeason(s)}
+                zaloUrl={contactLinks.zaloUrl}
+                onStudentLogin={onStudentLogin}
+                onSignInGmail={onSignInGmail}
+                onQuickPreviewRole={onQuickPreviewRole}
+                onOpenQuickLookup={() => setShowQuickLookup(true)}
+              />
+              <ClassroomPortalFeatureShowcase
+                seasonTheme={seasonTheme}
+                stats={{
+                  timetableCount: liveTimetable.length,
+                  teachersCount: bootstrap.stats.teachersCount || bootstrap.teachers.length,
+                  examsCount: liveExams.length,
+                  studentsCount: bootstrap.stats.activeStudents,
+                }}
+                allowDemoPreview={authPolicy.allowDemoPreview}
+                onOpenQuickLookup={() => setShowQuickLookup(true)}
+                onQuickPreviewStudent={
+                  onQuickPreviewRole ? () => onQuickPreviewRole('STUDENT') : undefined
+                }
+                onQuickPreviewTeacher={
+                  onQuickPreviewRole ? () => onQuickPreviewRole('TEACHER') : undefined
+                }
+              />
+              {fanpageFeedSection}
+            </>
           ) : (
             <>
               {currentUser && (
@@ -1518,124 +1551,167 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                 </section>
               )}
 
-              {/* Compact Academic Hero */}
-              <section className="bg-slate-50 border-b border-slate-200">
-                <div className="max-w-7xl mx-auto px-6 py-10 lg:py-12">
-                  <div className="grid lg:grid-cols-12 gap-8 items-stretch">
-                    <div className="lg:col-span-7 flex flex-col justify-between space-y-5">
-                      <div className="space-y-3">
-                        <p className="text-xs font-semibold text-blue-900 flex items-center gap-2">
-                          <span>Cổng Vào Lớp · Giáo viên &amp; Học sinh</span>
-                          <span aria-hidden="true" className="text-slate-300">·</span>
+              {/* Stylized 4-Season Academic Hero */}
+              <section
+                className={`${seasonTheme.surfaceTintClass} border-b ${seasonTheme.cardBorderClass} relative overflow-hidden`}
+              >
+                <PortalSeasonalBackdropMotif theme={seasonTheme} />
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-10 sm:pt-7 sm:pb-12 relative z-10 space-y-5">
+                  <PortalSeasonalTopBar
+                    seasonTheme={seasonTheme}
+                    activeSeason={activeSeason}
+                    allowVisitorPreview={seasonalConfig.allowVisitorPreview}
+                    onPreviewSeason={(s) => setPreviewSeason(s)}
+                    shareTitle={`${siteConfig.centerName} — Cổng Vào Lớp`}
+                    shareText={siteConfig.heroSubtitleTeacherStudent}
+                    zaloUrl={contactLinks.zaloUrl}
+                  />
+
+                  <div
+                    className={`rounded-2xl overflow-hidden border ${seasonTheme.heroFrameBorderClass} bg-white shadow-xl shadow-slate-900/10`}
+                  >
+                    <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
+                      <div className="lg:col-span-7 p-6 sm:p-8 lg:p-10 flex flex-col justify-between space-y-6">
+                        <div className="space-y-3.5">
+                          <p
+                            className="text-xs font-extrabold tracking-wide uppercase flex flex-wrap items-center gap-2"
+                            style={{ color: seasonTheme.accentPrimaryHex }}
+                          >
+                            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                            <span>Cổng Vào Lớp · Giáo viên &amp; Học sinh</span>
+                            <span aria-hidden="true" className="text-slate-300">·</span>
+                            <InlineEditable
+                              value={siteConfig.slogan}
+                              editMode={isEditingActive}
+                              onSave={(val) => onQuickSaveConfig({ slogan: val })}
+                              className="text-slate-500 font-semibold normal-case tracking-normal"
+                            />
+                          </p>
                           <InlineEditable
-                            value={siteConfig.slogan}
+                            as="h1"
+                            value={siteConfig.heroTitleTeacherStudent}
                             editMode={isEditingActive}
-                            onSave={(val) => onQuickSaveConfig({ slogan: val })}
-                            className="text-slate-500 font-medium"
+                            onSave={(val) => onQuickSaveConfig({ heroTitleTeacherStudent: val })}
+                            className="text-2xl sm:text-3xl lg:text-[36px] font-extrabold tracking-tight text-slate-950 leading-[1.16]"
                           />
-                        </p>
-                    <InlineEditable
-                      as="h1"
-                      value={siteConfig.heroTitleTeacherStudent}
-                      editMode={isEditingActive}
-                      onSave={(val) => onQuickSaveConfig({ heroTitleTeacherStudent: val })}
-                      className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-slate-950 leading-[1.18]"
-                    />
-                    <InlineEditable
-                      as="p"
-                      multiline
-                      value={siteConfig.heroSubtitleTeacherStudent}
-                      editMode={isEditingActive}
-                      onSave={(val) => onQuickSaveConfig({ heroSubtitleTeacherStudent: val })}
-                      className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-2xl"
-                    />
-                  </div>
+                          <InlineEditable
+                            as="p"
+                            multiline
+                            value={siteConfig.heroSubtitleTeacherStudent}
+                            editMode={isEditingActive}
+                            onSave={(val) => onQuickSaveConfig({ heroSubtitleTeacherStudent: val })}
+                            className="text-sm sm:text-[15px] text-slate-600 leading-relaxed max-w-2xl"
+                          />
+                        </div>
 
-                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                    <a
-                      href="#tkb-tuan"
-                      className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg transition-colors"
-                    >
-                      <Calendar className="w-4 h-4" />
-                      <span>Xem Thời khóa biểu Tuần</span>
-                    </a>
-                    <a
-                      href="#luyen-de-gdpt"
-                      className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-900 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg transition-colors"
-                    >
-                      <BookOpen className="w-4 h-4 text-blue-900" />
-                      <span>Luyện đề GDPT 2018</span>
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (currentUser) {
-                          onOpenCms('scores');
-                        } else {
-                          onSignInGmail('AUTO').catch(() => {});
-                        }
-                      }}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-red-700 bg-white border border-red-200 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                    >
-                      <Sparkles className="w-4 h-4" />
-                      <span>Chụp bài kiểm tra quét AI</span>
-                    </button>
-                  </div>
+                        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                          <a
+                            href="#tkb-tuan"
+                            className={`inline-flex items-center gap-2 px-4 sm:px-5 min-h-[44px] text-xs sm:text-sm font-bold rounded-xl shadow-md transition-all whitespace-nowrap ${seasonTheme.buttonPrimaryClass}`}
+                          >
+                            <Calendar className="w-4 h-4 shrink-0" />
+                            <span>Xem Thời khóa biểu Tuần</span>
+                          </a>
+                          <a
+                            href="#luyen-de-gdpt"
+                            className={`inline-flex items-center gap-2 px-4 min-h-[44px] text-xs sm:text-sm font-bold rounded-xl transition-colors whitespace-nowrap ${seasonTheme.buttonSecondaryClass}`}
+                          >
+                            <BookOpen className="w-4 h-4 shrink-0" />
+                            <span>Luyện đề GDPT 2018</span>
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (currentUser) {
+                                onOpenCms('scores');
+                              } else {
+                                onSignInGmail('AUTO').catch(() => {});
+                              }
+                            }}
+                            className="inline-flex items-center gap-2 px-4 min-h-[44px] text-xs sm:text-sm font-bold text-amber-950 bg-amber-100/90 hover:bg-amber-200/80 border border-amber-300 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            <Sparkles className="w-4 h-4 text-amber-700 shrink-0" />
+                            <span>Chụp bài kiểm tra</span>
+                          </button>
+                        </div>
 
-                  <div className="grid grid-cols-3 gap-4 pt-4 border-t border-slate-200/80 text-xs">
-                    <div>
-                      <p className="font-mono-num text-lg font-bold text-blue-950">
-                        {liveTimetable.length} ca học
-                      </p>
-                      <p className="text-slate-500">Sáng · Chiều · Tối đồng bộ</p>
-                    </div>
-                    <div>
-                      <p className="font-mono-num text-lg font-bold text-blue-950">
-                        {bootstrap.teachers.length} giáo viên
-                      </p>
-                      <p className="text-slate-500">Đứng lớp &amp; Trả bài trực tiếp</p>
-                    </div>
-                    <div>
-                      <p className="font-mono-num text-lg font-bold text-red-700">
-                        {liveExams.length} bộ đề
-                      </p>
-                      <p className="text-slate-500">Chuẩn quốc gia GDPT 2018</p>
+                        <div className="grid grid-cols-3 gap-4 pt-5 border-t border-slate-100 text-xs">
+                          <div>
+                            <p
+                              className="font-mono-num text-lg sm:text-xl font-extrabold"
+                              style={{ color: seasonTheme.accentPrimaryHex }}
+                            >
+                              {liveTimetable.length} ca học
+                            </p>
+                            <p className="text-slate-500 mt-0.5">Sáng · Chiều · Tối đồng bộ</p>
+                          </div>
+                          <div>
+                            <p
+                              className="font-mono-num text-lg sm:text-xl font-extrabold"
+                              style={{ color: seasonTheme.accentPrimaryHex }}
+                            >
+                              {bootstrap.teachers.length} giáo viên
+                            </p>
+                            <p className="text-slate-500 mt-0.5">Đứng lớp &amp; Trả bài trực tiếp</p>
+                          </div>
+                          <div>
+                            <p className="font-mono-num text-lg sm:text-xl font-extrabold text-amber-700">
+                              {liveExams.length} bộ đề
+                            </p>
+                            <p className="text-slate-500 mt-0.5">Chuẩn quốc gia GDPT 2018</p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="lg:col-span-5">
+                        <PortalVisualPhotoStage
+                          seasonTheme={seasonTheme}
+                          minHeightClass="min-h-[250px] sm:min-h-[300px] lg:min-h-full"
+                          slides={[
+                            {
+                              id: 'ts-hero-1',
+                              eyebrow: siteConfig.centerName,
+                              title: 'Lớp học năng động · Kèm sát từng học sinh',
+                              caption: siteConfig.heroCaption || siteConfig.philosophy,
+                              imageUrl:
+                                normalizeAssetUrl(siteConfig.heroImageUrl) ||
+                                '/assets/activities/classroom_review.jpg',
+                            },
+                            {
+                              id: 'ts-hero-2',
+                              eyebrow: 'Ôn luyện chuẩn GDPT 2018',
+                              title: 'Làm đề trực tuyến — Xem lời giải tức thì',
+                              caption:
+                                'Kho đề bám sát chương trình Tiểu học – THCS – Tuyển sinh 10 An Giang.',
+                              imageUrl: '/assets/activities/exam_prep.jpg',
+                            },
+                            {
+                              id: 'ts-hero-3',
+                              eyebrow: 'Tổ Giáo viên Trả kiểm bài Nhân Trí',
+                              title: 'Vững bài cũ, sẵn sàng bài mới mỗi buổi học',
+                              caption:
+                                'Tự động bố trí ca tối 17h30–19h00 khi trùng giờ Thể dục tại trường.',
+                              imageUrl: '/assets/activities/math_geometry.jpg',
+                            },
+                          ]}
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
-
-                <div className="lg:col-span-5">
-                  <div className="relative h-full min-h-[250px] rounded-xl overflow-hidden border border-slate-200 bg-slate-200">
-                    <img
-                      src={normalizeAssetUrl(siteConfig.heroImageUrl)}
-                      alt={siteConfig.centerName}
-                      fetchPriority="high"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/85 via-slate-950/40 to-transparent p-4 text-white">
-                      <p className="text-xs font-semibold">{siteConfig.centerName}</p>
-                      <InlineEditable
-                        value={siteConfig.heroCaption}
-                        editMode={isEditingActive}
-                        darkSurface
-                        onSave={(val) => onQuickSaveConfig({ heroCaption: val })}
-                        className="text-[11px] text-slate-200 mt-0.5 block"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
+              </section>
 
           {/* Live Dynamic Weekly Timetable Viewer */}
-          <section id="tkb-tuan" className="max-w-7xl mx-auto px-6 py-12 space-y-6">
+          <section id="tkb-tuan" className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-14 space-y-6">
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
               <div>
-                <p className="text-xs font-semibold text-blue-900">Đồng bộ lịch giáo viên &amp; lịch học sinh</p>
-                <h2 className="text-2xl font-bold tracking-tight text-slate-950 mt-0.5">
+                <p
+                  className="text-xs font-extrabold uppercase tracking-wide"
+                  style={{ color: seasonTheme.accentPrimaryHex }}
+                >
+                  Đồng bộ lịch giáo viên &amp; lịch học sinh
+                </p>
+                <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 mt-0.5">
                   Thời khóa biểu động tuần hiện tại
                 </h2>
               </div>
@@ -1644,7 +1720,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                 <select
                   value={filterClass}
                   onChange={(e) => setFilterClass(e.target.value)}
-                  className="h-9 px-3 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+                  className="min-h-[40px] px-3 text-xs font-semibold bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-blue-900"
                 >
                   <option value="ALL">Tất cả khối lớp ({classOptions.length})</option>
                   {classOptions.map((c) => (
@@ -1654,7 +1730,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                   ))}
                 </select>
 
-                <div className="inline-flex border border-slate-200 rounded-lg overflow-hidden text-xs font-medium">
+                <div className="inline-flex border border-slate-200 rounded-xl overflow-hidden text-xs font-bold bg-white shadow-xs">
                   {[
                     { id: 'ALL', label: 'Cả ngày' },
                     { id: 'SANG', label: 'Sáng' },
@@ -1665,37 +1741,52 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                       key={p.id}
                       type="button"
                       onClick={() => setFilterPeriod(p.id as 'ALL' | 'SANG' | 'CHIEU' | 'TOI')}
-                      className={`px-3 h-9 cursor-pointer transition-colors ${
+                      className={`px-3 min-h-[40px] cursor-pointer transition-colors whitespace-nowrap ${
                         filterPeriod === p.id
-                          ? 'bg-blue-900 text-white'
+                          ? 'text-white'
                           : 'bg-white text-slate-700 hover:bg-slate-50'
                       }`}
+                      style={
+                        filterPeriod === p.id
+                          ? { backgroundColor: seasonTheme.accentPrimaryHex }
+                          : undefined
+                      }
                     >
                       {p.label}
                     </button>
                   ))}
                 </div>
 
-                <div className="inline-flex border border-slate-200 rounded-lg overflow-hidden text-xs font-medium">
+                <div className="inline-flex border border-slate-200 rounded-xl overflow-hidden text-xs font-bold bg-white shadow-xs">
                   <button
                     type="button"
                     onClick={() => setShowTodayOnly(true)}
-                    className={`px-3 h-9 cursor-pointer transition-colors ${
+                    className={`px-3 min-h-[40px] cursor-pointer transition-colors whitespace-nowrap ${
                       showTodayOnly
-                        ? 'bg-blue-900 text-white'
+                        ? 'text-white'
                         : 'bg-white text-slate-700 hover:bg-slate-50'
                     }`}
+                    style={
+                      showTodayOnly
+                        ? { backgroundColor: seasonTheme.accentPrimaryHex }
+                        : undefined
+                    }
                   >
                     Hôm nay ({DAY_LABELS[todayDay]})
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowTodayOnly(false)}
-                    className={`px-3 h-9 cursor-pointer transition-colors ${
+                    className={`px-3 min-h-[40px] cursor-pointer transition-colors whitespace-nowrap ${
                       !showTodayOnly
-                        ? 'bg-blue-900 text-white'
+                        ? 'text-white'
                         : 'bg-white text-slate-700 hover:bg-slate-50'
                     }`}
+                    style={
+                      !showTodayOnly
+                        ? { backgroundColor: seasonTheme.accentPrimaryHex }
+                        : undefined
+                    }
                   >
                     Cả tuần
                   </button>
@@ -1720,28 +1811,31 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                 return (
                   <div
                     key={day}
-                    className={`bg-white rounded-xl overflow-hidden flex flex-col border ${
+                    className={`bg-white rounded-2xl overflow-hidden flex flex-col border transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${
                       isToday
-                        ? 'border-blue-900 ring-1 ring-blue-900/15'
-                        : 'border-slate-200'
+                        ? `${seasonTheme.accentBorderClass} ring-1 ring-slate-900/5 shadow-sm`
+                        : 'border-slate-200/90'
                     }`}
                   >
                     <div
-                      className={`px-4 py-2.5 border-b flex items-center justify-between ${
+                      className={`px-4 py-3 border-b flex items-center justify-between ${
                         isToday
-                          ? 'bg-blue-50/90 border-blue-200'
-                          : 'bg-slate-50 border-slate-200'
+                          ? `${seasonTheme.accentSoftBgClass} ${seasonTheme.accentBorderClass}`
+                          : 'bg-slate-50/80 border-slate-200'
                       }`}
                     >
-                      <span className="text-xs font-bold text-slate-950 flex items-center gap-2">
+                      <span className="text-xs font-extrabold text-slate-950 flex items-center gap-2">
                         <span>{DAY_LABELS[day]}</span>
                         {isToday && (
-                          <span className="text-[10px] font-semibold text-blue-900 uppercase tracking-wider">
+                          <span
+                            className="text-[11px] font-bold"
+                            style={{ color: seasonTheme.accentPrimaryHex }}
+                          >
                             · Hôm nay
                           </span>
                         )}
                       </span>
-                      <span className="font-mono-num text-[11px] text-slate-500">
+                      <span className="font-mono-num text-[11px] font-semibold text-slate-500">
                         {daySlots.length} ca
                       </span>
                     </div>
@@ -1750,14 +1844,17 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                         <p className="p-4 text-xs text-slate-400">Không có lịch theo bộ lọc hiện tại.</p>
                       ) : (
                         daySlots.map((slot) => (
-                          <div key={slot.id} className="p-3.5 space-y-1 hover:bg-slate-50/70">
+                          <div key={slot.id} className="p-3.5 space-y-1 hover:bg-slate-50/70 transition-colors">
                             <div className="flex items-center justify-between gap-2 text-[11px]">
-                              <span className="font-mono-num font-semibold text-blue-900">
+                              <span
+                                className="font-mono-num font-bold"
+                                style={{ color: seasonTheme.accentPrimaryHex }}
+                              >
                                 {slot.timeRange}
                               </span>
-                              <span className="font-semibold text-slate-700">{slot.centerClass}</span>
+                              <span className="font-bold text-slate-700">{slot.centerClass}</span>
                             </div>
-                            <p className="text-sm font-bold text-slate-950">{slot.subject}</p>
+                            <p className="text-sm font-extrabold text-slate-950">{slot.subject}</p>
                             <p className="text-xs text-slate-600">
                               {slot.teacherName} · {slot.room}
                               {slot.slotType === 'BU_THE_DUC' && (
@@ -1779,16 +1876,24 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
 
           {/* Interactive National GDPT 2018 Exam Practice */}
           {siteConfig.enableOnlineExams && (
-            <section id="luyen-de-gdpt" className="bg-slate-50 border-y border-slate-200 py-12">
-              <div className="max-w-7xl mx-auto px-6 space-y-6">
+            <section
+              id="luyen-de-gdpt"
+              className={`${seasonTheme.surfaceTintClass} border-y ${seasonTheme.cardBorderClass} py-12 sm:py-16`}
+            >
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6">
                 <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
                   <div>
-                    <p className="text-xs font-semibold text-blue-900">Thực hành trực tiếp &amp; Chấm điểm tức thì</p>
-                    <h2 className="text-2xl font-bold tracking-tight text-slate-950 mt-0.5">
+                    <p
+                      className="text-xs font-extrabold uppercase tracking-wide"
+                      style={{ color: seasonTheme.accentPrimaryHex }}
+                    >
+                      Thực hành trực tiếp &amp; Chấm điểm tức thì
+                    </p>
+                    <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 mt-0.5">
                       Thư viện Đề chuẩn Quốc gia (GDPT 2018)
                     </h2>
                   </div>
-                  <p className="text-xs text-slate-600">
+                  <p className="text-xs sm:text-sm text-slate-600 max-w-md">
                     Học sinh có thể làm bài ngay tại đây; đăng nhập Gmail để tự động lưu điểm vào Học bạ Online.
                   </p>
                 </div>
@@ -1929,56 +2034,75 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                     </Suspense>
                   </div>
                 ) : (
-                  <div className="grid md:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                     {liveExams.map((ex) => (
-                      <div
+                      <article
                         key={ex.id}
-                        className="p-5 bg-white border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                        className="group bg-white border border-slate-200/90 rounded-2xl overflow-hidden flex flex-col sm:flex-row items-stretch shadow-xs hover:shadow-lg hover:-translate-y-0.5 transition-all duration-200"
                       >
-                        <div className="space-y-1">
-                          <p className="text-xs text-slate-500">
-                            Khối {ex.grade} · {ex.subject} · {ex.durationMinutes} phút · {ex.questions.length} câu
-                          </p>
-                          <h3 className="text-sm font-bold text-slate-950">{ex.title}</h3>
-                          <p className="text-xs text-slate-600">{ex.curriculumStandard}</p>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const { buildExamDocumentHtml } = await import(
-                                '../lib/brandedDocumentExporter'
-                              );
-                              setFrontendPrintDoc({
-                                title: ex.title,
-                                fileName: `DeThi_NhanTri_Lop${ex.grade}_${ex.id.slice(0, 6)}.html`,
-                                html: buildExamDocumentHtml({
-                                  exam: ex,
-                                  includeAnswerKey: false,
-                                  studentName: currentUser?.name,
-                                  siteConfig,
-                                }),
-                              });
+                        <div className="sm:w-36 md:w-40 aspect-[16/9] sm:aspect-auto bg-slate-100 shrink-0 overflow-hidden">
+                          <img
+                            src={resolveExamSubjectCoverImage(ex.subject)}
+                            alt={`Đề luyện tập môn ${ex.subject} khối ${ex.grade}`}
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              e.currentTarget.src = '/assets/activities/exam_prep.jpg';
                             }}
-                            className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-                            title="In hoặc tải đề thi có gắn Logo & Watermark Nhân Trí"
-                          >
-                            <Printer className="w-3.5 h-3.5" />
-                            <span>In đề</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveExam(ex);
-                              setExamAnswers({});
-                              setExamResult(null);
-                            }}
-                            className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-                          >
-                            Làm bài ngay
-                          </button>
+                            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                          />
                         </div>
-                      </div>
+                        <div className="p-4 sm:p-5 flex-1 min-w-0 flex flex-col justify-between gap-3">
+                          <div className="space-y-1">
+                            <p
+                              className="text-xs font-bold font-mono-num"
+                              style={{ color: seasonTheme.accentPrimaryHex }}
+                            >
+                              Khối {ex.grade} · {ex.subject} · {ex.durationMinutes} phút · {ex.questions.length} câu
+                            </p>
+                            <h3 className="text-sm sm:text-base font-extrabold text-slate-950 leading-snug">
+                              {ex.title}
+                            </h3>
+                            <p className="text-xs text-slate-600 line-clamp-2">{ex.curriculumStandard}</p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveExam(ex);
+                                setExamAnswers({});
+                                setExamResult(null);
+                              }}
+                              className={`min-h-[38px] px-4 py-1.5 text-xs font-bold rounded-xl transition-all whitespace-nowrap cursor-pointer ${seasonTheme.buttonPrimaryClass}`}
+                            >
+                              Làm bài ngay
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const { buildExamDocumentHtml } = await import(
+                                  '../lib/brandedDocumentExporter'
+                                );
+                                setFrontendPrintDoc({
+                                  title: ex.title,
+                                  fileName: `DeThi_NhanTri_Lop${ex.grade}_${ex.id.slice(0, 6)}.html`,
+                                  html: buildExamDocumentHtml({
+                                    exam: ex,
+                                    includeAnswerKey: false,
+                                    studentName: currentUser?.name,
+                                    siteConfig,
+                                  }),
+                                });
+                              }}
+                              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+                              title="In hoặc tải đề thi có gắn Logo & Watermark Nhân Trí"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              <span>In đề</span>
+                            </button>
+                          </div>
+                        </div>
+                      </article>
                     ))}
                   </div>
                 )}
@@ -1997,27 +2121,56 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
       {/* ===================================================================== */}
       {frontendMode === 'PARENT' && (
         <main>
-          <section className="bg-slate-50 border-b border-slate-200">
-            <div className="max-w-7xl mx-auto px-6 py-10 lg:py-12 space-y-6">
-              <div className="max-w-3xl space-y-2.5">
-                <p className="text-xs font-semibold text-blue-900">
-                  Cổng Phụ huynh · Học bạ Online &amp; Thanh toán học phí
-                </p>
-                <InlineEditable
-                  as="h1"
-                  value={siteConfig.heroTitleParent}
-                  editMode={isEditingActive}
-                  onSave={(val) => onQuickSaveConfig({ heroTitleParent: val })}
-                  className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-slate-950 leading-[1.18]"
-                />
-                <InlineEditable
-                  as="p"
-                  multiline
-                  value={siteConfig.heroSubtitleParent}
-                  editMode={isEditingActive}
-                  onSave={(val) => onQuickSaveConfig({ heroSubtitleParent: val })}
-                  className="text-sm sm:text-base text-slate-600 leading-relaxed"
-                />
+          <section
+            className={`${seasonTheme.surfaceTintClass} border-b ${seasonTheme.cardBorderClass} relative overflow-hidden`}
+          >
+            <PortalSeasonalBackdropMotif theme={seasonTheme} />
+
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-10 sm:pt-7 sm:pb-12 relative z-10 space-y-6">
+              <PortalSeasonalTopBar
+                seasonTheme={seasonTheme}
+                activeSeason={activeSeason}
+                allowVisitorPreview={seasonalConfig.allowVisitorPreview}
+                onPreviewSeason={(s) => setPreviewSeason(s)}
+                shareTitle={`${siteConfig.centerName} — Cổng Phụ huynh`}
+                shareText={siteConfig.heroSubtitleParent}
+                zaloUrl={contactLinks.zaloUrl}
+              />
+
+              {/* Editorial Parent Portal Masthead */}
+              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+                <div className="max-w-3xl space-y-2">
+                  <p
+                    className="text-xs font-extrabold uppercase tracking-wide flex items-center gap-1.5"
+                    style={{ color: seasonTheme.accentPrimaryHex }}
+                  >
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span>Cổng Phụ huynh · Học bạ Online &amp; Thanh toán học phí VietQR</span>
+                  </p>
+                  <InlineEditable
+                    as="h1"
+                    value={siteConfig.heroTitleParent}
+                    editMode={isEditingActive}
+                    onSave={(val) => onQuickSaveConfig({ heroTitleParent: val })}
+                    className="text-2xl sm:text-3xl lg:text-[38px] font-extrabold tracking-tight text-slate-950 leading-[1.15]"
+                  />
+                  <InlineEditable
+                    as="p"
+                    multiline
+                    value={siteConfig.heroSubtitleParent}
+                    editMode={isEditingActive}
+                    onSave={(val) => onQuickSaveConfig({ heroSubtitleParent: val })}
+                    className="text-sm sm:text-[15px] text-slate-600 leading-relaxed"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-semibold text-slate-600 shrink-0">
+                  <span>Học bạ GDPT 2018</span>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <span>Lịch học đồng bộ</span>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <span>VietQR minh bạch</span>
+                </div>
               </div>
 
               {!workspace || !currentUser || currentUser.role === 'STUDENT' ? (
@@ -2025,6 +2178,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                   policy={authPolicy}
                   siteConfig={siteConfig}
                   authBusy={authBusy}
+                  seasonTheme={seasonTheme}
                   onParentPhoneLogin={onParentPhoneLogin}
                   onSignInGmail={onSignInGmail}
                   onOpenRoleModal={onOpenRoleModal}
@@ -2747,10 +2901,27 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
               )}
             </div>
           </section>
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-10">
-            <FrontendBannerSlot banners={promoBanners} placement="MID_PAGE" mode={frontendMode} />
-            <FrontendEditorialFeed articles={editorialArticles} />
-          </div>
+
+          {/* Photo-rich Parent Portal Visual Tour & Onboarding Guide */}
+          {(!workspace || !currentUser || currentUser.role === 'STUDENT') && (
+            <ParentPortalFeatureShowcase
+              seasonTheme={seasonTheme}
+              stats={{
+                teachersCount: bootstrap.stats.teachersCount || bootstrap.teachers.length,
+                studentsCount: bootstrap.stats.activeStudents,
+                examsCount: liveExams.length,
+              }}
+              allowDemoPreview={authPolicy.allowDemoPreview}
+              onJumpToAuth={() =>
+                document.getElementById('parent-auth-gate')?.scrollIntoView({ behavior: 'smooth' })
+              }
+              onQuickPreviewParent={
+                onQuickPreviewRole ? () => onQuickPreviewRole('PARENT') : undefined
+              }
+            />
+          )}
+
+          {fanpageFeedSection}
         </main>
       )}
 
