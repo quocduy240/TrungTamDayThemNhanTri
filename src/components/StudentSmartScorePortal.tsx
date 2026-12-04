@@ -4,9 +4,6 @@ import {
   Camera,
   CheckCircle2,
   Clock,
-  Download,
-  FileSpreadsheet,
-  FolderTree,
   Image as ImageIcon,
   Loader2,
   PenLine,
@@ -16,7 +13,6 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import {
-  buildClientArchiveFolderPreview,
   scanExamDocumentPhoto,
   type ScannedDocumentResult,
 } from '../lib/documentScanner';
@@ -24,6 +20,7 @@ import {
   formatExamTypeLabel,
   SCORE_EXAM_TYPE_OPTIONS,
 } from '../lib/scoreSmartEngine';
+import { ModuleQuickGuideBar } from './ModuleQuickGuideBar';
 import type {
   AuthUser,
   ExamArchiveItem,
@@ -68,24 +65,12 @@ const DEFAULT_SUBJECTS = [
   'Tin Học',
 ];
 
-function downloadCsvFile(filename: string, csvContent: string) {
-  const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
-
 export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = ({
   currentUser,
   students,
   subjectCatalog,
   examArchives,
-  scoreAuditLogs,
+  scoreAuditLogs: _scoreAuditLogs,
   onRefresh,
 }) => {
   const [entryMode, setEntryMode] = useState<'SMART_PHOTO' | 'MANUAL'>('SMART_PHOTO');
@@ -189,31 +174,12 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
     return () => window.clearInterval(timer);
   }, [bgJobs, onRefresh]);
 
-  const previewFolderPath = useMemo(() => {
-    if (!activeStudent) return '';
-    return buildClientArchiveFolderPreview(
-      activeStudent.code,
-      activeStudent.fullName,
-      subject,
-      examType,
-      examDate,
-    );
-  }, [activeStudent, subject, examType, examDate]);
-
   const myArchives = useMemo(
     () =>
       (examArchives || [])
         .filter((a) => !activeStudent || a.studentId === activeStudent.id)
         .slice(0, 12),
     [examArchives, activeStudent],
-  );
-
-  const myAuditLogs = useMemo(
-    () =>
-      (scoreAuditLogs || [])
-        .filter((l) => !activeStudent || l.studentId === activeStudent.id)
-        .slice(0, 10),
-    [scoreAuditLogs, activeStudent],
   );
 
   const handlePhotoSelected = async (file: File | null | undefined) => {
@@ -281,7 +247,7 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
         setScannedDoc(null);
         setFeedback({
           type: 'success',
-          text: 'Đã tải ảnh trắng đen lên thư mục lưu trữ! AI đang phân tích ngầm — bạn có thể tiếp tục chụp bài khác hoặc thoát màn hình.',
+          text: 'Đã gửi ảnh bài kiểm tra thành công! Hệ thống đang tự động đọc điểm — bạn có thể tiếp tục thao tác khác.',
         });
       } else if (res.archive) {
         setLatestResult({ archive: res.archive, score: res.score });
@@ -291,7 +257,7 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
         setFeedback({
           type: flagged ? 'warning' : 'success',
           text: flagged
-            ? `AI đã đọc ${res.archive.extractedScore}đ môn ${res.archive.subject} nhưng có cảnh báo cần Giáo viên đối chiếu lại.`
+            ? `Đã ghi nhận ${res.archive.extractedScore}đ môn ${res.archive.subject} — cần Giáo viên xem lại giúp em cho chính xác.`
             : `Đã lưu bài kiểm tra (${res.archive.extractedScore}đ · ${res.archive.subject}) vào bảng điểm và gửi Giáo viên xác nhận.`,
         });
       }
@@ -335,8 +301,8 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
       setFeedback({
         type: hasFlags ? 'warning' : 'success',
         text: hasFlags
-          ? `Đã ghi nhận ${res.score.score}đ môn ${res.score.subject} (Đang chờ Giáo viên đối chiếu vì: ${res.score.anomalyFlags![0]}).`
-          : `Đã ghi nhận ${res.score.score}đ (${formatExamTypeLabel(res.score.examType)} · ${res.score.subject}) và lưu nhật ký nhập điểm.`,
+          ? `Đã ghi nhận ${res.score.score}đ môn ${res.score.subject} (Đang chờ Giáo viên đối chiếu: ${res.score.anomalyFlags![0]}).`
+          : `Đã lưu ${res.score.score}đ (${formatExamTypeLabel(res.score.examType)} · ${res.score.subject}) vào sổ học tập.`,
       });
     } catch (err) {
       setFeedback({
@@ -358,15 +324,15 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
       <div className="p-5 sm:p-6 border-b border-slate-100 bg-gradient-to-r from-slate-900 via-brand-blue to-blue-800 text-white">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <div className="inline-flex items-center gap-2 text-blue-200 text-xs font-semibold uppercase tracking-wider mb-1">
+            <div className="inline-flex items-center gap-2 text-blue-200 text-xs font-semibold mb-1">
               <Camera className="w-4 h-4" />
-              Cổng Nhập Điểm Thông Minh Bằng Smartphone
+              <span>Cập nhật điểm kiểm tra trực tiếp</span>
             </div>
             <h3 className="text-xl font-bold tracking-tight">
-              Cập nhật điểm kiểm tra &amp; Lưu bài thi tự động
+              Cập nhật điểm kiểm tra &amp; Lưu ảnh bài thi
             </h3>
             <p className="text-sm text-blue-100/90 mt-1">
-              Chụp ảnh bài kiểm tra để tự động nén nhẹ lưu R2, trích xuất dữ liệu CSV &amp; cập nhật đúng cột điểm.
+              Chụp ảnh bài kiểm tra hoặc nhập điểm thủ công để cập nhật ngay vào học bạ của học sinh.
             </p>
           </div>
           {students.length > 1 && (
@@ -389,6 +355,33 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
       </div>
 
       <div className="p-5 sm:p-6 space-y-5">
+        <ModuleQuickGuideBar
+          guideId="student-score-portal"
+          title="Cách cập nhật điểm & lưu ảnh bài kiểm tra"
+          steps={[
+            {
+              step: '01',
+              label: 'Chọn cách nhập điểm',
+              hint: 'Chụp ảnh tờ bài kiểm tra hoặc chọn Nhập tay thủ công.',
+              actionLabel: entryMode === 'MANUAL' ? 'Chuyển sang Chụp ảnh' : 'Chuyển sang Nhập tay',
+              onAction: () => {
+                setEntryMode(entryMode === 'MANUAL' ? 'SMART_PHOTO' : 'MANUAL');
+                setFeedback(null);
+              },
+            },
+            {
+              step: '02',
+              label: 'Kiểm tra môn, loại điểm & con điểm',
+              hint: 'Xem lại điểm tự đọc từ ảnh và chỉnh nhanh nếu cần.',
+            },
+            {
+              step: '03',
+              label: 'Bấm Lưu vào học bạ',
+              hint: 'Điểm và ảnh bài thi được lưu gọn gàng cho phụ huynh & giáo viên theo dõi.',
+            },
+          ]}
+        />
+
         {/* Segmented Mode Switch — 48px touch target */}
         <div className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-slate-100">
           <button
@@ -397,14 +390,14 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
               setEntryMode('SMART_PHOTO');
               setFeedback(null);
             }}
-            className={`min-h-[48px] px-4 py-2.5 rounded-xl text-sm font-bold transition-all flex items-center justify-center gap-2 ${
+            className={`min-h-[48px] px-4 py-2.5 rounded-xl text-sm font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
               entryMode === 'SMART_PHOTO'
                 ? 'bg-white text-brand-blue shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Sparkles className="w-4 h-4 shrink-0" />
-            <span>Chụp ảnh bài thi (OCR &amp; R2)</span>
+            <Camera className="w-4 h-4 shrink-0" />
+            <span>Chụp ảnh bài thi</span>
           </button>
           <button
             type="button"
@@ -412,7 +405,7 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
               setEntryMode('MANUAL');
               setFeedback(null);
             }}
-            className={`min-h-[48px] px-4 py-2.5 rounded-xl text-sm font-bold transition-all flex items-center justify-center gap-2 ${
+            className={`min-h-[48px] px-4 py-2.5 rounded-xl text-sm font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
               entryMode === 'MANUAL'
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
@@ -512,13 +505,6 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
               }}
             />
 
-            {/* Structured Folder Preview */}
-            <div className="px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center gap-2 text-xs text-slate-600 overflow-x-auto">
-              <FolderTree className="w-4 h-4 text-brand-blue shrink-0" />
-              <span className="font-semibold text-slate-700 shrink-0">Thư mục lưu riêng:</span>
-              <code className="font-mono text-slate-600 whitespace-nowrap">{previewFolderPath}</code>
-            </div>
-
             {!scannedDoc ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button
@@ -532,9 +518,9 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
                   ) : (
                     <Camera className="w-7 h-7" />
                   )}
-                  <span>{compressing ? 'Đang nén ảnh trắng đen OCR...' : 'Mở Camera chụp bài kiểm tra'}</span>
+                  <span>{compressing ? 'Đang làm rõ ảnh bài kiểm tra...' : 'Mở Camera chụp bài kiểm tra'}</span>
                   <span className="text-xs font-normal text-slate-500">
-                    Tự động khử nền, tăng tương phản chữ viết
+                    Tự động làm sáng trang giấy, rõ nét chữ và điểm số
                   </span>
                 </button>
 
@@ -547,7 +533,7 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
                   <Upload className="w-7 h-7 text-slate-500" />
                   <span>Chọn ảnh bài thi từ thư viện máy</span>
                   <span className="text-xs font-normal text-slate-500">
-                    Nén dung lượng ~50–120 KB siêu tiết kiệm 4G
+                    Tự động giảm dung lượng gọn nhẹ, gửi nhanh trên điện thoại
                   </span>
                 </button>
               </div>
@@ -557,13 +543,13 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
                   <div className="md:col-span-5 bg-white rounded-xl border border-slate-200 p-2">
                     <img
                       src={scannedDoc.dataUrl}
-                      alt="Ảnh bài kiểm tra đã nén trắng đen"
+                      alt="Ảnh bài kiểm tra đã làm rõ"
                       className="w-full max-h-64 object-contain rounded-lg"
                     />
                   </div>
                   <div className="md:col-span-7 space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="font-bold text-slate-900">Đã tối ưu ảnh Trắng Đen OCR</div>
+                      <div className="font-bold text-slate-900">Ảnh bài kiểm tra đã sẵn sàng</div>
                       <button
                         type="button"
                         onClick={() => setScannedDoc(null)}
@@ -579,7 +565,7 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
                         <div className="font-bold text-slate-700 tabular-nums">{scannedDoc.originalKB} KB</div>
                       </div>
                       <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
-                        <div className="text-xs text-emerald-700">Sau nén B&amp;W</div>
+                        <div className="text-xs text-emerald-700">Ảnh tối ưu</div>
                         <div className="font-bold text-emerald-800 tabular-nums">{scannedDoc.compressedKB} KB</div>
                       </div>
                       <div className="p-2.5 rounded-xl bg-white border border-slate-200">
@@ -600,10 +586,10 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
                       />
                       <div className="text-xs leading-relaxed">
                         <div className="font-semibold text-slate-900">
-                          Chế độ xử lý ngầm thông minh (Khuyên dùng trên điện thoại)
+                          Gửi nhanh trên điện thoại (không cần chờ màn hình)
                         </div>
                         <div className="text-slate-500">
-                          Gửi ảnh xong là xong ngay, AI sẽ chạy ngầm trích xuất CSV &amp; tự cập nhật bảng điểm khi hoàn tất.
+                          Gửi ảnh xong là hoàn tất ngay, hệ thống tự đọc điểm và cập nhật vào sổ học tập.
                         </div>
                       </div>
                     </label>
@@ -617,12 +603,12 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
                       {submittingAi ? (
                         <>
                           <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>{backgroundMode ? 'Đang đưa vào hàng đợi xử lý...' : 'Đang đọc điểm & tạo CSV tự động...'}</span>
+                          <span>{backgroundMode ? 'Đang gửi bài kiểm tra...' : 'Đang đọc điểm & lưu học bạ...'}</span>
                         </>
                       ) : (
                         <>
                           <Sparkles className="w-4 h-4" />
-                          <span>{backgroundMode ? 'Gửi bài xử lý ngầm tự động' : 'Trích xuất & Lưu điểm ngay'}</span>
+                          <span>{backgroundMode ? 'Gửi ảnh bài kiểm tra ngay' : 'Đọc điểm & Lưu vào học bạ'}</span>
                         </>
                       )}
                     </button>
@@ -636,7 +622,7 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
               <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 space-y-2.5">
                 <div className="text-xs font-bold uppercase tracking-wide text-brand-blue flex items-center gap-1.5">
                   <Clock className="w-4 h-4" />
-                  Hàng đợi xử lý ngầm ({bgJobs.length})
+                  Bài kiểm tra đang xử lý ({bgJobs.length})
                 </div>
                 {bgJobs.map((job) => (
                   <div
@@ -647,7 +633,6 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
                       <div className="font-semibold text-slate-900">
                         {job.subject} · {formatExamTypeLabel(job.examType)}
                       </div>
-                      <div className="text-xs text-slate-500 font-mono truncate">{job.folderPath}</div>
                       {job.anomalyFlags && job.anomalyFlags.length > 0 && (
                         <div className="text-xs text-amber-700 mt-1">{job.anomalyFlags[0]}</div>
                       )}
@@ -658,14 +643,14 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
                     <div className="shrink-0 font-bold text-xs">
                       {job.status === 'PROCESSING' ? (
                         <span className="inline-flex items-center gap-1.5 text-brand-blue">
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" /> AI đang phân tích ngầm...
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Đang đọc điểm bài thi...
                         </span>
                       ) : job.status === 'DONE' ? (
                         <span className="inline-flex items-center gap-1.5 text-emerald-700 tabular-nums">
-                          <CheckCircle2 className="w-4 h-4" /> Hoàn tất: {job.extractedScore}đ ({job.aiConfidence}%)
+                          <CheckCircle2 className="w-4 h-4" /> Đã lưu: {job.extractedScore}đ
                         </span>
                       ) : (
-                        <span className="text-rose-600">Lỗi phân tích</span>
+                        <span className="text-rose-600">Chưa đọc được ảnh, vui lòng thử lại</span>
                       )}
                     </div>
                   </div>
@@ -673,40 +658,19 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
               </div>
             )}
 
-            {/* Latest AI CSV Extraction Result Card */}
+            {/* Latest Extraction Result Card */}
             {latestResult?.archive && (
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-bold text-slate-900 flex items-center gap-2">
-                    <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
-                    <span>
-                      Kết quả trích xuất CSV: {latestResult.archive.subject} ·{' '}
-                      {formatExamTypeLabel(latestResult.archive.examType)} —{' '}
-                      <span className="text-emerald-700 tabular-nums">{latestResult.archive.extractedScore}đ</span>
-                    </span>
-                  </div>
-                  {latestResult.archive.csvContent && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        downloadCsvFile(
-                          `diem_${activeStudent.code}_${latestResult.archive!.subject}.csv`,
-                          latestResult.archive!.csvContent!,
-                        )
-                      }
-                      className="px-3 py-1.5 rounded-lg bg-white border border-emerald-200 text-emerald-800 text-xs font-semibold hover:bg-emerald-50 inline-flex items-center gap-1.5"
-                    >
-                      <Download className="w-3.5 h-3.5" /> Tải CSV
-                    </button>
-                  )}
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-2">
+                <div className="font-bold text-slate-900 flex items-center gap-2 text-sm">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>
+                    Đã cập nhật điểm: {latestResult.archive.subject} ·{' '}
+                    {formatExamTypeLabel(latestResult.archive.examType)} —{' '}
+                    <span className="text-emerald-700 tabular-nums">{latestResult.archive.extractedScore}đ</span>
+                  </span>
                 </div>
                 {latestResult.archive.aiSummary && (
                   <p className="text-sm text-slate-700">{latestResult.archive.aiSummary}</p>
-                )}
-                {latestResult.archive.csvContent && (
-                  <pre className="p-3 rounded-lg bg-slate-900 text-emerald-300 text-xs overflow-x-auto font-mono">
-                    {latestResult.archive.csvContent}
-                  </pre>
                 )}
               </div>
             )}
@@ -745,7 +709,7 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
               <div className="text-xs text-slate-500 flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Mọi điểm tự nhập đều lưu nhật ký ngày giờ &amp; gửi Giáo viên đối chiếu chống sai sót.</span>
+                <span>Điểm tự nhập sẽ được gửi để Giáo viên xác nhận giúp đảm bảo chính xác.</span>
               </div>
               <button
                 type="submit"
@@ -758,88 +722,53 @@ export const StudentSmartScorePortal: React.FC<StudentSmartScorePortalProps> = (
           </form>
         )}
 
-        {/* Recent Archive & Submission Log */}
-        {(myArchives.length > 0 || myAuditLogs.length > 0) && (
+        {/* Clean Saved Exam Photos (Audit logs stay strictly in Backend CMS) */}
+        {myArchives.length > 0 && (
           <div className="pt-4 border-t border-slate-100 space-y-3">
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900">
-                Lịch sử nộp bài &amp; Trạng thái đối chiếu gần đây
+                Bài kiểm tra đã lưu gần đây
               </h4>
               <span className="text-xs text-slate-500 tabular-nums">
-                {myArchives.length} ảnh lưu trữ · {myAuditLogs.length} lượt nhập điểm
+                {myArchives.length} bài đã lưu
               </span>
             </div>
 
             <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-              {myAuditLogs.slice(0, 6).map((log) => {
-                const matchedArchive = myArchives.find((a) => a.folderPath === log.folderPath);
-                return (
-                  <div
-                    key={log.id}
-                    className="px-4 py-3 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-bold text-slate-900">{log.subject}</span>
-                        <span className="text-slate-400">·</span>
-                        <span className="text-slate-600">{formatExamTypeLabel(log.examType)}</span>
-                        <span className="font-bold text-brand-blue tabular-nums">{log.score}đ</span>
-                      </div>
-                      <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
-                        <span>{new Date(log.timestamp).toLocaleString('vi-VN')}</span>
-                        <span>·</span>
-                        <span>
-                          {log.inputMethod === 'SMART_PHOTO_AI'
-                            ? 'Ảnh minh chứng OCR'
-                            : log.inputMethod === 'BULK_PHOTO_AI'
-                              ? 'GV Quét OCR'
-                              : log.inputMethod === 'BULK_MANUAL'
-                                ? 'GV Nhập lớp'
-                                : 'Nhập thủ công'}
-                        </span>
-                        {log.folderPath && (
-                          <span className="font-mono text-[11px] text-slate-400 truncate max-w-[260px]">
-                            {log.folderPath}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {matchedArchive?.csvContent && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            downloadCsvFile(`bai_${activeStudent.code}_${log.subject}.csv`, matchedArchive.csvContent!)
-                          }
-                          className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1"
-                        >
-                          <ImageIcon className="w-3.5 h-3.5" /> CSV
-                        </button>
+              {myArchives.slice(0, 6).map((arch) => (
+                <div
+                  key={arch.id}
+                  className="px-4 py-3 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-slate-900">{arch.subject}</span>
+                      <span className="text-slate-400">·</span>
+                      <span className="text-slate-600">{formatExamTypeLabel(arch.examType)}</span>
+                      {typeof arch.extractedScore === 'number' && (
+                        <span className="font-bold text-brand-blue tabular-nums">{arch.extractedScore}đ</span>
                       )}
-                      <span
-                        className={`text-xs font-semibold ${
-                          log.verificationStatus === 'VERIFIED'
-                            ? 'text-emerald-700'
-                            : log.verificationStatus === 'FLAGGED'
-                              ? 'text-amber-700'
-                              : log.verificationStatus === 'REJECTED'
-                                ? 'text-rose-700'
-                                : 'text-slate-500'
-                        }`}
-                      >
-                        {log.verificationStatus === 'VERIFIED'
-                          ? 'Đã đối chiếu'
-                          : log.verificationStatus === 'FLAGGED'
-                            ? 'Cần kiểm tra'
-                            : log.verificationStatus === 'REJECTED'
-                              ? 'Đã từ chối'
-                              : 'Chờ GV duyệt'}
-                      </span>
                     </div>
+                    {arch.examDate && (
+                      <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                        Ngày kiểm tra: {arch.examDate}
+                      </div>
+                    )}
                   </div>
-                );
-              })}
+
+                  {arch.imageUrl && (
+                    <a
+                      href={arch.imageUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-blue-900 hover:bg-blue-50 inline-flex items-center gap-1.5 shrink-0"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>Xem ảnh bài thi</span>
+                    </a>
+                  )}
+                </div>
+              ))}
             </div>
           </div>
         )}

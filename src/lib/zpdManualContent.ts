@@ -26,6 +26,17 @@ export interface ZpdMasteryTip {
   detail: string;
 }
 
+export interface ZpdDataflowLink {
+  from: string;
+  to: string;
+  syncNote: string;
+}
+
+export interface ZpdTroubleshootingItem {
+  issue: string;
+  fix: string;
+}
+
 export interface ZpdManualChapter {
   id: string;
   badge: string;
@@ -36,6 +47,8 @@ export interface ZpdManualChapter {
   layer1Flow: ZpdFlowNode[];
   layer2Steps: ZpdActionStep[];
   layer3Mastery: ZpdMasteryTip[];
+  dataflowTrail?: ZpdDataflowLink[];
+  troubleshooting?: ZpdTroubleshootingItem[];
   keywords: string[];
 }
 
@@ -46,197 +59,199 @@ export interface ZpdManualChapter {
 export const FRONTEND_ZPD_MANUALS: Record<FrontendManualPersona, ZpdManualChapter> = {
   NEW_CUSTOMER: {
     id: 'fe-new-customer',
-    badge: 'Khách hàng mới & Phụ huynh tìm hiểu',
-    title: 'Tìm hiểu chương trình Khối 1–12, dự toán học phí & đăng ký học thử trong 2 phút',
+    badge: 'Khách tìm hiểu chương trình',
+    title: 'Xem chương trình Khối 1–12, dự toán học phí & đăng ký học thử trong 2 phút',
     subtitle:
-      'Lộ trình trực quan dành cho gia đình lần đầu ghé thăm daythemnhantri.com — xem khóa học Cấp 1 (Lớp 1–5), Cấp 2 (Lớp 6–9), Cấp 3 (Lớp 10–12), mô hình kèm nhóm nhỏ 6–7 HS và dự toán học phí ưu đãi anh em ruột.',
+      'Hướng dẫn nhanh dành cho gia đình lần đầu ghé thăm daythemnhantri.com — xem khóa học Tiểu học (Lớp 1–5), THCS (Lớp 6–9), THPT (Lớp 10–12), mô hình kèm nhóm nhỏ 6–7 em và dự toán học phí minh bạch.',
     readMinutes: '2 phút đọc',
-    zpdPromise: 'Từ lần ghé đầu tiên → Biết ngay gói học phù hợp theo cấp lớp, tổng học phí chính xác và lịch học thử.',
+    zpdPromise: 'Biết ngay lớp học phù hợp theo khối, mức học phí chính xác và cách đặt lịch học thử với Cô Mẫn.',
     layer1Flow: [
       {
         step: '01',
         title: 'Chọn cấp lớp & chương trình (Khối 1–12)',
-        summary: 'Xem chi tiết gói Tiểu học (Khối 1–5: Kèm/Bán trú), THCS (Khối 6–9) và THPT (Khối 10–12) bám sát GDPT 2018.',
-        tip: 'Hệ thống chỉ hiển thị các cấp/khối trung tâm đang mở tuyển sinh công khai — không gây nhiễu thông tin.',
+        summary: 'Xem chi tiết gói Tiểu học (Khối 1–5: Kèm/Bán trú), THCS (Khối 6–9) và THPT (Khối 10–12) bám sát chương trình phổ thông.',
+        tip: 'Trang chủ chỉ hiển thị các khối lớp trung tâm đang mở tuyển sinh để phụ huynh dễ chọn.',
         targetAnchor: '#courses',
       },
       {
         step: '02',
-        title: 'Hiểu mô hình 2 tuyến: GV Bộ môn + GV Trả kiểm bài',
+        title: 'Mô hình 2 tuyến: GV Bộ môn + GV Trả kiểm bài',
         summary: 'Học kiến thức trọng tâm với GV Bộ môn và luyện bài – dò bài theo nhóm nhỏ 6–7 em với GV Trả kiểm bài riêng.',
-        tip: 'Lớp ~20 em được tách thành 3 nhóm nhỏ 6–7 em trong giờ Trả kiểm bài để không bỏ sót em nào.',
+        tip: 'Mỗi lớp được chia nhóm nhỏ khi trả kiểm bài để thầy cô kèm sát từng em.',
         targetAnchor: '#courses',
       },
       {
         step: '03',
-        title: 'Dự toán học phí minh bạch & Xem hoạt động thực tế',
-        summary: 'Tự tính học phí theo tháng hoặc gói 12 tháng + Bán trú/Đưa rước và xem ảnh/video lớp học thực tế.',
+        title: 'Dự toán học phí & Xem hoạt động lớp học',
+        summary: 'Tự tính học phí theo tháng hoặc gói 12 tháng + Bán trú/Đưa rước và xem ảnh lớp học thực tế.',
         tip: 'Gia đình có từ 2 anh chị em ruột được cộng thêm ưu đãi học phí tự động.',
         targetAnchor: '#activities',
       },
       {
         step: '04',
-        title: 'Đặt lịch tư vấn / Học thử',
-        summary: 'Gửi thông tin SĐT hoặc bấm Zalo Hotline 0383 884 575 (Cô Mẫn) để được xếp lớp kiểm tra đầu vào.',
-        tip: 'Học vụ phản hồi nhanh và cấp tài khoản Phụ huynh + Mã HS NT26 ngay sau khi nhập học.',
+        title: 'Đặt lịch tư vấn / Học thử cùng Cô Mẫn',
+        summary: 'Gửi thông tin SĐT hoặc nhắn trực tiếp Zalo 0383 884 575 (Cô Mẫn) để được xếp lớp phù hợp.',
+        tip: 'Trung tâm phản hồi nhanh và cấp tài khoản Phụ huynh + Mã học sinh ngay sau khi nhập học.',
         targetAnchor: '#contact',
       },
     ],
     layer2Steps: [
       {
         number: 'Bước 1',
-        title: 'Chọn đúng chế độ hiển thị ngay đầu trang',
+        title: 'Chọn đúng vai trò ngay đầu trang',
         instruction:
-          'Mặc định trang mở ở chế độ "Khách hàng mới". Nếu đã có tài khoản Phụ huynh hoặc Học sinh, bấm chuyển ngay ở thanh chế độ phía trên.',
-        example: 'Ví dụ: Phụ huynh tìm lớp cho bé lớp 1–2 hoặc lớp 7 → xem ngay nhóm Tiểu học (Khối 1–5) hoặc THCS (Khối 6–9).',
+          'Mặc định trang mở ở chế độ "Khách". Nếu gia đình đã có tài khoản Phụ huynh hoặc Học sinh, bấm chuyển ngay ở thanh chế độ phía trên.',
+        example: 'Ví dụ: Gia đình tìm lớp cho bé lớp 2 hoặc lớp 7 → xem ngay nhóm Tiểu học (Khối 1–5) hoặc THCS (Khối 6–9).',
         ctaLabel: 'Xem Khóa học & Bảng giá',
         targetAnchor: '#courses',
       },
       {
         number: 'Bước 2',
-        title: 'So sánh gói Học theo tháng và Gói 12 tháng',
+        title: 'So sánh gói đóng theo tháng và gói 12 tháng',
         instruction:
           'Bật nút so sánh chu kỳ đóng phí trong mục Khóa học để thấy ngay số tiền tiết kiệm khi đăng ký dài hạn hoặc kết hợp Bán trú/Đưa rước.',
-        example: 'Ví dụ: Đăng ký gói 12 tháng giảm ngay theo mức ưu đãi công khai của trung tâm.',
+        example: 'Ví dụ: Chọn gói 12 tháng hoặc 2 anh em ruột để xem tổng chi phí dự kiến minh bạch.',
         ctaLabel: 'Mở Bảng Khóa học',
         targetAnchor: '#courses',
       },
       {
         number: 'Bước 3',
-        title: 'Gửi yêu cầu tư vấn theo đúng lịch học ở trường của con',
+        title: 'Gửi đăng ký tư vấn theo lịch học ở trường của con',
         instruction:
-          'Điền họ tên phụ huynh, SĐT Zalo và khối lớp của con ở mục Liên hệ để trung tâm sắp xếp ca Sáng/Chiều/Tối phù hợp nhất.',
-        example: 'Ví dụ: Ghi chú "Bé học sáng lớp 2 ở trường Tiểu học, cần học chiều + bán trú + kèm đọc viết Toán".',
+          'Điền họ tên phụ huynh, SĐT Zalo và khối lớp của con ở mục Liên hệ — hoặc bấm nút Zalo Cô Mẫn (0383 884 575) để trao đổi trực tiếp.',
+        example: 'Ví dụ: Ghi chú "Bé học sáng lớp 7 ở trường, cần học chiều tại Nhân Trí môn Toán - Lý - Anh".',
         ctaLabel: 'Đi tới Đăng ký Tư vấn',
         targetAnchor: '#contact',
       },
     ],
     layer3Mastery: [
       {
-        title: 'Tra cứu phòng học nhanh không cần nhớ đường dẫn',
-        detail: 'Sử dụng thanh "Hôm nay học phòng nào?" để nắm khung giờ các ca Sáng – Chiều – Tối của trung tâm.',
+        title: 'Hỏi lịch học phù hợp với lịch chính khóa ở trường',
+        detail: 'Sau khi nhập học, học sinh có thể nhập sẵn Thời khóa biểu ở trường để trung tâm xếp lịch học thêm không bị trùng giờ.',
       },
       {
-        title: 'Chuyển sang giao diện Phụ huynh ngay khi có mã liên kết',
-        detail: 'Sau khi nhập học, chỉ cần SĐT phụ huynh hoặc Gmail để xem trọn Học bạ, Điểm danh, lịch học GV Bộ môn & nhóm Trả kiểm bài của con.',
+        title: 'Chuyển sang cổng Phụ huynh ngay khi có mã liên kết',
+        detail: 'Chỉ cần SĐT phụ huynh hoặc Gmail là xem trọn Học bạ, Điểm danh, lịch học tại trung tâm và lịch chính khóa ở trường của con.',
       },
     ],
-    keywords: ['khách mới', 'học phí', 'khóa học', 'khối 1', 'khối 2', 'tư vấn', 'đăng ký', 'bán trú', 'đưa rước'],
+    keywords: ['khách', 'học phí', 'khóa học', 'khối 1', 'khối 2', 'tư vấn', 'đăng ký', 'bán trú', 'cô mẫn'],
   },
 
   STUDENT: {
     id: 'fe-student',
     badge: 'Cổng Học sinh',
-    title: 'Xem lịch GV Bộ môn & nhóm Trả kiểm bài, làm đề chuẩn GDPT 2018 với Bảng nháp & Casio',
+    title: 'Xem TKB cá nhân, nhập TKB Chính khóa ở trường, cập nhật ảnh đại diện & luyện đề trực tuyến',
     subtitle:
-      'Hướng dẫn nhanh cho học sinh Khối 1–12 vào lớp an toàn bằng Mã HS (NT26-...), xem rõ ca học Bộ môn vs ca Trả kiểm bài nhóm 6–7 bạn và luyện đề kèm máy tính chuẩn Bộ GD&ĐT.',
+      'Hướng dẫn nhanh giúp học sinh vào lớp bằng Mã số học sinh, xem rõ lịch tại trung tâm, tự nhập lịch học ở trường để tránh trùng giờ và luyện đề kèm bảng nháp + máy tính.',
     readMinutes: '2 phút đọc',
-    zpdPromise: 'Vào lớp trong 10 giây → Biết ngay phòng học Bộ môn & nhóm Trả bài → Làm bài có sẵn bảng nháp & máy tính khoa học.',
+    zpdPromise: 'Vào lớp trong 10 giây → Quản lý cả TKB Trung tâm lẫn TKB Chính khóa ở trường → Luyện đề & xem điểm dễ dàng.',
     layer1Flow: [
       {
         step: '01',
-        title: 'Đăng nhập vào lớp',
-        summary: 'Dùng Mã Học sinh (VD: NT26-7A1-001) + 4 số cuối SĐT phụ huynh hoặc quét Thẻ QR.',
-        tip: 'Không cần nhớ mật khẩu phức tạp; có thể nhờ ba mẹ quét mã QR trên thẻ học sinh.',
+        title: 'Đăng nhập & Đổi ảnh đại diện',
+        summary: 'Đăng nhập bằng Mã Học sinh (VD: NT26-7A1-001) + 4 số cuối SĐT phụ huynh; chạm ảnh đại diện để chọn hình có sẵn hoặc tải ảnh của em.',
+        tip: 'Em có thể cập nhật tên "Lớp tại trường" ngay trong hồ sơ để thầy cô dễ theo dõi.',
         targetAnchor: '#classroom',
       },
       {
         step: '02',
-        title: 'Xem rõ cả ca Bộ môn & ca Trả kiểm bài',
-        summary: 'TKB cá nhân phân biệt rõ ca học GV Bộ môn (Toán, Lý, Hóa, Anh, Văn...) và ca Trả kiểm bài theo nhóm nhỏ 6–7 em.',
-        tip: 'Hai loại ca học không bao giờ trùng giờ nhau — ca nào hôm nay cũng được làm nổi bật.',
+        title: 'Xem TKB Trung tâm & Nhập TKB ở trường',
+        summary: 'Tab Xanh dương là lịch học tại Nhân Trí; tab Xanh ngọc là nơi em tự nhập Tiết 1–5 Sáng/Chiều (T2–T7) ở trường.',
+        tip: 'Nếu có tiết ở trường trùng giờ với ca trung tâm, hệ thống tự tô cảnh báo để em báo thầy cô đổi ca kịp thời.',
         targetAnchor: '#classroom',
       },
       {
         step: '03',
-        title: 'Luyện đề kèm Bảng thông minh + Casio',
-        summary: 'Mở Thư viện Đề chuẩn GDPT 2018; bật Bảng vẽ nháp & Máy tính 580VNX / 880BTG / 570VN+ / Vinacal 680EX+.',
-        tip: 'Cả bảng vẽ và máy tính đều đi theo khi cuộn trang, phóng to/thu nhỏ độc lập.',
+        title: 'Luyện đề kèm Bảng nháp & Máy tính',
+        summary: 'Mở Thư viện Đề; bật Bảng vẽ nháp & Máy tính 580VNX / 880BTG / 570VN+ / Vinacal 680EX+ ngay trong lúc làm bài.',
+        tip: 'Đề thi tải về bản in hoặc PDF đều gắn sẵn Logo Nhân Trí rõ đẹp để ôn trên giấy.',
         targetAnchor: '#exams',
       },
       {
         step: '04',
-        title: 'Xem Học bạ & Tự nhập điểm kiểm tra',
-        summary: 'Nộp bài được chấm điểm ngay, xem giải thích từng câu và tải đề PDF có Logo Nhân Trí.',
-        tip: 'Có thể chụp ảnh bài kiểm tra trên trường để AI chấm nhận xét điểm mạnh/yếu.',
-        targetAnchor: '#exams',
+        title: 'Xem điểm & Tải/Chia sẻ TKB cá nhân',
+        summary: 'Xem bảng điểm từng môn, chụp gửi ảnh bài kiểm tra ở trường và tải TKB cá nhân dạng Word (.doc), PDF hoặc chia sẻ nhanh.',
+        tip: 'Mọi cập nhật TKB ở trường và điểm kiểm tra đều tự hiển thị trên Cổng Phụ huynh cho ba mẹ xem.',
+        targetAnchor: '#classroom',
       },
     ],
     layer2Steps: [
       {
         number: 'Bước 1',
-        title: 'Chọn chế độ "Giáo viên & Học sinh" và đăng nhập',
+        title: 'Đăng nhập vào lớp và cập nhật hồ sơ cá nhân',
         instruction:
-          'Nhập Mã Học sinh (ví dụ NT26-7A1-001) cùng 4 số cuối SĐT phụ huynh để mở khóa Thời khóa biểu cá nhân và Thư viện Đề.',
+          'Mở chế độ "Giáo viên & Học sinh", nhập Mã Học sinh cùng 4 số cuối SĐT phụ huynh. Chạm vào khung ảnh đại diện để chọn hình có sẵn hoặc tải ảnh từ máy tính / Google Drive.',
         example: 'Mẹo: Quét mã QR trên thẻ học sinh cũng mở thẳng hồ sơ học tập của em.',
         ctaLabel: 'Mở Cổng Vào lớp',
         targetAnchor: '#classroom',
       },
       {
         number: 'Bước 2',
-        title: 'Mở thanh công cụ Bảng thông minh & Máy tính khi làm đề',
+        title: 'Nhập Thời khóa biểu Chính khóa ở trường',
         instruction:
-          'Khi đang làm bài thi, bấm nút "Bảng nháp" hoặc "Máy tính" trên thanh nổi góc màn hình. Chọn đúng dòng máy tính quen dùng (Casio 580VNX, 880BTG, 570VN+ hoặc Vinacal 680EX+).',
-        example: 'Em có thể dùng chế độ Giải PT bậc 2, Hệ phương trình 2 ẩn, Phân số và Bảng giá trị f(x).',
-        ctaLabel: 'Đi tới Thư viện Đề thi',
-        targetAnchor: '#exams',
+          'Trong khu vực Thời khóa biểu cá nhân, bấm sang tab "TKB Chính khóa trường" (màu xanh ngọc), chạm từng ô Tiết 1–5 (Sáng/Chiều) để điền môn học ở trường rồi bấm Lưu.',
+        example: 'Nếu có ca trùng giờ với lớp Nhân Trí, cảnh báo màu cam sẽ hiện ngay để ba mẹ và thầy cô cùng biết.',
+        ctaLabel: 'Mở Thời khóa biểu',
+        targetAnchor: '#classroom',
       },
       {
         number: 'Bước 3',
-        title: 'Tải đề thi PDF về ôn tập & bật chuông nhắc 10 phút',
+        title: 'Luyện đề thi thử hoặc tải TKB cá nhân (.doc / PDF)',
         instruction:
-          'Bấm "Tải / In đề PDF" để lưu đề có sẵn dấu bản quyền Nhân Trí về ôn tập trên giấy; bật chuông nhắc trước giờ học 10 phút để luôn đúng phòng, đúng nhóm.',
-        example: 'Kết quả luyện đề được tự động ghi nhận vào Học bạ Online cho ba mẹ và thầy cô cùng xem.',
+          'Dùng thanh công cụ phía trên TKB để tải file Word (.doc), in/lưu PDF hoặc gửi link chia sẻ cho gia đình. Khi ôn bài, mở Thư viện Đề để làm bài trực tiếp và xem đáp án ngay.',
+        example: 'Kết quả làm đề trực tuyến tự động lưu vào Học bạ của em.',
+        ctaLabel: 'Đi tới Thư viện Đề thi',
+        targetAnchor: '#exams',
       },
     ],
     layer3Mastery: [
       {
-        title: 'Phóng to/thu nhỏ linh hoạt không che đề bài',
-        detail: 'Dùng nút thu gọn, kéo giãn hoặc mở rộng độc lập Bảng vẽ và Máy tính để tận dụng tối đa màn hình máy tính bảng hoặc laptop.',
+        title: 'Xem gộp cả lịch trường lẫn lịch trung tâm trong 1 tuần',
+        detail: 'Chuyển sang tab "Xem gộp toàn tuần" để thấy liền mạch từng ngày Thứ 2 đến Chủ nhật — không bao giờ quên ca học.',
       },
       {
-        title: 'Trùng lịch Thể dục trên trường thì học bù lúc nào?',
-        detail: 'Lịch bù buổi tối đã được hiển thị riêng ngay trong Thời khóa biểu cá nhân — em chỉ cần kiểm tra ca tối tương ứng.',
+        title: 'Chụp ảnh bài kiểm tra trên lớp để lưu học bạ',
+        detail: 'Trong mục Xem điểm, bấm "Chụp ảnh bài thi" để lưu ảnh bài gốc và cập nhật điểm mới gửi ba mẹ cùng thầy cô.',
       },
     ],
-    keywords: ['học sinh', 'mã học sinh', 'đề thi', 'casio', 'vinacal', 'bảng thông minh', 'qr', 'trả bài', 'nhóm'],
+    keywords: ['học sinh', 'mã học sinh', 'ảnh đại diện', 'tkb trường', 'chính khóa', 'đề thi', 'casio', 'xem điểm', 'tải word', 'pdf'],
   },
 
   PARENT: {
     id: 'fe-parent',
     badge: 'Cổng Phụ huynh',
-    title: 'Theo dõi TKB đồ họa (Bộ môn + Nhóm Trả bài), Học bạ Online, Điểm danh & Học phí VietQR',
+    title: 'Theo dõi đồng thời TKB Trung tâm & TKB Chính khóa ở trường, Xem điểm, Ảnh bài thi & Học phí',
     subtitle:
-      'Dành cho Quý Phụ huynh nắm trọn lịch học tập của một hoặc nhiều con (từ Lớp 1 đến Lớp 12) trên cùng một màn hình trực quan.',
+      'Dành cho Quý Phụ huynh quản lý trọn vẹn lịch học tại Nhân Trí lẫn lịch chính khóa ở trường của một hoặc nhiều con trên cùng một màn hình dễ đọc.',
     readMinutes: '2 phút đọc',
-    zpdPromise: 'Đăng nhập 1 lần → Xem lịch học GV Bộ môn & nhóm Trả kiểm bài 6–7 HS của các con, điểm số mới nhất và đóng học phí VietQR.',
+    zpdPromise: 'Đăng nhập 1 lần → Thấy rõ cả lịch học Nhân Trí, lịch ở trường (có cảnh báo trùng giờ), điểm số và học phí VietQR.',
     layer1Flow: [
       {
         step: '01',
-        title: 'Xác thực bằng SĐT hoặc Gmail',
-        summary: 'Đăng nhập bằng SĐT đã đăng ký (kèm mã PIN/mã học sinh) hoặc tài khoản Gmail.',
-        tip: 'Gia đình có nhiều con (VD: 1 bé lớp 2 + 1 bé lớp 7) tự động gộp chung vào 1 tài khoản Phụ huynh.',
+        title: 'Đăng nhập bằng SĐT hoặc Gmail',
+        summary: 'Đăng nhập bằng SĐT đã đăng ký (kèm mã PIN/mã học sinh) hoặc Gmail phụ huynh.',
+        tip: 'Gia đình có từ 2 con trở lên chỉ cần 1 tài khoản để chuyển nhanh giữa từng con.',
         targetAnchor: '#parent-portal',
       },
       {
         step: '02',
-        title: 'Xem TKB Đồ họa & Danh sách (Chính + Trả bài)',
-        summary: 'Hiển thị rõ màu từng môn học với GV Bộ môn và riêng nhóm Trả kiểm bài (tên thầy cô phụ trách nhóm & số phòng).',
-        tip: 'Có thể chuyển sang chế độ danh sách, lưu file PDF hoặc lịch .ICS vào điện thoại.',
+        title: 'Xem 3 chế độ TKB: Trung tâm · Trường · Gộp tuần',
+        summary: 'Phân biệt màu rõ ràng: Xanh dương là lịch tại Nhân Trí (Bộ môn & Trả bài), Xanh ngọc là lịch Chính khóa ở trường của con.',
+        tip: 'Phụ huynh có thể tải file Word (.doc), in PDF có Logo Nhân Trí hoặc chia sẻ link TKB cho ông bà/người đưa đón.',
         targetAnchor: '#parent-portal',
       },
       {
         step: '03',
-        title: 'Kiểm tra Điểm danh & Sổ Liên Lạc Điện Tử',
-        summary: 'Xem con đã đến lớp đúng giờ chưa, điểm kiểm tra 15p/1 tiết/thi thử và nhận xét định kỳ từ thầy cô.',
-        tip: 'Bấm "Gửi báo cáo Zalo" hoặc mở link Sổ Liên Lạc chia sẻ cho cả gia đình cùng theo dõi.',
+        title: 'Xem điểm, Nhận xét & Ảnh bài kiểm tra gốc',
+        summary: 'Theo dõi điểm 15p/1 tiết/thi thử theo từng môn, biểu đồ tiến bộ và xem lại ảnh bài kiểm tra đã lưu của con.',
+        tip: 'Phụ huynh cũng có thể đổi ảnh đại diện hoặc cập nhật giúp con tên lớp và TKB ở trường.',
         targetAnchor: '#parent-portal',
       },
       {
         step: '04',
-        title: 'Tra cứu Học phí & Quét VietQR',
-        summary: 'Xem rõ học phí gốc, bán trú, đưa rước, chiết khấu anh em ruột/12 tháng và biên lai điện tử có QR xác thực.',
-        tip: 'Mã VietQR điền sẵn số tiền và nội dung chuyển khoản chuẩn giúp đối soát tự động.',
+        title: 'Tra cứu Học phí & Quét VietQR minh bạch',
+        summary: 'Xem rõ từng khoản học phí, bán trú, đưa rước, chiết khấu anh em ruột và biên lai điện tử.',
+        tip: 'Cần hỗ trợ nhanh về lịch học hay học phí, bấm gọi hoặc nhắn Zalo Cô Mẫn: 0383 884 575.',
         targetAnchor: '#parent-portal',
       },
     ],
@@ -245,107 +260,107 @@ export const FRONTEND_ZPD_MANUALS: Record<FrontendManualPersona, ZpdManualChapte
         number: 'Bước 1',
         title: 'Chuyển sang chế độ "Phụ huynh" và đăng nhập',
         instruction:
-          'Bấm nút "Phụ huynh" trên thanh chế độ, nhập SĐT Zalo phụ huynh cùng mã xác thực (hoặc đăng nhập Gmail). Nếu có từ 2 con trở lên, chọn tên từng con ở thanh chuyển nhanh.',
-        example: 'Ví dụ: Phụ huynh có 2 bé (lớp 2A1 và lớp 7A1) chỉ cần 1 tài khoản để xem lịch cả 2 bé.',
+          'Bấm nút "Phụ huynh" trên thanh chế độ, nhập SĐT Zalo phụ huynh cùng mã xác thực (hoặc đăng nhập Gmail). Nếu có nhiều con, chọn tên từng con ở thanh chuyển nhanh.',
+        example: 'Phụ huynh có thể bấm vào ảnh đại diện của con để cập nhật hình ảnh rõ đẹp ngay trên điện thoại.',
         ctaLabel: 'Mở Cổng Phụ huynh',
         targetAnchor: '#parent-portal',
       },
       {
         number: 'Bước 2',
-        title: 'Phân biệt ca học GV Bộ môn và ca Trả kiểm bài trên TKB',
+        title: 'Đối chiếu TKB Trung tâm và TKB Chính khóa tại trường',
         instruction:
-          'Mặc định TKB hiển thị dạng bảng màu trực quan theo ca Sáng/Chiều/Tối (nổi bật cột hôm nay). Ca Bộ môn ghi rõ tên môn & GV chuyên môn; ca Trả kiểm bài ghi rõ Nhóm (Nhóm 1/2/3) & GV Trả bài phụ trách.',
-        example: 'Bấm "Tải PDF / Lịch .ICS" để lưu trọn lịch tuần của con vào Lịch Google/iPhone.',
+          'Bấm chuyển giữa 3 tab: "TKB Trung tâm", "TKB Chính khóa trường" và "Xem gộp toàn tuần". Nếu có cảnh báo trùng giờ màu cam, nhắn Zalo Cô Mẫn để trung tâm xếp ca bù phù hợp.',
+        example: 'Bấm "Tải .doc", "In / PDF" hoặc "Chia sẻ" ngay thanh công cụ TKB để lưu lịch đưa đón con trong tuần.',
       },
       {
         number: 'Bước 3',
-        title: 'Quét mã QR học sinh khi cần tra cứu nhanh trên điện thoại',
+        title: 'Xem điểm mới nhất và đóng học phí qua mã VietQR',
         instruction:
-          'Quét mã QR trên thẻ học sinh của con và nhập mã PIN 4 số để xem nhanh lịch học, học phí và thông báo nghỉ buổi đột xuất (nếu có).',
-        example: 'Tài liệu Học bạ, TKB và Phiếu học phí tải về đều gắn Logo & Watermark chính thức của Trung Tâm Nhân Trí.',
+          'Mở mục "Xem điểm" để lọc theo môn học và xem ảnh bài kiểm tra đã lưu. Ở mục Học phí, quét mã VietQR điền sẵn số tiền và nội dung chuyển khoản chuẩn.',
+        example: 'Mọi phiếu điểm, thời khóa biểu và biên lai tải về đều gắn Logo & dấu bản quyền Trung Tâm Nhân Trí.',
       },
     ],
     layer3Mastery: [
       {
-        title: 'Bật nhắc lịch trước giờ học 10 phút',
-        detail: 'Bấm biểu tượng chuông nhắc lịch để chọn kênh nhận thông báo (Trình duyệt / Zalo / Email) trước mỗi ca học 10 phút.',
+        title: 'Chia sẻ lịch đưa đón an toàn cho người thân',
+        detail: 'Liên kết chia sẻ TKB chỉ hiển thị lịch học, tự động ẩn số điện thoại, mã PIN và thông tin học phí của gia đình.',
       },
       {
-        title: 'Nhận thông báo sớm khi giáo viên báo nghỉ đột xuất',
-        detail: 'Khi giáo viên xin nghỉ và trung tâm không bố trí kịp người thay, thông báo tạm nghỉ buổi sẽ hiển thị ngay trên ứng dụng và gửi qua Zalo/Email để phụ huynh chủ động đưa đón.',
+        title: 'Bật nhắc lịch trước giờ học 10 phút',
+        detail: 'Bấm biểu tượng chuông nhắc lịch để chọn nhận nhắc trên điện thoại hoặc Zalo trước mỗi ca học của con.',
       },
     ],
-    keywords: ['phụ huynh', 'thời khóa biểu', 'đồ họa', 'trả bài', 'học bạ', 'học phí', 'vietqr', 'anh em ruột', 'điểm danh'],
+    keywords: ['phụ huynh', 'thời khóa biểu', 'tkb trường', 'chính khóa', 'xem điểm', 'học phí', 'vietqr', 'tải word', 'pdf', 'cô mẫn'],
   },
 
   TEACHER: {
     id: 'fe-teacher',
     badge: 'Giáo viên Bộ môn & Giáo viên Trả kiểm bài',
-    title: 'Chủ động lịch lên lớp (TKB Chính / TKB Phụ), chuông báo đổi lịch, tự chuẩn hóa hồ sơ & xin nghỉ ca',
+    title: 'Xem TKB cá nhân, tải Word/PDF/Ảnh, chia sẻ lịch, báo ca rảnh/bận & xin nghỉ ca',
     subtitle:
-      'Cẩm nang dành riêng cho cả Nhóm 1 (Giáo viên Bộ môn dạy 1 hoặc nhiều môn) và Nhóm 2 (Giáo viên Trả kiểm bài phụ trách nhóm 6–7 HS): nhận lịch mới nhất, tải ảnh PNG/PDF, báo ca rảnh/bận và xin nghỉ ca.',
+      'Hướng dẫn nhanh cho cả Giáo viên Bộ môn và Giáo viên Kiểm trả bài: xem lịch mới nhất từng ca, xuất bản in có Logo Nhân Trí, nhập điểm nhanh và chủ động báo lịch rảnh/xin nghỉ.',
     readMinutes: '2 phút đọc',
-    zpdPromise: 'Đăng nhập là thấy ngay lịch mới nhất & môn/nhóm phụ trách từng ca → Không lo nhầm phòng hay lỡ thay đổi TKB.',
+    zpdPromise: 'Đăng nhập là thấy ngay lịch dạy tuần này, tải .doc/PDF/Ảnh trong 1 chạm và nhận thông báo ngay khi lịch thay đổi.',
     layer1Flow: [
       {
         step: '01',
-        title: 'Xem TKB cá nhân & Chi tiết môn/nhóm từng ca',
-        summary: 'Mở mục "Lịch & Hồ sơ của tôi" để thấy mốc cập nhật mới nhất, môn dạy cụ thể (với GV dạy nhiều môn) hoặc danh sách 6–7 HS trong nhóm Trả kiểm bài.',
-        tip: 'Bấm "Tải ảnh PNG" để lưu lịch sắc nét vào thư viện ảnh điện thoại xem ngoại tuyến.',
+        title: 'Xem TKB cá nhân (Bộ môn & Trả kiểm bài)',
+        summary: 'Mở mục "Lịch & Hồ sơ của tôi" để thấy đủ các ca dạy trong tuần, phòng học, lớp và nhóm học sinh phụ trách.',
+        tip: 'Bấm tải file Word (.doc), in/lưu PDF có Logo Nhân Trí hoặc lưu ảnh PNG về điện thoại.',
       },
       {
         step: '02',
-        title: 'Bật Chuông báo thay đổi TKB',
-        summary: 'Khi Admin đổi phòng, đổi ca hoặc gán dạy thay, chuông báo sẽ kêu nhẹ và hiện bảng so sánh Cũ → Mới.',
-        tip: 'Sau khi nắm rõ thay đổi, bấm "Đã xem & xác nhận lịch mới" để xóa cảnh báo.',
+        title: 'Bật Chuông báo thay đổi lịch',
+        summary: 'Khi trung tâm đổi phòng, đổi ca hoặc xếp dạy thay, chuông báo kêu nhẹ kèm bảng so sánh Trước → Sau rõ ràng.',
+        tip: 'Sau khi xem xong, bấm "Đã xem & xác nhận lịch mới" để hoàn tất.',
       },
       {
         step: '03',
-        title: 'Tự chuẩn hóa hồ sơ cá nhân',
-        summary: 'Sửa nhanh SĐT, Email, Học vị hoặc danh sách môn phụ trách — hệ thống tự ghi log Cũ → Mới báo Admin.',
-        tip: 'Tên hiển thị mới tự đồng bộ sang cả TKB Chính và TKB Phụ mà không lệch dữ liệu.',
+        title: 'Nhập điểm & Gửi tài liệu lớp học',
+        summary: 'Dùng nút "Chụp bài & Nhập nhanh" để nhập điểm từ ảnh chụp bảng điểm, bảng Excel hoặc dán danh sách trong vài giây.',
+        tip: 'Điểm nhập xong tự động hiển thị trên Học bạ học sinh và Cổng Phụ huynh.',
       },
       {
         step: '04',
         title: 'Cập nhật Ca rảnh/bận & Xin nghỉ ca',
-        summary: 'Đánh dấu ca rảnh/bận theo tuần hoặc gửi đơn xin nghỉ ca có lý do để Admin xếp người thay kịp thời.',
-        tip: 'Áp dụng đồng nhất cho cả GV Bộ môn (Nhóm 1) và GV Trả kiểm bài (Nhóm 2).',
+        summary: 'Đánh dấu khung giờ rảnh/bận hàng tuần hoặc gửi đơn xin nghỉ ca có lý do để trung tâm kịp bố trí giáo viên thay.',
+        tip: 'Áp dụng thuận tiện cho cả Giáo viên Bộ môn và Giáo viên Trả kiểm bài.',
       },
     ],
     layer2Steps: [
       {
         number: 'Bước 1',
-        title: 'Lưu lịch tuần về điện thoại hoặc chia sẻ Zalo/Email',
+        title: 'Tải hoặc chia sẻ Thời khóa biểu cá nhân',
         instruction:
-          'Sau khi đăng nhập tài khoản Giáo viên, mở mục "Lịch lên lớp của tôi". Bấm "Tải ảnh PNG cho điện thoại", "In / Lưu PDF" hoặc "Chia sẻ Zalo / Email" ngay phía trên bảng lịch.',
-        example: 'Ảnh PNG 2x hiển thị rõ từng ca Sáng–Chiều–Tối, môn cụ thể / nhóm trả bài, phòng học và giờ cập nhật.',
+          'Ngay phía trên bảng lịch cá nhân, chọn "Tải .doc", "In / PDF" hoặc "Chia sẻ" (sao chép link, mẫu tin Zalo hoặc nút Share trên điện thoại).',
+        example: 'Bản in và file PDF tự động gắn Logo tròn NT ở đầu trang và watermark ẩn mờ nền chuyên nghiệp.',
       },
       {
         number: 'Bước 2',
-        title: 'Bật Chuông báo và kiểm tra bảng đối chiếu Cũ → Mới',
+        title: 'Bật Chuông báo thay đổi lịch và kiểm tra thay đổi',
         instruction:
-          'Bật công tắc "Chuông báo thay đổi TKB" (và cho phép thông báo trình duyệt). Mỗi khi lịch có thay đổi liên quan đến thầy/cô, khung cảnh báo sẽ liệt kê chi tiết trước và sau khi đổi.',
+          'Bật công tắc "Chuông báo thay đổi TKB" để nhận thông báo sớm khi có điều chỉnh phòng học hoặc lịch dạy thay.',
         example: 'Ví dụ: "T4 Chiều Ca 1 · Lớp 7A1 (Vật Lý): Phòng 2 → Phòng 4" → Bấm "Đã xem" sau khi ghi nhận.',
       },
       {
         number: 'Bước 3',
         title: 'Gửi đơn xin nghỉ ca trực tiếp ngay trên ô lịch',
         instruction:
-          'Nếu có việc đột xuất cần nghỉ một ca, bấm nút "Xin nghỉ ca này" ngay trên ô lịch đó (hoặc sang tab "Đơn xin nghỉ"), nhập lý do ngắn gọn và gửi.',
-        example: 'Admin nhận cảnh báo tức thì kèm danh sách GV dạy thay lọc đủ 6 lớp chống trùng.',
+          'Khi có việc đột xuất, bấm nút "Xin nghỉ ca này" ngay trên ô lịch tương ứng, nhập lý do ngắn gọn và gửi.',
+        example: 'Học vụ sẽ nhận thông báo ngay để sắp xếp giáo viên thay thế kịp thời.',
       },
     ],
     layer3Mastery: [
       {
-        title: 'Giáo viên Bộ môn dạy nhiều môn (VD: Toán + Lý)',
-        detail: 'Mỗi ô ca trên TKB Chính sẽ ghi rõ tên môn cụ thể thầy/cô dạy ở ca đó, giúp chuẩn bị đúng giáo án cho từng lớp.',
+        title: 'Giáo viên Bộ môn dạy nhiều môn',
+        detail: 'Mỗi ô ca dạy ghi rõ tên môn cụ thể của lớp đó để thầy/cô chuẩn bị đúng giáo án.',
       },
       {
-        title: 'Giáo viên Trả kiểm bài phụ trách nhóm nhỏ 6–7 HS',
-        detail: 'Mỗi ca trên TKB Phụ ghi rõ Nhóm 1/2/3 và danh sách học sinh trong nhóm, bảo đảm không bao giờ trùng giờ học Bộ môn của lớp đó.',
+        title: 'Giáo viên Trả kiểm bài theo nhóm nhỏ 6–7 HS',
+        detail: 'Mỗi ca ghi rõ Nhóm 1/2/3 và danh sách học sinh cần dò bài, không bao giờ trùng giờ học Bộ môn của lớp.',
       },
     ],
-    keywords: ['giáo viên', 'bộ môn', 'trả bài', 'chuông báo', 'tải ảnh', 'png', 'pdf', 'zalo', 'xin nghỉ', 'ca rảnh'],
+    keywords: ['giáo viên', 'bộ môn', 'trả bài', 'chuông báo', 'tải word', 'pdf', 'zalo', 'xin nghỉ', 'ca rảnh', 'nhập điểm'],
   },
 };
 
@@ -397,10 +412,25 @@ export const BACKEND_ZPD_MANUALS: Record<string, ZpdManualChapter> = {
       },
       {
         step: '04',
-        title: '2 Thời khóa biểu liên kết & 6 lớp chống trùng',
-        summary: 'TKB Chính (Xanh dương · GV Bộ môn) tách bạch TKB Phụ (Xanh ngọc bích · Trả kiểm bài chia 3 nhóm 6–7 HS/nhóm), khóa loại trừ 2 chiều cứng.',
-        tip: 'Lớp nào đã học GV Bộ môn ở ca đó thì hệ thống tự chặn xếp Trả kiểm bài cùng ca — và ngược lại.',
+        title: '2 TKB Trung tâm + TKB Chính khóa trường & 6 lớp chống trùng',
+        summary: 'TKB Chính (Xanh dương · GV Bộ môn), TKB Phụ (Xanh ngọc · Trả bài 6–7 HS) và Tab TKB Chính khóa trường do HS tự nhập để đối chiếu trùng giờ.',
+        tip: 'Mọi tài liệu, đề thi và TKB in ra đều tự gắn Logo NT ở đầu trang và watermark ẩn mờ nền.',
         targetTab: 'timetable',
+      },
+    ],
+    dataflowTrail: [
+      { from: 'Cấu hình Danh mục Lớp TT', to: 'Hồ sơ Học sinh', syncNote: 'Hiển thị dropdown chọn Lớp tại trung tâm, tách biệt Lớp tại trường' },
+      { from: 'Học sinh / Phụ huynh Frontend', to: 'TKB Chính khóa HS (Backend)', syncNote: 'Tự đồng bộ tiết học ở trường + cờ cảnh báo trùng giờ trung tâm' },
+      { from: 'TKB · Điểm số · Học phí (CMS)', to: 'Cloudflare D1 + KV + R2', syncNote: 'Vận hành dữ liệu chính thức 100%, 0% mockdata, CRUD đồng bộ 2 chiều' },
+    ],
+    troubleshooting: [
+      {
+        issue: 'Thêm học sinh mới nhưng chưa thấy tên lớp trung tâm trong dropdown?',
+        fix: 'Vào Học sinh & Điểm danh → bấm "Cấu hình Lớp TT" để thêm tên lớp, khối và phòng mặc định.',
+      },
+      {
+        issue: 'Cần đổi số Zalo/Hotline liên hệ trên toàn website (hiện là Cô Mẫn: 0383 884 575)?',
+        fix: 'Vào Cấu hình CMS → cập nhật trường Hotline/Zalo và Link Zalo → toàn bộ Frontend, Footer và bản in PDF tự đổi theo.',
       },
     ],
     layer2Steps: [
@@ -715,11 +745,25 @@ export const BACKEND_ZPD_MANUALS: Record<string, ZpdManualChapter> = {
         detail: '(1) 1 GV tối đa 1 lớp/nhóm mỗi ca; (2) 1 Phòng tối đa 1 lớp/nhóm mỗi ca; (3) Cảnh báo ca GV đăng ký bận; (4) Cảnh báo GV có đơn nghỉ phép; (5) Kiểm tra sức chứa phòng & cơ sở CS1/CS2; (6) Loại trừ cứng 2 chiều TKB Chính ↔ TKB Phụ cho cùng một lớp trong cùng một ca.',
       },
       {
-        title: 'Bộ lọc Cấp học Công khai / Tạm ẩn đồng bộ trên cả 2 bảng TKB',
-        detail: 'Khi tạm ẩn một cấp học trên thanh đầu trang, các ca thuộc cấp đó tự ẩn gọn trên cả TKB Chính lẫn TKB Phụ (vẫn có nút "Hiện cả cấp đang tạm ẩn" khi quản trị viên cần kiểm tra).',
+        title: 'Kiểm tra TKB Chính khóa tại trường & Cảnh báo trùng giờ',
+        detail: 'Mở tab con "TKB Chính khóa HS" trong mục Thời khóa biểu để xem lịch học ở trường của từng em do HS/PH nhập lên; các tiết trùng khung giờ với ca trung tâm được đánh dấu nổi bật để điều phối sớm.',
       },
     ],
-    keywords: ['thời khóa biểu', 'tkb chính', 'tkb phụ', 'trả kiểm bài', '3 nhóm', '6-7 học sinh', '6 lớp', 'loại trừ', 'dạy thay', 'phòng học'],
+    dataflowTrail: [
+      { from: 'TKB Chính & TKB Phụ', to: 'Cổng GV / HS / Phụ huynh', syncNote: 'Tự lọc TKB cá nhân (.doc / PDF / In / Chia sẻ) + chuông báo đổi lịch' },
+      { from: 'TKB Chính khóa HS (Frontend)', to: 'Tab TKB Chính khóa HS (CMS)', syncNote: 'Tự đối chiếu giờ học trường vs giờ học trung tâm theo từng thứ' },
+    ],
+    troubleshooting: [
+      {
+        issue: 'Hệ thống chặn không cho xếp ca Trả kiểm bài cho lớp 7A1?',
+        fix: 'Kiểm tra TKB Chính ở đúng thứ & ca đó: lớp 7A1 đang có ca GV Bộ môn nên khóa loại trừ 2 chiều tự động chặn để tránh trùng giờ học sinh.',
+      },
+      {
+        issue: 'Học sinh báo trùng lịch trường với ca trung tâm?',
+        fix: 'Mở tab "TKB Chính khóa HS" chọn đúng em đó để xem tiết trùng, sau đó điều chuyển sang ca trống hoặc ca bù tối.',
+      },
+    ],
+    keywords: ['thời khóa biểu', 'tkb chính', 'tkb phụ', 'tkb chính khóa', 'trả kiểm bài', '3 nhóm', 'trùng giờ', 'dạy thay', 'phòng học'],
   },
 
   teachers: {
@@ -843,11 +887,25 @@ export const BACKEND_ZPD_MANUALS: Record<string, ZpdManualChapter> = {
         detail: 'Trong hộp thoại Thẻ QR của học sinh, Admin có nút "Cấp lại mã QR mới" để vô hiệu hóa ngay mã QR cũ bị thất lạc.',
       },
       {
-        title: 'Dữ liệu học sinh liên thông trực tiếp sang TKB Phụ',
-        detail: 'Danh sách học sinh thuộc mỗi lớp là nguồn dữ liệu gốc để chức năng "Chia nhóm Trả kiểm bài" phân đều 6–7 em/nhóm tự động.',
+        title: 'Ảnh đại diện học sinh & Tách rõ Lớp tại trường vs Lớp tại trung tâm',
+        detail: 'Bấm vào ảnh đại diện học sinh để chọn hình có sẵn hoặc tải ảnh từ máy tính / Google Drive. Trường "Lớp tại trường" dùng để đối chiếu học bạ trường; trường "Lớp tại trung tâm" chọn từ danh mục lớp do quản trị cấu hình trong nút "Cấu hình Lớp TT".',
       },
     ],
-    keywords: ['học sinh', 'điểm danh', 'khối 1', 'khối 2', 'nt26', 'qr', 'mẫu in', 'nhập excel', 'lớp'],
+    dataflowTrail: [
+      { from: 'Cấu hình Lớp TT', to: 'Form Thêm HS / Duyệt Lead / Chuyển lớp', syncNote: 'Mọi ô chọn lớp trung tâm tự lấy từ danh mục chuẩn theo Khối 1–12' },
+      { from: 'Ảnh đại diện & Lớp trường', to: 'Cổng Phụ huynh & Ngăn kéo HS', syncNote: 'Học sinh, Phụ huynh và Admin cập nhật đồng bộ ngay lập tức' },
+    ],
+    troubleshooting: [
+      {
+        issue: 'Học sinh nhập sai lớp tại trường hoặc muốn đổi ảnh đại diện?',
+        fix: 'Bấm vào tên học sinh mở Ngăn kéo phải → sửa trực tiếp trường Lớp tại trường hoặc bấm nút đổi ảnh đại diện; hoặc hướng dẫn HS/PH tự đổi trong Cổng của mình.',
+      },
+      {
+        issue: 'Phụ huynh phản hồi chưa thấy lịch học của con sau khi thêm hồ sơ?',
+        fix: 'Kiểm tra học sinh đã được gán đúng "Lớp tại trung tâm" trùng với tên lớp đang xếp trên Thời khóa biểu hay chưa.',
+      },
+    ],
+    keywords: ['học sinh', 'ảnh đại diện', 'lớp tại trường', 'lớp tại trung tâm', 'cấu hình lớp', 'điểm danh', 'nt26', 'qr'],
   },
 
   scores: {
@@ -1100,11 +1158,29 @@ export const BACKEND_ZPD_MANUALS: Record<string, ZpdManualChapter> = {
     ],
     layer3Mastery: [
       {
-        title: 'Phân cấp quản trị an toàn (RBAC)',
-        detail: 'SuperAdmin quản trị cao nhất; các Admin (lethituman2021@gmail.com, trungtamnhantri2026@gmail.com) đồng cấp điều hành toàn bộ học vụ, tài chính và CMS; Manager điều phối TKB, hiển thị cấp học và danh sách lớp.',
+        title: 'Phân cấp quản trị an toàn (RBAC) & Chế độ Dữ liệu chính thức Cloudflare (D1 + KV + R2)',
+        detail: 'Hệ thống chạy chế độ dữ liệu chính thức (0% mockdata) và cho phép CRUD đồng bộ cả Frontend lẫn Backend. Trong mục Hạ tầng Cloudflare, Admin có thể bấm "Nạp toàn bộ D1 + KV + R2" để đồng bộ toàn bộ bảng dữ liệu & cấu hình liên hệ Cô Mẫn (0383 884 575).',
+      },
+      {
+        title: 'Đóng dấu Logo NT & Watermark bản quyền tự động',
+        detail: 'Mọi đề thi, tài liệu, thời khóa biểu, phiếu điểm và biên lai khi xuất Word/PDF hoặc bấm in trực tiếp (Ctrl+P) đều tự động đính Logo NT và phủ watermark mờ nền của trung tâm.',
       },
     ],
-    keywords: ['cms', 'cấu hình', 'cấp học', 'tạm ẩn', 'khối 1', 'khối 2', 'toàn vẹn', 'sửa lỗi', 'audit', 'khôi phục', 'admin'],
+    dataflowTrail: [
+      { from: 'Cấu hình Liên hệ (Cô Mẫn)', to: 'Toàn bộ Frontend · Footer · Share · PDF', syncNote: 'Đổi 1 nơi tại Backend, cập nhật tự động toàn website' },
+      { from: 'Nạp toàn bộ D1 + KV + R2', to: 'Cloudflare Edge Production', syncNote: 'Đẩy đồng bộ toàn bộ bảng quan hệ D1, snapshot KV và tệp R2' },
+    ],
+    troubleshooting: [
+      {
+        issue: 'Cần ẩn bớt thông tin kỹ thuật khỏi trang công khai?',
+        fix: 'Hệ thống đã tự lọc toàn bộ nhật ký Audit, log hệ thống và thuật ngữ kỹ thuật về riêng Backend CMS — Frontend chỉ hiển thị thông tin học vụ thân thiện.',
+      },
+      {
+        issue: 'Cập nhật xong dữ liệu mới cần đồng bộ lên cụm Cloudflare?',
+        fix: 'Mở thẻ Hạ tầng Cloudflare trong Cấu hình CMS → bấm "Nạp toàn bộ D1 + KV + R2" (hoặc chạy npm run cf:push-data).',
+      },
+    ],
+    keywords: ['cms', 'cấu hình', 'cloudflare', 'd1', 'kv', 'r2', 'cô mẫn', 'watermark', 'cấp học', 'toàn vẹn', 'audit', 'admin'],
   },
 
   support: {

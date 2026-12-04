@@ -780,7 +780,7 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
                   onChange={(e) => setForm({ ...form, defaultFrontendMode: e.target.value as FrontendMode })}
                   className="w-full h-9 px-3 text-sm border border-slate-300 rounded-lg"
                 >
-                  <option value="NEW_CUSTOMER">Khách hàng mới (Mặc định khuyến nghị)</option>
+                  <option value="NEW_CUSTOMER">Khách (Mặc định khuyến nghị)</option>
                   <option value="PARENT">Phụ huynh (Yêu cầu xác thực SĐT / Gmail)</option>
                   <option value="TEACHER_STUDENT">Giáo viên &amp; Học sinh (Cổng vào lớp)</option>
                 </select>
@@ -909,7 +909,7 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
                 />
               </div>
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
-                <p className="text-xs font-bold text-blue-950">3. Giao diện Khách hàng mới</p>
+                <p className="text-xs font-bold text-blue-950">3. Giao diện Khách</p>
                 <input
                   type="text"
                   value={form.heroTitleCustomer}

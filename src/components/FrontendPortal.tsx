@@ -97,6 +97,7 @@ import {
 import { submitSyncedClassExam } from '../lib/api';
 import type { VisionAnalysisMode } from '../types';
 import { isBannerVisibleNow, sanitizeSafeUrl } from '../lib/contentStudioEngine';
+import { ModuleQuickGuideBar } from './ModuleQuickGuideBar';
 
 const BrandedPrintModal = lazy(() =>
   import('./BrandedPrintModal').then((m) => ({ default: m.BrandedPrintModal })),
@@ -177,17 +178,17 @@ const MODE_OPTIONS: {
 }[] = [
   {
     id: 'NEW_CUSTOMER',
-    labelVi: 'Khách hàng mới',
-    labelEn: 'New Families',
-    descVi: 'Mặc định · Khóa học Cấp 1–2–3, Dự toán học phí, Ảnh cơ sở & Tư vấn 24/7',
-    shortVi: 'Khách hàng mới',
+    labelVi: 'Khách',
+    labelEn: 'Guests',
+    descVi: 'Khóa học Khối 1–12, Dự toán học phí, Ảnh lớp học & Tư vấn Cô Mẫn',
+    shortVi: 'Khách',
     icon: <Sparkles className="w-3.5 h-3.5" />,
   },
   {
     id: 'PARENT',
     labelVi: 'Phụ huynh',
     labelEn: 'Parents',
-    descVi: 'Xác thực SĐT/Gmail · Học bạ Online, Điểm danh, Bù Thể dục & Học phí QR',
+    descVi: 'TKB Trung tâm & Chính khóa ở trường, Học bạ, Điểm danh & Học phí VietQR',
     shortVi: 'Phụ huynh',
     icon: <Users className="w-3.5 h-3.5" />,
   },
@@ -195,7 +196,7 @@ const MODE_OPTIONS: {
     id: 'TEACHER_STUDENT',
     labelVi: 'Giáo viên & Học sinh',
     labelEn: 'Teachers & Students',
-    descVi: 'Xác thực vào lớp · Thời khóa biểu tuần, Kho đề GDPT 2018 & Quét bài AI',
+    descVi: 'Thời khóa biểu cá nhân, Kho đề thi thử & Cập nhật điểm nhanh',
     shortVi: 'Vào lớp: GV & HS',
     icon: <GraduationCap className="w-3.5 h-3.5" />,
   },
@@ -1460,7 +1461,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                         Không gian nhanh của Giáo viên · {currentUser.name}
                       </p>
                       <p className="text-xs text-blue-100 mt-0.5">
-                        Quét OCR đề giấy giao lớp, cập nhật điểm kèm ảnh minh chứng R2, nhập tệp CSV/Excel hoặc gửi tài liệu Google Drive.
+                        Chụp ảnh đề giấy giao lớp, cập nhật điểm kèm ảnh bài thi, tải bảng Excel hoặc gửi tài liệu Google Drive.
                       </p>
                       {teacherDriveFeedback && (
                         <p className="text-xs text-emerald-300 font-semibold mt-1">{teacherDriveFeedback}</p>
@@ -1476,7 +1477,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                         className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                       >
                         <Sparkles className="w-3.5 h-3.5" />
-                        <span>Quét OCR &amp; Nhập liệu (Đề / Điểm / TKB)</span>
+                        <span>Chụp ảnh &amp; Nhập liệu (Đề / Điểm / TKB)</span>
                       </button>
                       <button
                         type="button"
@@ -2049,6 +2050,29 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  <ModuleQuickGuideBar
+                    guideId="parent-portal-flow"
+                    title="Theo dõi việc học của con trong 3 bước"
+                    accent="emerald"
+                    steps={[
+                      {
+                        step: '01',
+                        label: 'Chọn tên con (nếu gia đình có nhiều bé)',
+                        hint: 'Chuyển nhanh giữa các con ngay thanh chọn bên dưới, dữ liệu tự cập nhật riêng từng bé.',
+                      },
+                      {
+                        step: '02',
+                        label: 'Xem TKB Nhân Trí & TKB Chính khóa trường',
+                        hint: 'Đối chiếu lịch học thêm với lịch ở trường, kiểm tra cảnh báo trùng giờ và tải/in lịch.',
+                      },
+                      {
+                        step: '03',
+                        label: 'Xem điểm, ảnh bài thi & học phí VietQR',
+                        hint: 'Kiểm tra điểm từng môn, lời nhận xét của thầy cô và quét mã học phí minh bạch.',
+                      },
+                    ]}
+                  />
 
                   {/* Strictly Private Linked-Child Action Bar (Never displays general center student list) */}
                   <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
@@ -2865,6 +2889,39 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
 
           {/* Course Storefront (1-Click Editable Course Titles & Monthly Prices!) */}
           <section id="khoa-hoc" className="max-w-7xl mx-auto px-6 py-16">
+            <div className="mb-8">
+              <ModuleQuickGuideBar
+                guideId="guest-onboarding-flow"
+                title="Đăng ký học tại Nhân Trí trong 3 bước đơn giản"
+                accent="amber"
+                steps={[
+                  {
+                    step: '01',
+                    label: 'Chọn khối lớp & chương trình học',
+                    hint: 'Xem lộ trình bám sát sách giáo khoa mới và thời lượng học mỗi tuần bên dưới.',
+                  },
+                  {
+                    step: '02',
+                    label: 'Xem quy trình học & ưu đãi học phí',
+                    hint: 'Tìm hiểu mô hình kèm sát tại lớp, bảng học phí công khai và ưu đãi đóng nguyên năm.',
+                    actionLabel: 'Xem quy trình học',
+                    onAction: () => {
+                      document.getElementById('quy-trinh')?.scrollIntoView({ behavior: 'smooth' });
+                    },
+                  },
+                  {
+                    step: '03',
+                    label: 'Đăng ký học thử hoặc nhắn Zalo Cô Mẫn',
+                    hint: `Gửi thông tin trực tuyến hoặc liên hệ trực tiếp Cô Mẫn (${contactLinks.hotlineLabel}) để xếp lớp phù hợp.`,
+                    actionLabel: 'Đăng ký tư vấn ngay',
+                    onAction: () => {
+                      document.getElementById('tu-van')?.scrollIntoView({ behavior: 'smooth' });
+                    },
+                  },
+                ]}
+              />
+            </div>
+
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
               <div>
                 <p className="text-xs font-semibold text-blue-900">Chương trình chuẩn GDPT 2018</p>

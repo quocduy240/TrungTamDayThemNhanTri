@@ -1,18 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   BookOpen,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Compass,
+  GitBranch,
   GripVertical,
   Lightbulb,
   Maximize2,
   Minimize2,
   RotateCcw,
   Search,
-  Sparkles,
   X,
   ZoomIn,
   ZoomOut,
@@ -66,7 +67,22 @@ export const ZpdBackendManualDrawer: React.FC<ZpdBackendManualDrawerProps> = ({
   const [zoom, setZoom] = useState<number>(100);
   const [query, setQuery] = useState<string>('');
   const [activeNodeIdx, setActiveNodeIdx] = useState<number>(0);
-  const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
+  const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved = window.localStorage.getItem('nhantri_backend_zpd_checked_v1');
+      return saved ? (JSON.parse(saved) as Record<string, boolean>) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('nhantri_backend_zpd_checked_v1', JSON.stringify(checkedSteps));
+    } catch {
+      // ignore storage errors
+    }
+  }, [checkedSteps]);
 
   // Draggable collapsed button position — defaults to Top-Right corner
   const [btnPos, setBtnPos] = useState<{ x: number; y: number }>(() => {
@@ -283,7 +299,7 @@ export const ZpdBackendManualDrawer: React.FC<ZpdBackendManualDrawerProps> = ({
           </div>
           <div className="min-w-0">
             <div className="text-[11px] font-semibold text-blue-900">
-              Cẩm nang Quản trị · {isExpanded ? 'Cấp 2 (Mở rộng)' : 'Cấp 1 (Gọn)'}
+              Cẩm nang Vận hành ZPD · {isExpanded ? 'Cấp 2 (Mở rộng)' : 'Cấp 1 (Gọn)'}
             </div>
             <div className="text-xs font-bold text-slate-950 truncate">{chapter.title}</div>
           </div>
@@ -502,8 +518,8 @@ export const ZpdBackendManualDrawer: React.FC<ZpdBackendManualDrawerProps> = ({
               <h3 className="text-[1.15em] font-bold leading-snug">{chapter.title}</h3>
               <p className="text-[0.82em] text-blue-100/90 leading-relaxed">{chapter.subtitle}</p>
               <div className="pt-1 text-[0.8em] text-amber-200 flex items-start gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                <span>{chapter.zpdPromise}</span>
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>Mục tiêu Vùng Phát Triển Gần (ZPD): {chapter.zpdPromise}</span>
               </div>
               {selectedChapterId !== activeTab && selectedChapterId !== 'general' && (
                 <button
@@ -517,11 +533,11 @@ export const ZpdBackendManualDrawer: React.FC<ZpdBackendManualDrawerProps> = ({
               )}
             </div>
 
-            {/* ZPD LAYER 1: Quick Operational Flow */}
+            {/* ZPD LAYER 1: Quick Operational Flow + Dataflow Map */}
             <section className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-3">
-              <div className="text-[0.72em] font-bold uppercase tracking-wide text-blue-900 flex items-center gap-1.5">
+              <div className="text-[0.74em] font-bold text-blue-900 flex items-center gap-1.5">
                 <Compass className="w-3.5 h-3.5" />
-                <span>Tầng 1 · Luồng vận hành 30 giây</span>
+                <span>Tầng 1 (ZPD) · Sơ đồ luồng vận hành 15 giây</span>
               </div>
 
               <div className={`grid gap-2 ${isExpanded ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'}`}>
@@ -539,7 +555,7 @@ export const ZpdBackendManualDrawer: React.FC<ZpdBackendManualDrawerProps> = ({
                       }`}
                     >
                       <div className={`text-[0.7em] font-bold tabular-nums ${selected ? 'text-amber-300' : 'text-blue-900'}`}>
-                        Bước {node.step}
+                        Chặng {node.step}
                       </div>
                       <div className="text-[0.86em] font-bold mt-0.5">{node.title}</div>
                       <p className={`text-[0.76em] mt-0.5 leading-relaxed ${selected ? 'text-blue-100' : 'text-slate-600'}`}>
@@ -554,71 +570,129 @@ export const ZpdBackendManualDrawer: React.FC<ZpdBackendManualDrawerProps> = ({
                 <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-[0.8em] text-slate-900 flex items-start gap-2">
                   <Lightbulb className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                   <div>
-                    <strong className="text-amber-950">Lưu ý thực tế:</strong> {activeNode.tip}
+                    <strong className="text-amber-950">Gợi ý chặng {activeNode.step}:</strong> {activeNode.tip}
+                  </div>
+                </div>
+              )}
+
+              {chapter.dataflowTrail && chapter.dataflowTrail.length > 0 && (
+                <div className="pt-2 border-t border-slate-100 space-y-2">
+                  <div className="text-[0.72em] font-bold text-teal-800 flex items-center gap-1.5">
+                    <GitBranch className="w-3.5 h-3.5" />
+                    <span>Luồng dữ liệu liên thông (Dataflow)</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {chapter.dataflowTrail.map((link, idx) => (
+                      <div
+                        key={`${link.from}-${idx}`}
+                        className="rounded-xl border border-teal-200/80 bg-teal-50/40 px-3 py-2 text-[0.76em]"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5 font-bold text-slate-900">
+                          <span>{link.from}</span>
+                          <ArrowRight className="w-3 h-3 text-teal-700 shrink-0" />
+                          <span className="text-teal-900">{link.to}</span>
+                        </div>
+                        <p className="text-slate-600 mt-0.5 leading-relaxed">{link.syncNote}</p>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
             </section>
 
-            {/* ZPD LAYER 2: Step-by-Step Operational Checklist */}
-            <section className="space-y-2.5">
-              <div className="text-[0.72em] font-bold uppercase tracking-wide text-emerald-700">
-                Tầng 2 · Thao tác chuẩn từng bước
-              </div>
-              {chapter.layer2Steps.map((step, idx) => {
-                const key = `${selectedChapterId}-${idx}`;
-                const done = Boolean(checkedSteps[key]);
-                return (
-                  <div
-                    key={step.number}
-                    className={`bg-white border rounded-2xl p-3.5 space-y-1.5 transition ${
-                      done ? 'border-emerald-300 bg-emerald-50/30' : 'border-slate-200'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <span className="text-[0.72em] font-bold text-blue-900 uppercase">
-                          {step.number}
-                        </span>
-                        <h4 className="text-[0.9em] font-bold text-slate-950">{step.title}</h4>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setCheckedSteps((prev) => ({ ...prev, [key]: !prev[key] }))}
-                        className={`shrink-0 p-1.5 rounded-lg border cursor-pointer ${
-                          done
-                            ? 'bg-emerald-600 text-white border-emerald-600'
-                            : 'bg-white text-slate-500 border-slate-200 hover:text-emerald-700'
-                        }`}
-                        title={done ? 'Bỏ đánh dấu' : 'Đánh dấu đã thực hành'}
-                        aria-label="Đánh dấu hoàn thành bước"
-                      >
-                        <CheckCircle2 className="w-4 h-4" />
-                      </button>
+            {/* ZPD LAYER 2: Step-by-Step Operational Checklist with Progress */}
+            {(() => {
+              const totalSteps = chapter.layer2Steps.length;
+              const doneSteps = chapter.layer2Steps.filter((_, idx) =>
+                Boolean(checkedSteps[`${selectedChapterId}-${idx}`]),
+              ).length;
+              const pct = totalSteps > 0 ? Math.round((doneSteps / totalSteps) * 100) : 0;
+              return (
+                <section className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[0.74em] font-bold text-emerald-700">
+                      Tầng 2 (ZPD) · Checklist thao tác chuẩn ({doneSteps}/{totalSteps})
                     </div>
-                    <p className="text-[0.82em] text-slate-700 leading-relaxed">{step.instruction}</p>
-                    <p className="text-[0.76em] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
-                      {step.example}
-                    </p>
-                    {step.targetTab && step.targetTab !== activeTab && (
+                    {doneSteps > 0 && (
                       <button
                         type="button"
-                        onClick={() => onNavigateTab(step.targetTab!)}
-                        className="inline-flex items-center gap-1 text-[0.76em] font-semibold text-blue-900 hover:underline pt-1 cursor-pointer"
+                        onClick={() => {
+                          setCheckedSteps((prev) => {
+                            const next = { ...prev };
+                            chapter.layer2Steps.forEach((_, idx) => {
+                              delete next[`${selectedChapterId}-${idx}`];
+                            });
+                            return next;
+                          });
+                        }}
+                        className="text-[0.72em] font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
                       >
-                        <span>{step.ctaLabel || 'Mở mục liên quan'}</span>
-                        <ArrowRight className="w-3 h-3" />
+                        Làm mới checklist
                       </button>
                     )}
                   </div>
-                );
-              })}
-            </section>
+                  <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-600 transition-all duration-200"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  {chapter.layer2Steps.map((step, idx) => {
+                    const key = `${selectedChapterId}-${idx}`;
+                    const done = Boolean(checkedSteps[key]);
+                    return (
+                      <div
+                        key={step.number}
+                        className={`bg-white border rounded-2xl p-3.5 space-y-1.5 transition ${
+                          done ? 'border-emerald-300 bg-emerald-50/30' : 'border-slate-200'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-[0.72em] font-bold text-blue-900">
+                              {step.number}
+                            </span>
+                            <h4 className="text-[0.9em] font-bold text-slate-950">{step.title}</h4>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setCheckedSteps((prev) => ({ ...prev, [key]: !prev[key] }))}
+                            className={`shrink-0 p-1.5 rounded-lg border cursor-pointer ${
+                              done
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : 'bg-white text-slate-500 border-slate-200 hover:text-emerald-700'
+                            }`}
+                            title={done ? 'Bỏ đánh dấu' : 'Đánh dấu đã thực hành'}
+                            aria-label="Đánh dấu hoàn thành bước"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                        <p className="text-[0.82em] text-slate-700 leading-relaxed">{step.instruction}</p>
+                        <p className="text-[0.76em] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
+                          {step.example}
+                        </p>
+                        {step.targetTab && step.targetTab !== activeTab && (
+                          <button
+                            type="button"
+                            onClick={() => onNavigateTab(step.targetTab!)}
+                            className="inline-flex items-center gap-1 text-[0.76em] font-semibold text-blue-900 hover:underline pt-1 cursor-pointer"
+                          >
+                            <span>{step.ctaLabel || 'Mở mục liên quan'}</span>
+                            <ArrowRight className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </section>
+              );
+            })()}
 
-            {/* ZPD LAYER 3: Operational Governance & Mastery Rules */}
-            <section className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5">
-              <div className="text-[0.72em] font-bold uppercase tracking-wide text-amber-700">
-                Tầng 3 · Quy tắc vận hành &amp; chống sai sót
+            {/* ZPD LAYER 3: Operational Governance & Troubleshooting */}
+            <section className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-3">
+              <div className="text-[0.74em] font-bold text-amber-700">
+                Tầng 3 (ZPD) · Quy tắc làm chủ &amp; Xử lý tình huống
               </div>
               <div className="space-y-2">
                 {chapter.layer3Mastery.map((tip) => (
@@ -628,6 +702,28 @@ export const ZpdBackendManualDrawer: React.FC<ZpdBackendManualDrawerProps> = ({
                   </div>
                 ))}
               </div>
+
+              {chapter.troubleshooting && chapter.troubleshooting.length > 0 && (
+                <div className="pt-2 border-t border-slate-100 space-y-2">
+                  <div className="text-[0.72em] font-bold text-rose-700 flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    <span>Gỡ vướng nhanh khi vận hành</span>
+                  </div>
+                  {chapter.troubleshooting.map((item, idx) => (
+                    <div
+                      key={`${item.issue}-${idx}`}
+                      className="rounded-xl border border-amber-200/80 bg-amber-50/40 p-3 space-y-1"
+                    >
+                      <div className="text-[0.8em] font-bold text-slate-950">
+                        Tình huống: {item.issue}
+                      </div>
+                      <p className="text-[0.78em] text-slate-700 leading-relaxed">
+                        Cách xử lý: {item.fix}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
           </div>
         </div>

@@ -28,6 +28,7 @@ import { OfficialSchoolTimetablePanel } from './OfficialSchoolTimetablePanel';
 import { ParentTimetableView } from './ParentTimetableView';
 import { PersonalTimetableActionBar } from './PersonalTimetableActionBar';
 import { StudentAvatarModal, StudentAvatarThumb } from './StudentAvatarEditor';
+import { ModuleQuickGuideBar } from './ModuleQuickGuideBar';
 
 interface UnifiedStudentScheduleHubProps {
   student: Student;
@@ -211,6 +212,35 @@ export const UnifiedStudentScheduleHub: React.FC<UnifiedStudentScheduleHubProps>
           />
         </div>
       </div>
+
+      <ModuleQuickGuideBar
+        guideId="unified-student-schedule"
+        title="Quản lý TKB Trung tâm & Chính khóa ở trường"
+        accent="emerald"
+        steps={[
+          {
+            step: '01',
+            label: 'Xem lịch học tại Nhân Trí',
+            hint: 'Lịch tự lọc đúng lớp trung tâm, phòng học và giáo viên phụ trách.',
+            actionLabel: activeTab !== 'CENTER' ? 'Mở TKB Trung tâm' : undefined,
+            onAction: activeTab !== 'CENTER' ? () => setActiveTab('CENTER') : undefined,
+          },
+          {
+            step: '02',
+            label: 'Nhập TKB Chính khóa ở trường',
+            hint: 'Điền 5 tiết Sáng/Chiều (T2–T7) để trung tâm và phụ huynh nắm lịch học ở trường.',
+            actionLabel: activeTab !== 'SCHOOL' ? 'Nhập TKB Trường' : undefined,
+            onAction: activeTab !== 'SCHOOL' ? () => setActiveTab('SCHOOL') : undefined,
+          },
+          {
+            step: '03',
+            label: 'Kiểm tra trùng giờ & Tải/Chia sẻ',
+            hint: 'Xem gộp cả tuần để tránh trùng tiết, tải file Word/PDF hoặc chia sẻ qua Zalo.',
+            actionLabel: activeTab !== 'COMBINED' ? 'Xem gộp cả tuần' : undefined,
+            onAction: activeTab !== 'COMBINED' ? () => setActiveTab('COMBINED') : undefined,
+          },
+        ]}
+      />
 
       {/* 3-Tab Segmented Switcher (Navy Center TKB | Emerald School TKB | Combined Weekly View) */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 bg-slate-100 p-1.5 rounded-2xl border border-slate-200">

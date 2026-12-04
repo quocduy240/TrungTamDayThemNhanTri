@@ -1470,9 +1470,16 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
     });
   }
 
-  const students = isStaff
+  const rawStudents = isStaff
     ? db.students
     : db.students.filter((s) => allowedStudentIds.has(s.id));
+  const students = isManagerUser
+    ? rawStudents
+    : rawStudents.map((s) => ({
+        ...s,
+        accessPin: undefined,
+        accessNote: undefined,
+      }));
 
   // Strict Timetable Projection by role (zero exposure of unrelated schedules)
   const linkedTeacherObj =
@@ -1603,7 +1610,11 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
     pedagogicalNotes: isStaff
       ? (db.pedagogicalNotes || [])
       : (db.pedagogicalNotes || []).filter((n) => allowedStudentIds.has(n.studentId)),
-    teacherResources: db.teacherResources || [],
+    teacherResources: isStaff
+      ? (db.teacherResources || [])
+      : (db.teacherResources || [])
+          .filter((r) => r.status === 'PUBLISHED')
+          .map((r) => ({ ...r, contributorEmail: undefined })),
     communityPosts: projectCommunityPostsForViewer(db, user),
     communityModerationConfig: isManagerUser ? db.communityModerationConfig : undefined,
     gmailAccessBackups: isAdminUser ? (db.gmailAccessBackups || []) : [],
@@ -1613,10 +1624,17 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
     schools: sanitizeSchoolCatalog(db.schools),
     examArchives: isStaff
       ? (db.examArchives || []).slice(0, 250)
-      : (db.examArchives || []).filter((a) => allowedStudentIds.has(a.studentId)).slice(0, 80),
-    scoreAuditLogs: isStaff
-      ? (db.scoreAuditLogs || []).slice(0, 200)
-      : (db.scoreAuditLogs || []).filter((l) => allowedStudentIds.has(l.studentId)).slice(0, 80),
+      : (db.examArchives || [])
+          .filter((a) => allowedStudentIds.has(a.studentId))
+          .slice(0, 80)
+          .map((a) => ({
+            ...a,
+            folderPath: '',
+            csvContent: undefined,
+            imageHash: undefined,
+            aiConfidence: undefined,
+          })),
+    scoreAuditLogs: isStaff ? (db.scoreAuditLogs || []).slice(0, 200) : [],
     timetableChanges: (() => {
       if (isManagerUser) return (db.timetableChanges || []).slice(0, 60);
       if (isTeacherUser && user.linkedTeacherId) {

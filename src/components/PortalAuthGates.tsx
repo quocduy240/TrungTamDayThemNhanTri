@@ -677,8 +677,8 @@ export const ClassroomAuthGate: React.FC<ClassroomAuthGateProps> = ({
                   <p>
                     • <strong>Gmail cá nhân Học sinh:</strong>{' '}
                     {policy.allowStudentPersonalGmail
-                      ? `Áp dụng cho học sinh từ Lớp ${policy.minGradeForPersonalGmail} trở lên (đã gắn Gmail trong hồ sơ) hoặc được Admin cấp ngoại lệ.`
-                      : 'Hiện đang tắt bởi SuperAdmin; học sinh vui lòng dùng Mã số học sinh hoặc Gmail Phụ huynh.'}
+                      ? `Áp dụng cho học sinh từ Lớp ${policy.minGradeForPersonalGmail} trở lên (đã gắn Gmail trong hồ sơ) hoặc khi trung tâm hỗ trợ kích hoạt.`
+                      : 'Hiện trung tâm chỉ mở đăng nhập bằng Mã số học sinh hoặc Gmail Phụ huynh.'}
                   </p>
                 </div>
 

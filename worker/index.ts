@@ -1549,7 +1549,14 @@ export async function handleApiRequest(
       });
     }
 
-    const scopedStudents = isStaff ? db.students : db.students.filter((s) => allowedIds.has(s.id));
+    const rawScopedStudents = isStaff ? db.students : db.students.filter((s) => allowedIds.has(s.id));
+    const scopedStudents = isManagerUser
+      ? rawScopedStudents
+      : rawScopedStudents.map((s) => ({
+          ...s,
+          accessPin: undefined,
+          accessNote: undefined,
+        }));
     const linkedTeacherObj =
       isTeacherUser && user!.linkedTeacherId
         ? db.teachers.find((t) => t.id === user!.linkedTeacherId)
@@ -1611,7 +1618,9 @@ export async function handleApiRequest(
       attendance: isStaff ? db.attendance : db.attendance.filter((a) => allowedIds.has(a.studentId)),
       tuition,
       expenses: isAdminUser ? db.expenses : [],
-      exams: db.exams,
+      exams: isStaff
+        ? db.exams
+        : db.exams.filter((ex) => isGradePublished(ex.grade, db.levelVisibility)),
       tickets: isStaff
         ? db.tickets
         : db.tickets.filter(
@@ -1659,7 +1668,11 @@ export async function handleApiRequest(
       pedagogicalNotes: isStaff
         ? (db.pedagogicalNotes || [])
         : (db.pedagogicalNotes || []).filter((n) => allowedIds.has(n.studentId)),
-      teacherResources: db.teacherResources || [],
+      teacherResources: isStaff
+        ? (db.teacherResources || [])
+        : (db.teacherResources || [])
+            .filter((r) => r.status === 'PUBLISHED')
+            .map((r) => ({ ...r, contributorEmail: undefined })),
       communityPosts: projectCommunityPostsForViewer(db, user!),
       communityModerationConfig: isManagerUser ? db.communityModerationConfig : undefined,
       gmailAccessBackups: isAdminUser ? (db.gmailAccessBackups || []) : [],
@@ -1669,10 +1682,17 @@ export async function handleApiRequest(
       schools: sanitizeSchoolCatalog(db.schools),
       examArchives: isStaff
         ? (db.examArchives || []).slice(0, 250)
-        : (db.examArchives || []).filter((a) => allowedIds.has(a.studentId)).slice(0, 80),
-      scoreAuditLogs: isStaff
-        ? (db.scoreAuditLogs || []).slice(0, 200)
-        : (db.scoreAuditLogs || []).filter((l) => allowedIds.has(l.studentId)).slice(0, 80),
+        : (db.examArchives || [])
+            .filter((a) => allowedIds.has(a.studentId))
+            .slice(0, 80)
+            .map((a) => ({
+              ...a,
+              folderPath: '',
+              csvContent: undefined,
+              imageHash: undefined,
+              aiConfidence: undefined,
+            })),
+      scoreAuditLogs: isStaff ? (db.scoreAuditLogs || []).slice(0, 200) : [],
       timetableChanges: (() => {
         if (isManagerUser) return (db.timetableChanges || []).slice(0, 60);
         if (isTeacherUser && user!.linkedTeacherId) {

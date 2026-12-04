@@ -7,6 +7,7 @@ import { buildExamDocumentHtml } from '../lib/brandedDocumentExporter';
 import { BRAND_LOGO_URL, BrandLogo } from './BrandLogo';
 import { BrandedPrintModal } from './BrandedPrintModal';
 import { ExamSmartWorkbench } from './ExamSmartWorkbench';
+import { ModuleQuickGuideBar } from './ModuleQuickGuideBar';
 
 interface ExamLibraryModuleProps {
   workspace: WorkspacePayload;
@@ -344,6 +345,29 @@ export const ExamLibraryModule: React.FC<ExamLibraryModuleProps> = ({
           )}
         </div>
       </div>
+
+      <ModuleQuickGuideBar
+        guideId="exam-library-module"
+        title="Cách luyện đề & in giấy có Logo Nhân Trí"
+        accent="navy"
+        steps={[
+          {
+            step: '01',
+            label: 'Chọn cấp học & đề luyện',
+            hint: 'Lọc theo Tiểu học, THCS hoặc THPT để tìm đúng đề môn đang ôn.',
+          },
+          {
+            step: '02',
+            label: 'Làm bài ngay hoặc In đề giấy',
+            hint: 'Bấm Làm bài trực tuyến tính giờ, hoặc bấm In đề để in ra giấy kèm Logo Nhân Trí.',
+          },
+          {
+            step: '03',
+            label: 'Nộp bài xem điểm & giải thích',
+            hint: 'Hệ thống chấm điểm ngay, hiện lời giải chi tiết và lưu kết quả vào học bạ.',
+          },
+        ]}
+      />
 
       <div className="grid md:grid-cols-2 gap-4">
         {visibleExams.map((ex) => (

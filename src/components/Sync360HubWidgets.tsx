@@ -300,7 +300,7 @@ export const TeacherScoreApprovalAndExamPulse: React.FC<TeacherScoreApprovalAndE
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-900">Ảnh bài kiểm tra gốc lưu trên kho R2</span>
+              <span className="text-xs font-bold text-slate-900">Ảnh bài kiểm tra đã lưu</span>
               <button
                 type="button"
                 onClick={() => setPreviewUrl(null)}

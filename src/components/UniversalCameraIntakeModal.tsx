@@ -44,6 +44,7 @@ import {
   detectTimetableConflicts,
   formatDayOfWeekVn,
 } from '../lib/unifiedSyncEngine';
+import { ModuleQuickGuideBar } from './ModuleQuickGuideBar';
 import type {
   AuthUser,
   SchoolScheduleItem,
@@ -267,10 +268,10 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
     }
     const engineName =
       res.engine === 'DETERMINISTIC_CSV_PARSER'
-        ? 'Bộ phân tích bảng CSV/Excel chuẩn'
+        ? 'Đọc từ tệp bảng tính Excel'
         : res.engine === 'OPTIONAL_AI_VISION_BOOST'
-          ? 'Hỗ trợ AI đọc chữ viết tay (tùy chọn)'
-          : 'Bộ quét OCR thuần trình duyệt + Logic tự động (0đ API)';
+          ? 'Đọc bổ sung chữ viết tay'
+          : 'Đọc tự động từ ảnh chụp';
     setLastEngineLabel(engineName);
 
     if (mode === 'SCORE_PAPER') {
@@ -330,13 +331,13 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
 
   const handleScanWasmOcr = async () => {
     if (photos.length === 0) {
-      setErrorMsg('Vui lòng chụp hoặc chọn ít nhất 1 ảnh trước khi quét OCR.');
+      setErrorMsg('Vui lòng chụp hoặc chọn ít nhất 1 ảnh trước khi đọc nội dung.');
       return;
     }
     setErrorMsg(null);
     setSuccessMsg(null);
     setAnalyzing(true);
-    setOcrProgress({ status: 'Đang chuẩn bị bộ quét OCR trên máy...', progress: 5 });
+    setOcrProgress({ status: 'Đang đọc chữ và số trên ảnh chụp...', progress: 5 });
     try {
       const chunks: string[] = [];
       for (let idx = 0; idx < photos.length; idx += 1) {
@@ -367,14 +368,14 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
       applyExtractedResult(
         res,
         res.uploadedImageUrl
-          ? 'Đã quét OCR thuần trình duyệt & lưu ảnh minh chứng lên R2'
-          : 'Đã quét OCR thuần trình duyệt và bóc tách dữ liệu tự động',
+          ? 'Đã đọc nội dung từ ảnh và lưu ảnh bài thi thành công'
+          : 'Đã đọc nội dung từ ảnh và tự điền vào biểu mẫu',
       );
     } catch (err) {
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : 'Chưa thể quét OCR ảnh này. Bạn có thể chuyển sang tab Tệp CSV/Excel, Dán văn bản hoặc nhập trực tiếp bên phải.',
+          : 'Chưa đọc rõ chữ trên ảnh này. Bạn có thể chuyển sang tab Bảng Excel, Dán nội dung hoặc nhập trực tiếp bên phải.',
       );
     } finally {
       setAnalyzing(false);
@@ -408,7 +409,7 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : 'Chưa thể đọc bổ sung lúc này. Dữ liệu từ OCR tự động hoặc nhập tay vẫn hoạt động bình thường.',
+          : 'Chưa thể đọc bổ sung lúc này. Bạn vẫn có thể sửa nhanh thông tin ở khung bên phải.',
       );
     } finally {
       setAnalyzing(false);
@@ -522,7 +523,7 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
         studentId: activeStudent.id,
         studentName: activeStudent.fullName,
         subject: scoreSubject,
-        examName: `Bài kiểm tra ${scoreSubject} (Quét OCR & Minh chứng)`,
+        examName: `Bài kiểm tra ${scoreSubject} (Kèm ảnh chụp)`,
         examType: scoreExamType,
         score: parsedScore,
         date: scoreExamDate,
@@ -530,7 +531,7 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
         photoDataUrl: photos[0]?.dataUrl,
       });
       setOfflineQueueCount(readOfflineCaptureQueue().length);
-      setSuccessMsg('Đang mất mạng — đã lưu an toàn vào hàng đợi Offline trên máy và sẽ tự đồng bộ khi có mạng.');
+      setSuccessMsg('Đang mất mạng — đã lưu tạm trên máy và sẽ tự đồng bộ ngay khi có kết nối.');
       setSaving(false);
       return;
     }
@@ -555,11 +556,11 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
         body: JSON.stringify({
           studentId: activeStudent.id,
           subject: scoreSubject,
-          examName: `Bài kiểm tra ${scoreSubject} (Quét OCR & Minh chứng)`,
+          examName: `Bài kiểm tra ${scoreSubject} (Kèm ảnh chụp)`,
           examType: scoreExamType,
           score: parsedScore,
           date: scoreExamDate,
-          aiFeedback: combinedNote || 'Nhập từ Quét OCR & đối chiếu ảnh minh chứng R2.',
+          aiFeedback: combinedNote || 'Đã nhập điểm kèm ảnh bài kiểm tra.',
           photoUrl: uploadedUrl,
           inputMethod: 'SMART_PHOTO_AI',
           verificationStatus: isStaff ? 'VERIFIED' : 'PENDING_VERIFY',
@@ -619,7 +620,7 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
       return;
     }
     if (scheduleEntries.length === 0) {
-      setErrorMsg('Chưa có khung giờ nào. Hãy quét OCR, nhập tệp CSV/Excel hoặc bấm "Thêm dòng lịch".');
+      setErrorMsg('Chưa có khung giờ nào. Hãy chụp ảnh TKB, chọn tệp Excel hoặc bấm "Thêm dòng lịch".');
       return;
     }
     setSaving(true);
@@ -677,17 +678,17 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
       className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
-      aria-label="Quét OCR và nhập liệu thông minh 3-trong-1"
+      aria-label="Chụp ảnh và nhập liệu nhanh 3-trong-1"
     >
       <div className="bg-white w-full max-w-5xl rounded-t-2xl sm:rounded-2xl border border-slate-200 shadow-2xl max-h-[94vh] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <h2 className="text-base sm:text-lg font-bold text-slate-950 truncate">
-              Quét OCR &amp; Nhập Liệu Thông Minh 3-trong-1
+              Chụp ảnh &amp; Nhập liệu nhanh 3-trong-1
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Chụp ảnh quét OCR trực tiếp trên máy (lưu ảnh minh chứng R2), nhập tệp CSV/Excel chuẩn hoặc dán văn bản — 0đ phí API, hoạt động tức thì.
+              Chụp ảnh bài thi, tải bảng Excel có sẵn hoặc dán tin nhắn từ Zalo để điền nhanh sổ điểm, đề thi và TKB trường.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -782,6 +783,30 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
 
         {/* Body: Side-by-Side Verification Layout */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+          <div className="mb-4">
+            <ModuleQuickGuideBar
+              guideId="camera-intake-modal"
+              title="Nhập nhanh chỉ trong 3 bước"
+              steps={[
+                {
+                  step: '01',
+                  label: 'Chọn nguồn đưa vào',
+                  hint: 'Chụp ảnh giấy bài thi/TKB, chọn tệp Excel hoặc dán tin nhắn từ nhóm lớp.',
+                },
+                {
+                  step: '02',
+                  label: 'Bấm Đọc nội dung tự động',
+                  hint: 'Hệ thống tự điền điểm, câu hỏi hoặc khung giờ học sang cột bên phải.',
+                },
+                {
+                  step: '03',
+                  label: 'Đối chiếu & Xác nhận lưu',
+                  hint: 'Kiểm tra lại con số cho chính xác rồi bấm nút Lưu để đồng bộ ngay.',
+                },
+              ]}
+            />
+          </div>
+
           {errorMsg && (
             <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-900 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
@@ -796,7 +821,7 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
           )}
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* LEFT COLUMN: 3 Zero-LLM Input Sources (Photo OCR+R2, CSV/Excel, Raw Text) */}
+            {/* LEFT COLUMN: 3 Input Sources (Photo, Excel, Paste Text) */}
             <div className="lg:col-span-5 space-y-3">
               {/* Source Channel Switcher */}
               <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200">
@@ -810,7 +835,7 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
                   }`}
                 >
                   <Camera className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Ảnh + OCR</span>
+                  <span className="truncate">Chụp ảnh</span>
                 </button>
                 <button
                   type="button"
@@ -822,7 +847,7 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
                   }`}
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">CSV / Excel</span>
+                  <span className="truncate">Bảng Excel</span>
                 </button>
                 <button
                   type="button"
@@ -894,7 +919,7 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
                       <div className="px-3 py-2 border-b border-slate-200 bg-white flex items-center justify-between text-xs text-slate-600">
                         <span className="font-mono-num">
                           {photos.length} ảnh ({photos.reduce((s, p) => s + p.compressedKB, 0)} KB)
-                          {r2ProofUrl ? ' · Đã lưu R2' : ''}
+                          {r2ProofUrl ? ' · Đã lưu ảnh' : ''}
                         </span>
                         <div className="flex items-center gap-2">
                           <button
@@ -944,11 +969,11 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
                         {mode === 'SCORE_PAPER'
                           ? 'Chụp thẳng trang bài kiểm tra có rõ điểm số & môn học'
                           : mode === 'EXAM_DIGITIZE'
-                            ? 'Chụp từ 1 đến 4 trang đề thi in rõ chữ để quét OCR'
+                            ? 'Chụp từ 1 đến 4 trang đề thi in rõ chữ để hệ thống tự đọc'
                             : 'Chụp tờ TKB ở trường hoặc ảnh chụp màn hình nhóm lớp'}
                       </p>
                       <p className="text-[11px] text-slate-500">
-                        OCR chạy hoàn toàn trên trình duyệt (WASM, 0đ phí API) và tự đẩy ảnh minh chứng lên Cloudflare R2.
+                        Đặt tờ giấy phẳng, đủ ánh sáng để hệ thống nhận diện nhanh và lưu ảnh đính kèm gọn gàng.
                       </p>
                     </div>
                   )}
@@ -981,8 +1006,8 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
                     )}
                     <span>
                       {analyzing
-                        ? 'Đang quét OCR & bóc tách tự động...'
-                        : 'Quét OCR trên máy & Bóc tách tự động'}
+                        ? 'Đang đọc nội dung từ ảnh...'
+                        : 'Đọc chữ từ ảnh & Tự điền biểu mẫu'}
                     </span>
                   </button>
 
@@ -994,7 +1019,7 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
                       className="w-full min-h-[40px] px-3 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 disabled:opacity-50 rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>Hỗ trợ AI đọc ảnh chữ viết tay khó (Tùy chọn)</span>
+                      <span>Đọc tăng cường cho chữ viết tay khó (Tùy chọn)</span>
                     </button>
                   )}
 
@@ -1002,17 +1027,17 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
                     <div className="border border-slate-200 rounded-xl p-3 bg-slate-50 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-semibold text-slate-700">
-                          Văn bản OCR thu được (có thể sửa nhanh)
+                          Nội dung đọc từ ảnh (có thể sửa nhanh)
                         </span>
                         <button
                           type="button"
                           disabled={analyzing}
                           onClick={() =>
-                            void handleReparseTextBuffer(ocrTextBuffer, 'Đã phân tích lại từ văn bản OCR đã chỉnh sửa')
+                            void handleReparseTextBuffer(ocrTextBuffer, 'Đã cập nhật lại từ nội dung vừa chỉnh sửa')
                           }
                           className="text-[11px] font-semibold text-blue-900 hover:underline cursor-pointer"
                         >
-                          Phân tích lại
+                          Cập nhật lại
                         </button>
                       </div>
                       <textarea
@@ -1026,15 +1051,15 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
                 </div>
               )}
 
-              {/* SOURCE 2: CSV / Excel Import + 1-Click Standard Template */}
+              {/* SOURCE 2: Excel Import + 1-Click Standard Template */}
               {inputTab === 'CSV_EXCEL' && (
                 <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/80 space-y-3">
                   <div>
                     <p className="text-xs font-bold text-slate-900">
-                      Nhập chuẩn 100% từ tệp CSV hoặc Excel (.xlsx)
+                      Nhập nhanh từ tệp bảng tính Excel (.xlsx)
                     </p>
                     <p className="text-[11px] text-slate-600 mt-1">
-                      Không sai sót chữ viết tay, xử lý tức thì dưới 5ms. Tải mẫu chuẩn có sẵn tiêu đề tiếng Việt rồi chọn tệp để hệ thống tự điền.
+                      Tải mẫu bảng tính có sẵn tiêu đề tiếng Việt, điền thông tin rồi chọn tệp để hệ thống tự nạp chính xác.
                     </p>
                   </div>
 
@@ -1056,7 +1081,7 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
                       className="flex-1 min-h-[42px] px-3 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <Download className="w-4 h-4" />
-                      <span>Tải mẫu chuẩn (.csv)</span>
+                      <span>Tải tệp mẫu</span>
                     </button>
                     <button
                       type="button"
@@ -1069,7 +1094,7 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
                       ) : (
                         <FileSpreadsheet className="w-4 h-4" />
                       )}
-                      <span>Chọn tệp CSV / Excel</span>
+                      <span>Chọn tệp Excel</span>
                     </button>
                   </div>
 
@@ -1107,7 +1132,7 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
                     type="button"
                     disabled={analyzing || !rawPasteText.trim()}
                     onClick={() =>
-                      void handleReparseTextBuffer(rawPasteText, 'Đã bóc tách dữ liệu tức thì từ văn bản dán vào')
+                      void handleReparseTextBuffer(rawPasteText, 'Đã điền nhanh dữ liệu từ nội dung dán vào')
                     }
                     className="w-full min-h-[42px] px-4 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
@@ -1116,17 +1141,17 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
                     ) : (
                       <ScanText className="w-4 h-4" />
                     )}
-                    <span>Bóc tách dữ liệu tức thì (0ms)</span>
+                    <span>Tự động điền vào biểu mẫu</span>
                   </button>
                 </div>
               )}
 
               {(confidence !== null || lastEngineLabel) && (
                 <div className="text-[11px] text-slate-500 space-y-0.5 border-t border-slate-200 pt-2">
-                  {lastEngineLabel && <p className="font-medium text-slate-700">Bộ xử lý: {lastEngineLabel}</p>}
+                  {lastEngineLabel && <p className="font-medium text-slate-700">Nguồn dữ liệu: {lastEngineLabel}</p>}
                   {confidence !== null && (
                     <p className="font-mono-num">
-                      Độ tin cậy trích xuất: {confidence}% · Đối chiếu nhanh cột bên phải trước khi lưu.
+                      Mức độ nhận diện: {confidence}% · Vui lòng xem lại cột bên phải trước khi lưu.
                     </p>
                   )}
                 </div>
@@ -1214,7 +1239,7 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
                       rows={3}
                       value={scoreComment}
                       onChange={(e) => setScoreComment(e.target.value)}
-                      placeholder="Hệ thống tự trích lời phê từ OCR/tệp hoặc giáo viên nhập nhận xét ngắn..."
+                      placeholder="Hệ thống tự trích lời phê từ ảnh/tệp hoặc giáo viên nhập nhận xét ngắn..."
                       className="w-full p-3 text-xs border border-slate-300 rounded-lg bg-white"
                     />
                   </div>
@@ -1328,7 +1353,7 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
                   <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
                     {examQuestions.length === 0 ? (
                       <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
-                        Chọn 1 trong 3 cách ở cột trái: quét OCR từ ảnh chụp, nhập tệp CSV/Excel chuẩn hoặc dán văn bản câu hỏi dạng Câu 1 / A. B. C. D.
+                        Chọn 1 trong 3 cách ở cột trái: chụp ảnh đề thi, chọn tệp Excel hoặc dán văn bản câu hỏi dạng Câu 1 / A. B. C. D.
                       </div>
                     ) : (
                       examQuestions.map((q, idx) => (
@@ -1483,7 +1508,7 @@ export const UniversalCameraIntakeModal: React.FC<UniversalCameraIntakeModalProp
                   <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
                     {scheduleEntries.length === 0 ? (
                       <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
-                        Quét OCR ảnh TKB trường, tải tệp CSV/Excel hoặc dán lịch từ nhóm lớp — hệ thống tự đối chiếu giờ trùng với TKB Nhân Trí và báo sớm cho Giáo viên trước ngày thi.
+                        Chụp ảnh TKB trường, chọn tệp Excel hoặc dán lịch từ nhóm lớp — hệ thống tự đối chiếu giờ trùng với lịch Nhân Trí và báo sớm trước ngày thi.
                       </div>
                     ) : (
                       scheduleEntries.map((entry, idx) => (

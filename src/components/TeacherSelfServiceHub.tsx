@@ -90,6 +90,7 @@ import { TeacherClassClosingPanel } from './TeacherClassClosingPanel';
 import { TeacherScoreApprovalAndExamPulse } from './Sync360HubWidgets';
 import { LiveSyncTimetableHub } from './LiveSyncTimetableHub';
 import { UniversalCameraIntakeModal } from './UniversalCameraIntakeModal';
+import { ModuleQuickGuideBar } from './ModuleQuickGuideBar';
 
 type SubTab =
   | 'close-session'
@@ -1111,6 +1112,35 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
           </p>
         )}
       </div>
+
+      <ModuleQuickGuideBar
+        guideId="teacher-self-service-hub"
+        title="Thao tác nhanh dành cho Giáo viên"
+        accent="navy"
+        steps={[
+          {
+            step: '01',
+            label: 'Xem TKB cá nhân & Tải/Chia sẻ',
+            hint: 'Xem ca dạy tuần này, tải file Word/PDF in giấy có Logo hoặc chia sẻ qua Zalo.',
+            actionLabel: subTab !== 'schedule' ? 'Xem TKB tuần này' : undefined,
+            onAction: subTab !== 'schedule' ? () => setSubTab('schedule') : undefined,
+          },
+          {
+            step: '02',
+            label: 'Chốt ca, nhập điểm & phát đề',
+            hint: 'Điểm danh, nhận xét học sinh hoặc chụp ảnh bài thi/đề giấy để đồng bộ ngay.',
+            actionLabel: subTab !== 'close-session' ? 'Mở Chốt ca học' : undefined,
+            onAction: subTab !== 'close-session' ? () => setSubTab('close-session') : undefined,
+          },
+          {
+            step: '03',
+            label: 'Cập nhật lịch rảnh & Báo nghỉ ca',
+            hint: 'Đăng ký khung giờ dạy được hoặc báo nghỉ sớm để trung tâm sắp xếp giáo viên thay thế.',
+            actionLabel: subTab !== 'leaves' ? 'Báo nghỉ / Lịch rảnh' : undefined,
+            onAction: subTab !== 'leaves' ? () => setSubTab('leaves') : undefined,
+          },
+        ]}
+      />
 
       {/* Feedback Banner */}
       {banner && (

@@ -178,7 +178,7 @@ export const CommunitySocialFeed: React.FC<CommunitySocialFeedProps> = ({
         text:
           res.post.status === 'PUBLISHED'
             ? 'Đã đăng bài viết Góc Lớp Học công khai thành công!'
-            : res.moderationReason || 'Bài viết đã được đưa vào hàng đợi Admin xét duyệt.',
+            : res.moderationReason || 'Bài viết đã gửi và đang chờ trung tâm duyệt.',
       });
     } catch (err) {
       setBanner({
@@ -520,7 +520,7 @@ export const CommunitySocialFeed: React.FC<CommunitySocialFeedProps> = ({
                     </span>
                     {post.status !== 'PUBLISHED' && (
                       <span className="px-2 py-0.5 text-[10px] font-bold bg-amber-100 text-amber-900 rounded">
-                        {post.status === 'PENDING' ? 'Đang chờ Admin duyệt' : 'Đã từ chối'}
+                        {post.status === 'PENDING' ? 'Đang chờ duyệt' : 'Chưa được đăng'}
                       </span>
                     )}
                   </div>
