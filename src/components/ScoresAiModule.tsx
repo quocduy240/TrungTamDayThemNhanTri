@@ -538,14 +538,49 @@ export const ScoresAiModule: React.FC<ScoresAiModuleProps> = ({
               <button
                 type="button"
                 onClick={() => setPrintReportOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer whitespace-nowrap"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer whitespace-nowrap"
               >
                 <Printer className="w-3.5 h-3.5" />
                 <span>In / Tải Học bạ có Logo</span>
               </button>
             )}
           </div>
-          <div className="overflow-x-auto max-h-96">
+
+          {/* Mobile Stacked Score Cards (< md) */}
+          <div className="md:hidden divide-y divide-slate-100 max-h-[440px] overflow-y-auto">
+            {studentScores.length === 0 ? (
+              <div className="py-8 px-4 text-center text-xs text-slate-500">
+                Chưa có cột điểm nào cho học sinh này. Hãy nhập điểm ở bảng GDPT 2018 phía trên.
+              </div>
+            ) : (
+              studentScores.map((sc) => (
+                <div key={`mob-sc-${sc.id}`} className="p-4 space-y-1.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-slate-950 truncate">{sc.subject}</p>
+                      <p className="text-xs text-slate-500 font-mono-num mt-0.5">
+                        {sc.date} · {formatExamTypeLabel(sc.examType)}
+                      </p>
+                    </div>
+                    <span className="text-lg font-extrabold font-mono-num text-blue-950 shrink-0">
+                      {sc.score.toFixed(1)}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {sc.aiSummary || 'Đã xác nhận vào học bạ.'}
+                  </p>
+                  {sc.improvements && sc.improvements.length > 0 && (
+                    <p className="text-xs font-medium text-amber-800">
+                      Lưu ý: {sc.improvements[0]}
+                    </p>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Desktop Score Table (>= md) */}
+          <div className="hidden md:block overflow-x-auto max-h-96">
             <table className="w-full text-left text-sm">
               <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200 sticky top-0">
                 <tr>

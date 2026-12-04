@@ -2,7 +2,6 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useStat
 import { onAuthStateChanged } from 'firebase/auth';
 import {
   BellRing,
-  Check,
   DoorOpen,
   LogIn,
   ShieldCheck,
@@ -74,6 +73,16 @@ import type {
 } from './components/EntityQuickDrawer';
 import type { CmsTab, QuickEntryAction } from './components/CmsNavigationShell';
 import { computeQuickClassSnapshot, formatCountdownSeconds } from './lib/quickClassEngine';
+import {
+  CmsModuleSkeleton,
+  CmsShellSkeleton,
+  PortalBootstrapSkeleton,
+  ResponsiveSheet,
+  ToastStack,
+  useToastQueue,
+  type ToastOptions,
+} from './components/ResponsiveUiKit';
+import { useSmartWorkspaceSync } from './hooks/useSmartWorkspaceSync';
 
 const CmsNavigationShell = lazy(() =>
   import('./components/CmsNavigationShell').then((m) => ({
@@ -179,11 +188,34 @@ export default function App() {
       new URLSearchParams(window.location.search).get('view') === 'frontend',
   });
 
-  // Default Frontend Display Mode: Always New Customer (Khách hàng mới) on initial visit
-  const [frontendMode, setFrontendMode] = useState<FrontendMode>('NEW_CUSTOMER');
+  // Initial URL-driven mode & tab hydration (deep-link & refresh safe)
+  const [frontendMode, setFrontendMode] = useState<FrontendMode>(() => {
+    if (typeof window === 'undefined') return 'NEW_CUSTOMER';
+    const raw = new URLSearchParams(window.location.search).get('mode');
+    if (raw === 'PARENT' || raw === 'TEACHER_STUDENT' || raw === 'NEW_CUSTOMER') return raw;
+    return 'NEW_CUSTOMER';
+  });
 
   const [viewShell, setViewShell] = useState<'FRONTEND' | 'CMS'>('FRONTEND');
-  const [activeTab, setActiveTab] = useState<CmsTab>('overview');
+  const [activeTab, setActiveTab] = useState<CmsTab>(() => {
+    if (typeof window === 'undefined') return 'overview';
+    const raw = new URLSearchParams(window.location.search).get('tab');
+    const validTabs: CmsTab[] = [
+      'overview',
+      'operations',
+      'teacher-portal',
+      'system',
+      'social',
+      'timetable',
+      'teachers',
+      'students',
+      'scores',
+      'exams',
+      'tuition',
+      'support',
+    ];
+    return raw && validTabs.includes(raw as CmsTab) ? (raw as CmsTab) : 'overview';
+  });
   const [lang, setLang] = useState<Language>('vi');
 
   // Authenticated Gmail / Session user
@@ -206,8 +238,7 @@ export default function App() {
 
   // 1-Click Visual Inline Editing State (SuperAdmin & Admin only)
   const [editMode, setEditMode] = useState(false);
-  const [toastMessage, setToastMessage] = useState('');
-  const toastTimerRef = useRef<number | null>(null);
+  const { toasts, pushToast, dismissToast } = useToastQueue();
 
   // Dynamic QR, Electronic Progress Report (?report=...) & E-Receipt (?receipt=...) URL tokens
   const [activeQrToken, setActiveQrToken] = useState<string | null>(() => {
@@ -278,24 +309,63 @@ export default function App() {
   const dismissedAlertSlotsRef = useRef<Set<string>>(new Set());
   const browserNotifiedSlotsRef = useRef<Set<string>>(new Set());
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
+  const showToast = useCallback(
+    (msg: string, opts?: ToastOptions) => {
+      pushToast(msg, opts);
+    },
+    [pushToast],
+  );
+
+  // Two-way URL synchronization for smooth refresh & browser Back/Forward UX
+  useEffect(() => {
+    if (typeof window === 'undefined' || activeQrToken || activeReportToken || activeReceiptToken) {
+      return;
     }
-    toastTimerRef.current = window.setTimeout(() => {
-      setToastMessage('');
-      toastTimerRef.current = null;
-    }, 3200);
-  }, []);
+    const url = new URL(window.location.href);
+    if (viewShell === 'CMS' && currentUser) {
+      url.searchParams.set('view', 'cms');
+      url.searchParams.set('tab', activeTab);
+      url.searchParams.delete('mode');
+    } else {
+      if (url.searchParams.get('view') === 'cms') {
+        url.searchParams.delete('view');
+      }
+      url.searchParams.delete('tab');
+      if (frontendMode !== 'NEW_CUSTOMER') {
+        url.searchParams.set('mode', frontendMode);
+      } else {
+        url.searchParams.delete('mode');
+      }
+    }
+    const nextHref = `${url.pathname}${url.search}${url.hash}`;
+    const currentHref = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextHref !== currentHref) {
+      window.history.replaceState({}, '', nextHref);
+    }
+  }, [viewShell, activeTab, frontendMode, currentUser, activeQrToken, activeReportToken, activeReceiptToken]);
 
   useEffect(() => {
-    return () => {
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const modeParam = params.get('mode');
+      if (modeParam === 'PARENT' || modeParam === 'TEACHER_STUDENT' || modeParam === 'NEW_CUSTOMER') {
+        setFrontendMode(modeParam);
+      }
+      const tabParam = params.get('tab') as CmsTab | null;
+      if (tabParam) {
+        setActiveTab(tabParam);
+      }
+      const viewParam = params.get('view');
+      if (viewParam === 'frontend') {
+        setViewShell('FRONTEND');
+      } else if (viewParam === 'cms' && currentUser) {
+        setViewShell('CMS');
       }
     };
-  }, []);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [currentUser]);
 
   const handleJumpToAttendance = useCallback((centerClass: string, shiftLabel: string) => {
     setAttendancePreset({ centerClass, shiftLabel });
@@ -411,11 +481,32 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [currentUser, workspace]);
 
+  const {
+    isBackgroundSyncing,
+    isOffline,
+    fetchBootstrapCoalesced,
+    refreshWorkspaceCoalesced,
+    scheduleDebouncedSync,
+    mutateWorkspaceOptimistic,
+  } = useSmartWorkspaceSync({
+    bootstrap,
+    setBootstrap,
+    workspace,
+    setWorkspace,
+    isAuthenticated: Boolean(currentUser),
+    onSyncError: (message, retry) => {
+      showToast(message, {
+        variant: 'error',
+        actionLabel: retry ? 'Thử lại' : undefined,
+        onAction: retry,
+      });
+    },
+  });
+
   const loadBootstrap = useCallback(async () => {
     setBootstrapError('');
     try {
-      const data = await apiRequest<BootstrapPayload>('/api/v1/bootstrap');
-      setBootstrap(data);
+      await fetchBootstrapCoalesced();
     } catch (err: unknown) {
       setBootstrapError(
         err instanceof Error
@@ -423,40 +514,11 @@ export default function App() {
           : 'Không thể kết nối máy chủ Trung Tâm Nhân Trí. Vui lòng thử lại.',
       );
     }
-  }, []);
+  }, [fetchBootstrapCoalesced]);
 
   const refreshWorkspace = useCallback(async () => {
-    try {
-      const data = await apiRequest<WorkspacePayload>('/api/v1/workspace');
-      setWorkspace(data);
-      setBootstrap((prev) => {
-        if (!prev || !Array.isArray(data.teachers)) return prev;
-        const freshById = new Map(data.teachers.map((t) => [t.id, t]));
-        return {
-          ...prev,
-          teachers: prev.teachers.map((pubT) => {
-            const fresh = freshById.get(pubT.id);
-            if (!fresh) return pubT;
-            return {
-              ...pubT,
-              name: fresh.name,
-              shortName: fresh.shortName,
-              degree: fresh.degree,
-              experienceYears: fresh.experienceYears,
-              subjects: fresh.subjects,
-              roomDefault: fresh.roomDefault,
-              status: fresh.status,
-              avatarUrl: fresh.avatarUrl,
-              avatarMode: fresh.avatarMode,
-              avatarPresetId: fresh.avatarPresetId,
-            };
-          }),
-        };
-      });
-    } catch {
-      // ignore if session expired
-    }
-  }, []);
+    await refreshWorkspaceCoalesced();
+  }, [refreshWorkspaceCoalesced]);
 
   useEffect(() => {
     void loadBootstrap();
@@ -803,36 +865,55 @@ export default function App() {
   }
 
   async function handleUpdateLevelVisibility(nextVis: EducationLevelVisibilityConfig): Promise<void> {
+    const cleanNext = sanitizeLevelVisibility(nextVis);
+    const prevSiteConfig = siteConfig;
+    const prevBootstrap = bootstrap;
     setLevelVisBusy(true);
+    setSiteConfig((prev) => ({ ...prev, levelVisibility: cleanNext }));
+    setBootstrap((prev) => (prev ? { ...prev, levelVisibility: cleanNext } : prev));
     try {
-      const res = await apiRequest<{
-        levelVisibility: EducationLevelVisibilityConfig;
-        summary?: string;
-      }>('/api/v1/system/level-visibility', {
-        method: 'PATCH',
-        body: JSON.stringify(nextVis),
-      });
-      const savedVis = sanitizeLevelVisibility(res.levelVisibility);
-      if (currentUser?.authProvider === 'GOOGLE_FIREBASE' && isAdminOrSuper(currentUser.role)) {
-        try {
-          const savedCfg = await saveSiteConfigPatch(
-            siteConfig,
-            { levelVisibility: savedVis },
-            currentUser.email,
-            isSuperAdminRole(currentUser.role),
-          );
-          setSiteConfig(savedCfg);
-        } catch {
-          setSiteConfig((prev) => ({ ...prev, levelVisibility: savedVis }));
-        }
+      const res = await mutateWorkspaceOptimistic(
+        (prev) => ({ ...prev, levelVisibility: cleanNext }),
+        async () => {
+          const apiRes = await apiRequest<{
+            levelVisibility: EducationLevelVisibilityConfig;
+            summary?: string;
+          }>('/api/v1/system/level-visibility', {
+            method: 'PATCH',
+            body: JSON.stringify(cleanNext),
+          });
+          const savedVis = sanitizeLevelVisibility(apiRes.levelVisibility);
+          if (currentUser?.authProvider === 'GOOGLE_FIREBASE' && isAdminOrSuper(currentUser.role)) {
+            try {
+              const savedCfg = await saveSiteConfigPatch(
+                siteConfig,
+                { levelVisibility: savedVis },
+                currentUser.email,
+                isSuperAdminRole(currentUser.role),
+              );
+              setSiteConfig(savedCfg);
+            } catch {
+              setSiteConfig((prev) => ({ ...prev, levelVisibility: savedVis }));
+            }
+          } else {
+            setSiteConfig((prev) => ({ ...prev, levelVisibility: savedVis }));
+          }
+          return { savedVis, summary: apiRes.summary };
+        },
+        {
+          reconcileAfter: true,
+          errorFallback: 'Không thể cập nhật trạng thái hiển thị cấp học.',
+        },
+      );
+      if (res) {
+        scheduleDebouncedSync(true);
+        showToast(
+          `Đã cập nhật hiển thị cấp học: ${res.summary || formatLevelVisibilitySummary(res.savedVis)}`,
+        );
       } else {
-        setSiteConfig((prev) => ({ ...prev, levelVisibility: savedVis }));
+        setSiteConfig(prevSiteConfig);
+        setBootstrap(prevBootstrap);
       }
-      setWorkspace((prev) => (prev ? { ...prev, levelVisibility: savedVis } : prev));
-      await Promise.all([loadBootstrap(), refreshWorkspace()]);
-      showToast(`Đã cập nhật hiển thị cấp học: ${res.summary || formatLevelVisibilitySummary(savedVis)}`);
-    } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : 'Không thể cập nhật trạng thái hiển thị cấp học.');
     } finally {
       setLevelVisBusy(false);
     }
@@ -953,15 +1034,15 @@ export default function App() {
         ev.channel === 'attendance'
       ) {
         if (ev.title) {
-          showToast(ev.title);
+          showToast(ev.title, { variant: 'info' });
         }
-        void refreshWorkspace();
+        scheduleDebouncedSync(false);
         return;
       }
       if (ev.type === 'STATE_SYNCED' && typeof ev.stateVersion === 'number') {
         const currentVer = getLatestStateVersion() || 0;
         if (ev.stateVersion > currentVer) {
-          void refreshWorkspace();
+          scheduleDebouncedSync(false);
         }
       }
     });
@@ -969,7 +1050,7 @@ export default function App() {
       unsubscribe();
       stopRealtimeConnection();
     };
-  }, [currentUser?.id]);
+  }, [currentUser?.id, scheduleDebouncedSync, showToast]);
 
   async function handleLogout() {
     stopRealtimeConnection();
@@ -1008,8 +1089,17 @@ export default function App() {
   }
 
   async function handleReadAllNotifications() {
-    await apiRequest('/api/v1/notifications/read-all', { method: 'POST' });
-    await refreshWorkspace();
+    await mutateWorkspaceOptimistic(
+      (prev) => ({
+        ...prev,
+        notifications: prev.notifications.map((n) => ({ ...n, read: true })),
+      }),
+      () => apiRequest('/api/v1/notifications/read-all', { method: 'POST' }),
+      {
+        reconcileAfter: true,
+        errorFallback: 'Không thể cập nhật trạng thái thông báo.',
+      },
+    );
   }
 
   async function handleLinkStudent(
@@ -1040,33 +1130,28 @@ export default function App() {
   }
 
   if (!bootstrap) {
+    if (!bootstrapError) {
+      return <PortalBootstrapSkeleton />;
+    }
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="text-center space-y-3 max-w-md">
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center space-y-3.5 max-w-md w-full shadow-sm">
           <div className="flex justify-center">
             <BrandLogo size="lg" />
           </div>
-          {bootstrapError ? (
-            <>
-              <p className="text-sm font-bold text-slate-900">
-                Chưa thể tải dữ liệu Trung Tâm Nhân Trí
-              </p>
-              <p className="text-xs text-slate-600">{bootstrapError}</p>
-              <button
-                type="button"
-                onClick={() => {
-                  void loadBootstrap();
-                }}
-                className="inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer"
-              >
-                Thử kết nối lại ngay
-              </button>
-            </>
-          ) : (
-            <p className="text-sm font-semibold text-slate-900">
-              Đang khởi tạo daythemnhantri.com...
-            </p>
-          )}
+          <p className="text-base font-bold text-slate-950">
+            Chưa thể kết nối Trung Tâm Nhân Trí
+          </p>
+          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{bootstrapError}</p>
+          <button
+            type="button"
+            onClick={() => {
+              void loadBootstrap();
+            }}
+            className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-xl cursor-pointer transition-colors"
+          >
+            Thử kết nối lại ngay
+          </button>
         </div>
       </div>
     );
@@ -1207,13 +1292,7 @@ export default function App() {
           authBusy={authBusy}
         />
       ) : (
-        <Suspense
-          fallback={
-            <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-xs text-slate-500">
-              Đang mở không gian quản trị Nhân Trí CMS...
-            </div>
-          }
-        >
+        <Suspense fallback={<CmsShellSkeleton />}>
           <CmsNavigationShell
             currentUser={currentUser}
             workspace={workspace}
@@ -1223,6 +1302,9 @@ export default function App() {
             activeLevelVisibility={activeLevelVisibility}
             levelVisBusy={levelVisBusy}
             unreadCount={unreadCount}
+            isBackgroundSyncing={isBackgroundSyncing}
+            isOffline={isOffline}
+            onManualSync={refreshWorkspace}
             onSelectTab={setActiveTab}
             onSelectTimetableSubTab={(subTab) =>
               setCrossNavPreset({ nonce: Date.now(), timetableSubTab: subTab })
@@ -1255,13 +1337,7 @@ export default function App() {
                 onOpenReloginModal={() => setShowReloginModal(true)}
                 onDismiss={() => setSessionExpiredReason(null)}
               />
-              <Suspense
-                fallback={
-                  <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-xs text-slate-500">
-                    Đang tải phân hệ quản trị...
-                  </div>
-                }
-              >
+              <Suspense fallback={<CmsModuleSkeleton />}>
                 {activeTab === 'overview' && (
                   <CmsOverview
                     workspace={workspace}
@@ -1432,67 +1508,44 @@ export default function App() {
         </Suspense>
       )}
 
-      {/* Detailed Grade & School-Level Visibility Modal (accessible from any CMS tab) */}
-      {showLevelVisModal && currentUser && isTimetableManager(activeRole) && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-4xl w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold text-blue-900">
-                  Điều khiển hiển thị toàn hệ thống · Public / Tạm ẩn
-                </p>
-                <h2 className="text-lg font-extrabold text-slate-950">
-                  Cấp học &amp; Khối lớp (Khối 1–12)
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowLevelVisModal(false)}
-                aria-label="Đóng cửa sổ cấu hình hiển thị cấp học"
-                className="p-2 text-slate-500 hover:bg-slate-100 rounded-lg cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <LevelVisibilityControl
-              variant="panel"
-              visibility={activeLevelVisibility}
-              canEdit={isTimetableManager(activeRole)}
-              busy={levelVisBusy}
-              students={workspace?.students || []}
-              timetable={workspace?.timetable || []}
-              exams={workspace?.exams || bootstrap.exams || []}
-              onChange={handleUpdateLevelVisibility}
-            />
-          </div>
-        </div>
-      )}
+      {/* Detailed Grade & School-Level Visibility Modal (Mobile Bottom Sheet / Desktop Dialog) */}
+      <ResponsiveSheet
+        open={Boolean(showLevelVisModal && currentUser && isTimetableManager(activeRole))}
+        onClose={() => setShowLevelVisModal(false)}
+        maxWidthClass="sm:max-w-4xl"
+        kicker="Điều khiển hiển thị toàn hệ thống · Public / Tạm ẩn"
+        title="Cấp học & Khối lớp (Khối 1–12)"
+      >
+        <LevelVisibilityControl
+          variant="panel"
+          visibility={activeLevelVisibility}
+          canEdit={isTimetableManager(activeRole)}
+          busy={levelVisBusy}
+          students={workspace?.students || []}
+          timetable={workspace?.timetable || []}
+          exams={workspace?.exams || bootstrap.exams || []}
+          onChange={handleUpdateLevelVisibility}
+        />
+      </ResponsiveSheet>
 
-      {/* Unified Account Sign-In & New Prospect Registration Modal */}
-      {showRoleModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl max-w-lg w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 pb-safe space-y-5 shadow-2xl">
-            <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-blue-900 flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{siteConfig.shortName} · Tài khoản Trung tâm</span>
-                </p>
-                <h2 className="text-lg font-bold text-slate-950 mt-1">
-                  {authModalTab === 'LOGIN'
-                    ? 'Đăng nhập hệ thống'
-                    : 'Đăng ký mới (Phụ huynh / Học sinh)'}
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowRoleModal(false)}
-                aria-label="Đóng cửa sổ tài khoản"
-                className="min-h-[44px] min-w-[44px] -mr-2 -mt-2 inline-flex items-center justify-center text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-lg cursor-pointer shrink-0"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {/* Unified Account Sign-In & New Prospect Registration Sheet */}
+      <ResponsiveSheet
+        open={showRoleModal}
+        onClose={() => setShowRoleModal(false)}
+        maxWidthClass="sm:max-w-lg"
+        kicker={
+          <span className="inline-flex items-center gap-1.5">
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            <span>{siteConfig.shortName} · Tài khoản Trung tâm</span>
+          </span>
+        }
+        title={
+          authModalTab === 'LOGIN'
+            ? 'Đăng nhập hệ thống'
+            : 'Đăng ký mới (Phụ huynh / Học sinh)'
+        }
+      >
+        <div className="space-y-5">
 
             {/* 2-Tab Switcher: Login vs New Prospect Registration */}
             <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 border border-slate-200 rounded-lg">
@@ -1730,9 +1783,8 @@ export default function App() {
             )}
               </>
             )}
-          </div>
         </div>
-      )}
+      </ResponsiveSheet>
 
       {/* Real-Time Notifications Slide-Over */}
       {showNotifDrawer && workspace && (
@@ -1915,13 +1967,8 @@ export default function App() {
       {/* Offline Network Status Indicator */}
       <OfflineIndicator />
 
-      {/* Subtle Toast Confirmation */}
-      {toastMessage && (
-        <div className="fixed top-20 right-4 z-50 bg-slate-950 text-white text-xs font-medium px-4 py-2.5 rounded-lg shadow-lg flex items-center gap-2 border border-slate-800">
-          <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
+      {/* Unified Multi-State Toast Queue (Bottom-nav safe on mobile) */}
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </>
   );
 }

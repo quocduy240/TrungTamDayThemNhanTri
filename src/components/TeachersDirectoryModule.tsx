@@ -1160,7 +1160,7 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
                             <button
                               type="button"
                               onClick={() => onOpenDrawer({ type: 'TEACHER', id: t.id })}
-                              className="min-h-[38px] flex-1 inline-flex items-center justify-center gap-1 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 cursor-pointer"
+                              className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 cursor-pointer"
                             >
                               <Pencil className="w-3.5 h-3.5" />
                               <span>{canManage ? 'Sửa & Chọn môn' : 'Chi tiết'}</span>
@@ -1168,7 +1168,7 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
                             <button
                               type="button"
                               onClick={() => onCrossNavigate({ tab: 'timetable', teacherId: t.id })}
-                              className="min-h-[38px] inline-flex items-center justify-center gap-1 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                              className="min-h-[44px] inline-flex items-center justify-center gap-1 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
                             >
                               <Calendar className="w-3.5 h-3.5" />
                               <span>Lịch dạy</span>
@@ -1176,7 +1176,7 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
                             <button
                               type="button"
                               onClick={() => onCrossNavigate({ tab: 'students', teacherId: t.id })}
-                              className="min-h-[38px] inline-flex items-center justify-center gap-1 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                              className="min-h-[44px] inline-flex items-center justify-center gap-1 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
                             >
                               <GraduationCap className="w-3.5 h-3.5" />
                               <span>HS ({assignedStudents.length})</span>
@@ -1185,7 +1185,7 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
                               <button
                                 type="button"
                                 onClick={() => setDeletingTeacher(t)}
-                                className="min-h-[38px] inline-flex items-center justify-center gap-1 px-2.5 rounded-lg border border-rose-200 bg-rose-50 text-xs font-semibold text-rose-700 cursor-pointer"
+                                className="min-h-[44px] inline-flex items-center justify-center gap-1 px-2.5 rounded-lg border border-rose-200 bg-rose-50 text-xs font-semibold text-rose-700 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                                 <span>Xóa</span>

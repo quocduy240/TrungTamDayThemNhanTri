@@ -192,6 +192,9 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
   });
   const [savingAccess, setSavingAccess] = useState(false);
   const [copiedCard, setCopiedCard] = useState(false);
+  const [optimisticAttendance, setOptimisticAttendance] = useState<
+    Record<string, 'PRESENT' | 'LATE' | 'EXCUSED' | 'MAKEUP_EVENING'>
+  >({});
 
   // Smart Import State (CSV/Excel + Image OCR)
   const [showImport, setShowImport] = useState(false);
@@ -377,6 +380,8 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
     status: 'PRESENT' | 'LATE' | 'EXCUSED' | 'MAKEUP_EVENING',
   ) {
     setErrorMsg('');
+    const prevStatus = optimisticAttendance[studentId];
+    setOptimisticAttendance((prev) => ({ ...prev, [studentId]: status }));
     try {
       await apiRequest('/api/v1/attendance', {
         method: 'POST',
@@ -385,6 +390,12 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
       await onRefresh();
       setFeedbackMsg('Đã ghi nhận điểm danh và gửi thông báo đẩy tới phụ huynh.');
     } catch (err: unknown) {
+      setOptimisticAttendance((prev) => {
+        const next = { ...prev };
+        if (prevStatus) next[studentId] = prevStatus;
+        else delete next[studentId];
+        return next;
+      });
       setErrorMsg(err instanceof Error ? err.message : 'Lỗi ghi nhận điểm danh.');
     }
   }
@@ -1487,29 +1498,46 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
                 </p>
               )}
 
-              {isStaff && (
-                <div className="space-y-2 pt-1">
+              {isStaff && (() => {
+                const activeAtt = optimisticAttendance[st.id];
+                return (
+                <div className="space-y-2.5 pt-1">
                   <div className="grid grid-cols-3 gap-2">
                     <button
                       type="button"
                       onClick={() => handleQuickAttendance(st.id, 'PRESENT')}
-                      className="min-h-[40px] px-2 text-xs font-bold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg cursor-pointer"
+                      className={`min-h-[44px] px-2 text-xs font-bold border rounded-lg cursor-pointer transition inline-flex items-center justify-center gap-1 ${
+                        activeAtt === 'PRESENT'
+                          ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
+                          : 'text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border-emerald-200'
+                      }`}
                     >
-                      Có mặt
+                      {activeAtt === 'PRESENT' && <Check className="w-3.5 h-3.5" />}
+                      <span>Có mặt</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleQuickAttendance(st.id, 'LATE')}
-                      className="min-h-[40px] px-2 text-xs font-bold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg cursor-pointer"
+                      className={`min-h-[44px] px-2 text-xs font-bold border rounded-lg cursor-pointer transition inline-flex items-center justify-center gap-1 ${
+                        activeAtt === 'LATE'
+                          ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                          : 'text-amber-900 bg-amber-50 hover:bg-amber-100 border-amber-200'
+                      }`}
                     >
-                      Trễ
+                      {activeAtt === 'LATE' && <Check className="w-3.5 h-3.5" />}
+                      <span>Trễ</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleQuickAttendance(st.id, 'MAKEUP_EVENING')}
-                      className="min-h-[40px] px-2 text-xs font-bold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer"
+                      className={`min-h-[44px] px-2 text-xs font-bold border rounded-lg cursor-pointer transition inline-flex items-center justify-center gap-1 ${
+                        activeAtt === 'MAKEUP_EVENING'
+                          ? 'bg-blue-900 text-white border-blue-900 shadow-xs'
+                          : 'text-blue-950 bg-blue-50 hover:bg-blue-100 border-blue-200'
+                      }`}
                     >
-                      Bù tối
+                      {activeAtt === 'MAKEUP_EVENING' && <Check className="w-3.5 h-3.5" />}
+                      <span>Bù tối</span>
                     </button>
                   </div>
 
@@ -1518,7 +1546,7 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
                       <button
                         type="button"
                         onClick={() => onOpenDrawer({ type: 'STUDENT', id: st.id })}
-                        className="min-h-[36px] inline-flex items-center gap-1 px-2.5 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg cursor-pointer"
+                        className="min-h-[40px] inline-flex items-center gap-1 px-2.5 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg cursor-pointer"
                       >
                         <Pencil className="w-3 h-3 text-blue-900" />
                         <span>Sửa</span>
@@ -1529,7 +1557,7 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
                         <button
                           type="button"
                           onClick={() => onCrossNavigate({ tab: 'timetable', classFilter: st.centerClass })}
-                          className="min-h-[36px] inline-flex items-center gap-1 px-2.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg cursor-pointer"
+                          className="min-h-[40px] inline-flex items-center gap-1 px-2.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg cursor-pointer"
                         >
                           <Calendar className="w-3 h-3 text-blue-900" />
                           <span>TKB</span>
@@ -1537,7 +1565,7 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
                         <button
                           type="button"
                           onClick={() => onCrossNavigate({ tab: 'scores', studentId: st.id })}
-                          className="min-h-[36px] inline-flex items-center gap-1 px-2.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg cursor-pointer"
+                          className="min-h-[40px] inline-flex items-center gap-1 px-2.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg cursor-pointer"
                         >
                           <BookOpen className="w-3 h-3 text-emerald-700" />
                           <span>Điểm</span>
@@ -1546,7 +1574,7 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
                           <button
                             type="button"
                             onClick={() => onCrossNavigate({ tab: 'tuition', studentId: st.id })}
-                            className="min-h-[36px] inline-flex items-center gap-1 px-2.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg cursor-pointer"
+                            className="min-h-[40px] inline-flex items-center gap-1 px-2.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg cursor-pointer"
                           >
                             <CreditCard className="w-3 h-3 text-amber-700" />
                             <span>HP</span>
@@ -1557,7 +1585,7 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
                     <button
                       type="button"
                       onClick={() => setQrCardStudent(st)}
-                      className="min-h-[36px] inline-flex items-center gap-1 px-2.5 text-xs font-semibold text-blue-950 bg-blue-50 border border-blue-200 rounded-lg cursor-pointer"
+                      className="min-h-[40px] inline-flex items-center gap-1 px-2.5 text-xs font-semibold text-blue-950 bg-blue-50 border border-blue-200 rounded-lg cursor-pointer"
                     >
                       <QrCode className="w-3 h-3 text-blue-900" />
                       <span>QR</span>
@@ -1566,7 +1594,7 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
                       <button
                         type="button"
                         onClick={() => openAccessModal(st)}
-                        className="min-h-[36px] inline-flex items-center gap-1 px-2.5 text-xs font-semibold text-slate-800 bg-slate-100 rounded-lg cursor-pointer"
+                        className="min-h-[40px] inline-flex items-center gap-1 px-2.5 text-xs font-semibold text-slate-800 bg-slate-100 rounded-lg cursor-pointer"
                       >
                         <KeyRound className="w-3 h-3 text-blue-900" />
                         <span>PIN</span>
@@ -1576,7 +1604,7 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
                       <button
                         type="button"
                         onClick={() => setDeletingStudent(st)}
-                        className="min-h-[36px] inline-flex items-center gap-1 px-2.5 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg cursor-pointer"
+                        className="min-h-[40px] inline-flex items-center gap-1 px-2.5 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg cursor-pointer"
                       >
                         <Trash2 className="w-3 h-3" />
                         <span>Xóa</span>
@@ -1584,7 +1612,8 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
                     )}
                   </div>
                 </div>
-              )}
+                );
+              })()}
             </div>
           ))
         )}
@@ -1872,11 +1901,14 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
 
       {/* Per-Student Identity Binding & PIN Governance Modal (Admin & SuperAdmin) */}
       {editingAccessStudent && isAdmin && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in">
           <form
             onSubmit={handleSaveStudentAccess}
-            className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5"
+            className="bg-white border-t sm:border border-slate-200 rounded-t-3xl sm:rounded-2xl max-w-2xl w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 pb-safe space-y-5 shadow-2xl animate-sheet-up sm:animate-fade-in"
           >
+            <div className="sm:hidden flex justify-center -mt-1 pb-1" aria-hidden="true">
+              <span className="w-10 h-1 rounded-full bg-slate-300" />
+            </div>
             <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-200">
               <div>
                 <p className="text-xs font-semibold text-blue-900 flex items-center gap-1.5">

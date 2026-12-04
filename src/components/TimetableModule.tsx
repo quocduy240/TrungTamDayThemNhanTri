@@ -210,6 +210,11 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
   const [campusFilter, setCampusFilter] = useState<'ALL' | CampusCode>('ALL');
   const [showHiddenLevels, setShowHiddenLevels] = useState(false);
   const [reviewSplitModalSignal, setReviewSplitModalSignal] = useState(0);
+  const [mobileSelectedDay, setMobileSelectedDay] = useState<DayOfWeek>(() => {
+    const jsDay = new Date().getDay(); // 0=Sun, 1=Mon..6=Sat
+    const map: Record<number, DayOfWeek> = { 1: 'T2', 2: 'T3', 3: 'T4', 4: 'T5', 5: 'T6', 6: 'T7' };
+    return map[jsDay] || 'T2';
+  });
 
   // Inline "+ Thêm môn học" right inside Modal 1 subject context
   const [showInlineNewSubject, setShowInlineNewSubject] = useState(false);
@@ -2081,8 +2086,136 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
             </div>
           )}
 
-          {/* 6x6 Interactive Grid */}
-          <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+          {/* Mobile 1-Tap Day Selector + Vertical Agenda Cards (< md) */}
+          <div className="md:hidden space-y-3">
+            <div
+              className="grid grid-cols-6 gap-1.5 bg-white border border-slate-200 rounded-xl p-1.5 shadow-xs"
+              role="tablist"
+              aria-label="Chọn thứ trong tuần"
+            >
+              {DAYS.map((d) => {
+                const count = filteredSlots.filter((s) => s.day === d.code).length;
+                const active = mobileSelectedDay === d.code;
+                return (
+                  <button
+                    key={`mob-day-${d.code}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setMobileSelectedDay(d.code)}
+                    className={`min-h-[48px] flex flex-col items-center justify-center rounded-lg text-xs font-bold transition cursor-pointer ${
+                      active
+                        ? 'bg-[#0F172A] text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span>{d.short}</span>
+                    <span
+                      className={`text-[10px] font-mono-num font-semibold mt-0.5 ${
+                        active ? 'text-blue-200' : 'text-slate-400'
+                      }`}
+                    >
+                      {count} ca
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="space-y-2.5">
+              {SHIFT_ROWS.map((row) => {
+                const cellKey = makeShiftKey(mobileSelectedDay, row.period, row.shift);
+                const cellSlots = filteredSlots.filter(
+                  (s) => s.period === row.period && s.shift === row.shift && s.day === mobileSelectedDay,
+                );
+                const effectiveClassFilter =
+                  classFilter === 'Tất cả lớp' ? undefined : classFilter;
+                const cellSpecialBlocks = resolveActiveSpecialBlocksForCell(
+                  workspace.timetableSpecialBlocks,
+                  cellKey,
+                  effectiveClassFilter,
+                );
+                return (
+                  <div
+                    key={`mob-row-${row.period}-${row.shift}`}
+                    className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs"
+                  >
+                    <div className="px-4 py-2.5 bg-slate-50/90 border-b border-slate-100 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">{row.label}</p>
+                        <p className="text-[11px] font-mono-num text-slate-500">{row.time}</p>
+                      </div>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openCreateModal({
+                              day: mobileSelectedDay,
+                              period: row.period,
+                              shift: row.shift,
+                              slotType: 'MAIN',
+                            })
+                          }
+                          className="min-h-[36px] px-2.5 inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 text-[11px] font-semibold text-blue-900 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Thêm ca</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="p-3 space-y-2">
+                      {cellSpecialBlocks.map((sb) => (
+                        <div
+                          key={`mob-sb-${sb.id}`}
+                          className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-950"
+                        >
+                          <p className="font-bold">{sb.title}</p>
+                          <p className="text-[11px] text-amber-800 mt-0.5">
+                            {sb.targetClasses.length === 0 ? 'Toàn trung tâm' : sb.targetClasses.join(', ')}
+                            {sb.subtitle ? ` · ${sb.subtitle}` : ''}
+                          </p>
+                        </div>
+                      ))}
+
+                      {cellSlots.length === 0 && cellSpecialBlocks.length === 0 ? (
+                        <p className="text-xs text-slate-400 py-1.5 text-center">Trống lịch ca này</p>
+                      ) : (
+                        cellSlots.map((slot) => (
+                          <button
+                            key={`mob-slot-${slot.id}`}
+                            type="button"
+                            onClick={() => openEditModal(slot)}
+                            className="w-full text-left p-3 rounded-xl border border-slate-200 hover:border-blue-300 bg-slate-50/50 active:bg-blue-50/40 transition cursor-pointer space-y-1"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-sm font-bold text-blue-950 truncate">
+                                {slot.centerClass}
+                                {slot.groupLabel ? ` · ${slot.groupLabel}` : ''}
+                              </span>
+                              <span className="text-xs font-mono-num text-slate-600 shrink-0">
+                                {slot.room}
+                                {slot.campus ? ` (${slot.campus})` : ''}
+                              </span>
+                            </div>
+                            <p className="text-xs font-semibold text-slate-900">
+                              {slot.subject} · <span className="font-normal text-slate-600">{slot.teacherName}</span>
+                            </p>
+                            {slot.note && (
+                              <p className="text-[11px] text-slate-500 line-clamp-1">{slot.note}</p>
+                            )}
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 6x6 Interactive Grid (Desktop & Tablet >= md) */}
+          <div className="hidden md:block bg-white border border-slate-200 rounded-xl overflow-x-auto">
             <table className="w-full min-w-[1060px] text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
@@ -3739,11 +3872,14 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
       {/* MODAL 1: FULL BLOCK INSPECTOR / CREATE MODAL WITH 5-LAYER CHECK       */}
       {/* ===================================================================== */}
       {editorMode && canEdit && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto animate-fade-in">
           <form
             onSubmit={handleSaveSlot}
-            className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full p-6 space-y-4 my-8"
+            className="bg-white border-t sm:border border-slate-200 rounded-t-3xl sm:rounded-2xl max-w-2xl w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 pb-safe space-y-4 sm:my-8 shadow-2xl animate-sheet-up sm:animate-fade-in"
           >
+            <div className="sm:hidden flex justify-center -mt-1 pb-1" aria-hidden="true">
+              <span className="w-10 h-1 rounded-full bg-slate-300" />
+            </div>
             <div className="flex items-start justify-between gap-4 pb-3 border-b border-slate-100">
               <div>
                 <p className="text-xs font-semibold text-blue-900">
@@ -4374,8 +4510,11 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
       {/* MODAL 2: 2-WAY SWAP CONFIRMATION MODAL                                */}
       {/* ===================================================================== */}
       {swapConfirm && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-5">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in">
+          <div className="bg-white border-t sm:border border-slate-200 rounded-t-3xl sm:rounded-2xl max-w-lg w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 pb-safe space-y-5 shadow-2xl animate-sheet-up sm:animate-fade-in">
+            <div className="sm:hidden flex justify-center -mt-1 pb-1" aria-hidden="true">
+              <span className="w-10 h-1 rounded-full bg-slate-300" />
+            </div>
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-xs font-semibold text-amber-800 flex items-center gap-1.5">
@@ -4459,8 +4598,11 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
       {/* MODAL 3: SUBSTITUTE TEACHER PICKER (2-GROUP + AVAILABILITY AWARE)     */}
       {/* ===================================================================== */}
       {subModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-5">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in">
+          <div className="bg-white border-t sm:border border-slate-200 rounded-t-3xl sm:rounded-2xl max-w-lg w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 pb-safe space-y-5 shadow-2xl animate-sheet-up sm:animate-fade-in">
+            <div className="sm:hidden flex justify-center -mt-1 pb-1" aria-hidden="true">
+              <span className="w-10 h-1 rounded-full bg-slate-300" />
+            </div>
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-xs font-semibold text-red-700">Bố trí Giáo viên dạy thay (Lọc đủ 6 lớp)</p>

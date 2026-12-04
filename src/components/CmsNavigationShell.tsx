@@ -45,6 +45,7 @@ import { BrandLogo } from './BrandLogo';
 import { CmsCommandPalette } from './CmsCommandPalette';
 import { LevelVisibilityControl } from './LevelVisibilityControl';
 import { PWAInstallButton } from './PWAInstallPrompt';
+import { SyncStatusSubtlePill } from './ResponsiveUiKit';
 
 export type CmsTab =
   | 'overview'
@@ -97,6 +98,9 @@ export interface CmsNavigationShellProps {
   activeLevelVisibility: EducationLevelVisibilityConfig;
   levelVisBusy: boolean;
   unreadCount: number;
+  isBackgroundSyncing?: boolean;
+  isOffline?: boolean;
+  onManualSync?: () => void;
   onSelectTab: (tab: CmsTab) => void;
   onSelectTimetableSubTab: (subTab: 'SCHEDULE' | 'REVIEW_GRID') => void;
   onTriggerQuickEntry: (action: QuickEntryAction) => void;
@@ -119,6 +123,9 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
   activeLevelVisibility,
   levelVisBusy,
   unreadCount,
+  isBackgroundSyncing = false,
+  isOffline = false,
+  onManualSync,
   onSelectTab,
   onSelectTimetableSubTab,
   onTriggerQuickEntry,
@@ -756,6 +763,11 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
               <span className="font-bold sm:font-semibold text-slate-950 truncate">
                 {activeNavLabel}
               </span>
+              <SyncStatusSubtlePill
+                syncing={isBackgroundSyncing}
+                offline={isOffline}
+                onManualSync={onManualSync}
+              />
             </div>
           </div>
 
@@ -949,9 +961,9 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
           </div>
         </nav>
 
-        {/* 1-Click School-Level Visibility Bar (Cấp 1: 1–5 · Cấp 2: 6–9 · Cấp 3: 10–12) for Managers & Admins */}
+        {/* 1-Click School-Level Visibility Bar (Hidden on smartphones to keep mobile chrome <=15%; accessible inside Mobile Menu Drawer) */}
         {isTimetableManager(activeRole) && (
-          <div className="bg-slate-50/90 border-b border-slate-200 px-3 sm:px-5 lg:px-8 py-1.5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+          <div className="hidden sm:flex bg-slate-50/90 border-b border-slate-200 px-5 lg:px-8 py-1.5 items-center justify-between gap-2 overflow-x-auto no-scrollbar">
             <LevelVisibilityControl
               variant="compact"
               visibility={activeLevelVisibility}
@@ -1007,37 +1019,37 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
           {children}
         </main>
 
-        {/* Mobile Fixed Bottom Navigation Bar (Thumb-Zone Ergonomics for Smartphones) */}
+        {/* Mobile Fixed Bottom Navigation Bar (Thumb-Zone Ergonomics · 44px+ hitboxes) */}
         <nav
           aria-label="Điều hướng nhanh quản trị trên điện thoại"
-          className="lg:hidden fixed inset-x-0 bottom-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 pb-safe shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
+          className="lg:hidden fixed inset-x-0 bottom-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
         >
-          <div className="grid grid-cols-5 h-16">
+          <div className="grid grid-cols-5 h-[60px]">
             {[
               {
                 id: (activeRole === 'TEACHER' ? 'teacher-portal' : 'overview') as CmsTab,
                 label: activeRole === 'TEACHER' ? 'Của tôi' : 'Tổng quan',
                 icon:
                   activeRole === 'TEACHER' ? (
-                    <UserCheck className="w-4 h-4" />
+                    <UserCheck className="w-[18px] h-[18px]" />
                   ) : (
-                    <LayoutDashboard className="w-4 h-4" />
+                    <LayoutDashboard className="w-[18px] h-[18px]" />
                   ),
               },
               {
                 id: 'timetable' as CmsTab,
                 label: 'TKB',
-                icon: <Calendar className="w-4 h-4" />,
+                icon: <Calendar className="w-[18px] h-[18px]" />,
               },
               {
                 id: 'students' as CmsTab,
                 label: 'Học sinh',
-                icon: <GraduationCap className="w-4 h-4" />,
+                icon: <GraduationCap className="w-[18px] h-[18px]" />,
               },
               {
                 id: 'scores' as CmsTab,
                 label: 'Điểm số',
-                icon: <FileBarChart2 className="w-4 h-4" />,
+                icon: <FileBarChart2 className="w-[18px] h-[18px]" />,
               },
             ].map((tab) => {
               const isActive = activeTab === tab.id;
@@ -1046,15 +1058,15 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => onSelectTab(tab.id)}
-                  className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
                     isActive ? 'text-blue-900' : 'text-slate-500 hover:text-slate-900'
                   }`}
                 >
                   {isActive && (
-                    <span aria-hidden="true" className="absolute top-0 inset-x-3 h-0.5 bg-blue-900 rounded-b-full" />
+                    <span aria-hidden="true" className="absolute top-0 inset-x-4 h-0.5 bg-blue-900 rounded-b-full" />
                   )}
                   <span
-                    className={`p-1 rounded-lg ${isActive ? 'bg-blue-50 text-blue-900' : ''}`}
+                    className={`p-1 rounded-lg transition-colors ${isActive ? 'bg-blue-50 text-blue-900' : ''}`}
                   >
                     {tab.icon}
                   </span>
@@ -1065,10 +1077,10 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
+              className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
             >
               <span className="p-1 rounded-lg">
-                <Menu className="w-4 h-4" />
+                <Menu className="w-[18px] h-[18px]" />
               </span>
               <span>Menu</span>
             </button>

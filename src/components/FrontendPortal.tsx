@@ -1119,9 +1119,9 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
 
       {/* Smartphone Slide-Over Utility Drawer (< md) */}
       {mobileDrawerOpen && (
-        <div className="fixed inset-0 z-50 md:hidden flex justify-end">
+        <div className="fixed inset-0 z-50 md:hidden flex justify-end animate-fade-in">
           <div
-            className="fixed inset-0 bg-slate-950/55 backdrop-blur-[1px]"
+            className="fixed inset-0 bg-slate-950/55 backdrop-blur-[2px]"
             onClick={() => setMobileDrawerOpen(false)}
           />
           <div className="relative w-[min(20.5rem,88vw)] bg-white h-[100dvh] flex flex-col justify-between p-4 pb-safe z-10 shadow-2xl">
@@ -3583,10 +3583,19 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
         </Suspense>
       )}
 
-      {/* Enrollment Modal */}
+      {/* Enrollment Bottom Sheet (Mobile) / Centered Dialog (Desktop) */}
       {selectedCourse && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-5 my-8">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto animate-fade-in"
+          onClick={() => setSelectedCourse(null)}
+        >
+          <div
+            className="bg-white border-t sm:border border-slate-200 rounded-t-3xl sm:rounded-2xl max-w-lg w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 pb-safe space-y-5 sm:my-8 shadow-2xl animate-sheet-up sm:animate-fade-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sm:hidden flex justify-center -mt-1 pb-1" aria-hidden="true">
+              <span className="w-10 h-1 rounded-full bg-slate-300" />
+            </div>
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-xs font-semibold text-blue-900">{selectedCourse.grades}</p>
@@ -3594,8 +3603,9 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
               </div>
               <button
                 type="button"
+                aria-label="Đóng cửa sổ đăng ký"
                 onClick={() => setSelectedCourse(null)}
-                className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg cursor-pointer"
+                className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -3751,7 +3761,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                 <button
                   type="submit"
                   disabled={enrollSubmitting}
-                  className="w-full py-2.5 text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer"
+                  className="w-full min-h-[44px] py-2.5 text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-xl cursor-pointer transition"
                 >
                   {enrollSubmitting ? 'Đang lưu hồ sơ...' : 'Xác nhận đăng ký'}
                 </button>
@@ -3792,12 +3802,12 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
       {/* Dynamic Promotional POPUP Banner (session-dismissible, managed in Backend Banner Studio) */}
       <FrontendBannerSlot banners={promoBanners} placement="POPUP" mode={frontendMode} />
 
-      {/* Smartphone Thumb-Zone Bottom Navigation Bar */}
+      {/* Smartphone Thumb-Zone Bottom Navigation Bar (Compact 60px to keep total sticky chrome <= 15%) */}
       <nav
         aria-label="Điều hướng nhanh trên điện thoại"
-        className="md:hidden fixed inset-x-0 bottom-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 pb-safe shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
+        className="md:hidden fixed inset-x-0 bottom-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
       >
-        <div className="grid grid-cols-4 h-16">
+        <div className="grid grid-cols-4 h-[60px]">
           {MODE_OPTIONS.map((opt) => {
             const isActive = frontendMode === opt.id;
             const shortLabel =

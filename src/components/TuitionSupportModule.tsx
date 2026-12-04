@@ -63,6 +63,10 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<string>('');
   const [notice, setNotice] = useState('');
+  const [optimisticPaidMap, setOptimisticPaidMap] = useState<
+    Record<string, { paymentMethod: string; paidAt: string }>
+  >({});
+  const [optimisticReminderDelta, setOptimisticReminderDelta] = useState<Record<string, number>>({});
 
   // Phase 4: Monthly Tuition Batch Generator
   const defaultMonthLabel = useMemo(() => {
@@ -218,28 +222,50 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
 
   async function handleConfirmPayment() {
     if (!payModal) return;
-    setBusyId(payModal.id);
-    try {
-      if (isAdmin) {
-        await apiRequest(`/api/v1/tuition/${payModal.id}/pay`, {
+    const target = payModal;
+    const methodUsed = payMethod;
+    setBusyId(target.id);
+
+    if (isAdmin) {
+      // Optimistic UI: flip status immediately & close sheet for snappy UX
+      const todayLabel = new Date().toLocaleDateString('vi-VN');
+      setOptimisticPaidMap((prev) => ({
+        ...prev,
+        [target.id]: { paymentMethod: methodUsed, paidAt: todayLabel },
+      }));
+      setPayModal(null);
+      try {
+        await apiRequest(`/api/v1/tuition/${target.id}/pay`, {
           method: 'PATCH',
-          body: JSON.stringify({ paymentMethod: payMethod }),
+          body: JSON.stringify({ paymentMethod: methodUsed }),
         });
         await onRefresh();
         setNotice(
-          `Admin đã xác nhận thu ${formatVnd(payModal.totalAmount)} cho em ${payModal.studentName} qua ${payMethod}.`,
+          `Admin đã xác nhận thu ${formatVnd(target.totalAmount)} cho em ${target.studentName} qua ${methodUsed}.`,
         );
-      } else {
-        const res = await apiRequest<{ message: string }>(
-          `/api/v1/tuition/${payModal.id}/confirm-transfer`,
-          {
-            method: 'POST',
-            body: JSON.stringify({ paymentMethod: payMethod }),
-          },
-        );
-        await onRefresh();
-        setNotice(res.message);
+      } catch (err: unknown) {
+        setOptimisticPaidMap((prev) => {
+          const next = { ...prev };
+          delete next[target.id];
+          return next;
+        });
+        setNotice(err instanceof Error ? err.message : 'Lỗi thanh toán — đã hoàn tác trạng thái.');
+      } finally {
+        setBusyId(null);
       }
+      return;
+    }
+
+    try {
+      const res = await apiRequest<{ message: string }>(
+        `/api/v1/tuition/${target.id}/confirm-transfer`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ paymentMethod: methodUsed }),
+        },
+      );
+      await onRefresh();
+      setNotice(res.message);
       setPayModal(null);
     } catch (err: unknown) {
       setNotice(err instanceof Error ? err.message : 'Lỗi thanh toán.');
@@ -250,13 +276,26 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
 
   async function handleSendReminder(rec: TuitionRecord) {
     setBusyId(rec.id);
+    setOptimisticReminderDelta((prev) => ({ ...prev, [rec.id]: (prev[rec.id] || 0) + 1 }));
     try {
       const res = await apiRequest<{ reminderMessage: string }>(`/api/v1/tuition/${rec.id}/remind`, {
         method: 'POST',
       });
       await onRefresh();
+      setOptimisticReminderDelta((prev) => {
+        const next = { ...prev };
+        delete next[rec.id];
+        return next;
+      });
       setNotice(`Đã gửi nhắc học phí qua Zalo & App cho ${rec.studentName}: "${res.reminderMessage}"`);
     } catch (err: unknown) {
+      setOptimisticReminderDelta((prev) => {
+        const next = { ...prev };
+        const dec = (next[rec.id] || 1) - 1;
+        if (dec <= 0) delete next[rec.id];
+        else next[rec.id] = dec;
+        return next;
+      });
       setNotice(err instanceof Error ? err.message : 'Không thể gửi tin nhắn nhắc nợ.');
     } finally {
       setBusyId(null);
@@ -977,24 +1016,26 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
       )}
 
       {/* Filter Bar */}
-      <div className="inline-flex items-center p-1 bg-slate-100 rounded-lg">
-        {[
-          { id: 'ALL', label: `Tất cả (${workspace.tuition.length})` },
-          { id: 'OVERDUE', label: 'Quá hạn / Nợ' },
-          { id: 'DUE_SOON', label: 'Sắp đến hạn' },
-          { id: 'PAID', label: 'Đã hoàn tất' },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setStatusFilter(tab.id as 'ALL' | 'PAID' | 'DUE_SOON' | 'OVERDUE')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap ${
-              statusFilter === tab.id ? 'bg-white text-blue-950 shadow-sm' : 'text-slate-600'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+      <div className="max-w-full overflow-x-auto no-scrollbar">
+        <div className="inline-flex items-center p-1 bg-slate-100 rounded-lg">
+          {[
+            { id: 'ALL', label: `Tất cả (${workspace.tuition.length})` },
+            { id: 'OVERDUE', label: 'Quá hạn / Nợ' },
+            { id: 'DUE_SOON', label: 'Sắp đến hạn' },
+            { id: 'PAID', label: 'Đã hoàn tất' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setStatusFilter(tab.id as 'ALL' | 'PAID' | 'DUE_SOON' | 'OVERDUE')}
+              className={`min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap ${
+                statusFilter === tab.id ? 'bg-white text-blue-950 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Smartphone Stacked Tuition Cards (< 768px) */}
@@ -1005,7 +1046,13 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
           </div>
         ) : (
           filteredTuition.map((t) => {
-            const remaining = Math.max(0, t.totalAmount - t.paidAmount);
+            const optPaid = optimisticPaidMap[t.id];
+            const effectiveStatus = optPaid ? 'PAID' : t.status;
+            const effectivePaidAmount = optPaid ? t.totalAmount : t.paidAmount;
+            const effectiveMethod = optPaid ? optPaid.paymentMethod : t.paymentMethod;
+            const effectivePaidAt = optPaid ? optPaid.paidAt : t.paidAt;
+            const effectiveReminders = t.remindersSent + (optimisticReminderDelta[t.id] || 0);
+            const remaining = Math.max(0, t.totalAmount - effectivePaidAmount);
             return (
               <div
                 key={`mob-fee-${t.id}`}
@@ -1017,17 +1064,17 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
                       {t.studentName}{' '}
                       <span className="font-normal text-slate-500">· {t.centerClass}</span>
                     </p>
-                    <p className="text-xs text-slate-500 mt-0.5">
+                    <p className="text-xs text-slate-500 mt-0.5 font-mono-num">
                       {t.monthLabel} · Hạn {t.dueDate}
                     </p>
                   </div>
                   <div className="shrink-0 text-right text-[11px] font-bold">
-                    {t.status === 'PAID' && (
-                      <span className="text-emerald-700">Đã đóng ({t.paymentMethod})</span>
+                    {effectiveStatus === 'PAID' && (
+                      <span className="text-emerald-700">Đã đóng ({effectiveMethod})</span>
                     )}
-                    {t.status === 'DUE_SOON' && <span className="text-amber-700">Sắp đến hạn</span>}
-                    {t.status === 'OVERDUE' && (
-                      <span className="text-red-700">Quá hạn ({t.remindersSent} lần)</span>
+                    {effectiveStatus === 'DUE_SOON' && <span className="text-amber-700">Sắp đến hạn</span>}
+                    {effectiveStatus === 'OVERDUE' && (
+                      <span className="text-red-700">Quá hạn ({effectiveReminders} lần)</span>
                     )}
                   </div>
                 </div>
@@ -1042,7 +1089,7 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
                   <div className="bg-emerald-50/70 rounded-lg p-2.5">
                     <p className="text-[10px] uppercase font-semibold text-emerald-700">Đã đóng</p>
                     <p className="font-mono-num font-bold text-emerald-800 mt-0.5">
-                      {formatVnd(t.paidAmount)}
+                      {formatVnd(effectivePaidAmount)}
                     </p>
                   </div>
                   <div className="bg-red-50/70 rounded-lg p-2.5">
@@ -1063,17 +1110,17 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setPrintTuitionRecord(t)}
-                    className="min-h-[40px] flex-1 inline-flex items-center justify-center gap-1.5 px-3 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer"
+                    className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1.5 px-3 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer"
                   >
                     <Printer className="w-3.5 h-3.5" />
-                    <span>{t.status === 'PAID' ? 'Biên nhận' : 'In phiếu'}</span>
+                    <span>{effectiveStatus === 'PAID' ? 'Biên nhận' : 'In phiếu'}</span>
                   </button>
-                  {t.status !== 'PAID' ? (
+                  {effectiveStatus !== 'PAID' ? (
                     <>
                       <button
                         type="button"
                         onClick={() => setPayModal(t)}
-                        className="min-h-[40px] flex-1 inline-flex items-center justify-center gap-1.5 px-3 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer"
+                        className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-1.5 px-3 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer"
                       >
                         <CreditCard className="w-3.5 h-3.5" />
                         <span>Thanh toán QR</span>
@@ -1083,7 +1130,7 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
                           type="button"
                           disabled={busyId === t.id}
                           onClick={() => handleSendReminder(t)}
-                          className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg cursor-pointer"
+                          className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg cursor-pointer"
                         >
                           <BellRing className="w-3.5 h-3.5" />
                           <span>Nhắc Zalo</span>
@@ -1091,7 +1138,7 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
                       )}
                     </>
                   ) : (
-                    <span className="text-xs text-slate-400 px-1">Xong {t.paidAt}</span>
+                    <span className="text-xs text-slate-400 px-1 font-mono-num">Xong {effectivePaidAt}</span>
                   )}
                 </div>
               </div>
@@ -1217,38 +1264,60 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
           <div className="px-5 py-3.5 border-b border-slate-200">
             <h2 className="text-sm font-bold text-slate-950">Sổ Chi vận hành &amp; Đối soát bếp ăn bán trú</h2>
           </div>
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
-              <tr>
-                <th className="py-2.5 px-5 font-medium">Ngày</th>
-                <th className="py-2.5 px-4 font-medium">Hạng mục</th>
-                <th className="py-2.5 px-4 font-medium">Nội dung chi</th>
-                <th className="py-2.5 px-5 font-medium text-right">Số tiền</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {workspace.expenses.map((ex) => (
-                <tr key={ex.id}>
-                  <td className="py-2.5 px-5 font-mono-num text-slate-500">{ex.date}</td>
-                  <td className="py-2.5 px-4 font-medium text-slate-700">{ex.category}</td>
-                  <td className="py-2.5 px-4 text-slate-900">{ex.description}</td>
-                  <td className="py-2.5 px-5 text-right font-mono-num font-semibold text-slate-900">
-                    {formatVnd(ex.amount)}
-                  </td>
+          {/* Mobile Stacked Expense Rows (< md) */}
+          <div className="md:hidden divide-y divide-slate-100">
+            {workspace.expenses.map((ex) => (
+              <div key={`mob-ex-${ex.id}`} className="p-4 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-950">{ex.description}</p>
+                  <p className="text-xs text-slate-500 font-mono-num mt-0.5">
+                    {ex.date} · {ex.category}
+                  </p>
+                </div>
+                <span className="font-mono-num text-sm font-bold text-slate-950 shrink-0">
+                  {formatVnd(ex.amount)}
+                </span>
+              </div>
+            ))}
+          </div>
+          {/* Desktop Expense Table (>= md) */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="py-2.5 px-5 font-medium">Ngày</th>
+                  <th className="py-2.5 px-4 font-medium">Hạng mục</th>
+                  <th className="py-2.5 px-4 font-medium">Nội dung chi</th>
+                  <th className="py-2.5 px-5 font-medium text-right">Số tiền</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {workspace.expenses.map((ex) => (
+                  <tr key={ex.id}>
+                    <td className="py-2.5 px-5 font-mono-num text-slate-500">{ex.date}</td>
+                    <td className="py-2.5 px-4 font-medium text-slate-700">{ex.category}</td>
+                    <td className="py-2.5 px-4 text-slate-900">{ex.description}</td>
+                    <td className="py-2.5 px-5 text-right font-mono-num font-semibold text-slate-900">
+                      {formatVnd(ex.amount)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
       {/* Phase 4: Monthly Tuition Batch Billing Modal */}
       {showBillingModal && isAdmin && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in">
           <form
             onSubmit={handleGenerateMonthlyBilling}
-            className="bg-white border border-slate-200 rounded-xl max-w-md w-full max-h-[92dvh] overflow-y-auto p-5 space-y-4 shadow-2xl"
+            className="bg-white border-t sm:border border-slate-200 rounded-t-3xl sm:rounded-2xl max-w-md w-full max-h-[92dvh] overflow-y-auto p-5 pb-safe space-y-4 shadow-2xl animate-sheet-up sm:animate-fade-in"
           >
+            <div className="sm:hidden flex justify-center -mt-1 pb-1" aria-hidden="true">
+              <span className="w-10 h-1 rounded-full bg-slate-300" />
+            </div>
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
               <div>
                 <h3 className="text-base font-bold text-slate-950 flex items-center gap-2">
@@ -1340,8 +1409,11 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
           memo: transferMemo,
         });
         return (
-          <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-4">
-            <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
+          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in">
+            <div className="bg-white border-t sm:border border-slate-200 rounded-t-3xl sm:rounded-2xl max-w-md w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 pb-safe space-y-4 shadow-2xl animate-sheet-up sm:animate-fade-in">
+              <div className="sm:hidden flex justify-center -mt-1 pb-1" aria-hidden="true">
+                <span className="w-10 h-1 rounded-full bg-slate-300" />
+              </div>
               <div className="flex items-start justify-between">
                 <div>
                   <p className="text-xs font-semibold text-blue-900">
@@ -1854,11 +1926,14 @@ export const SupportSystemModule: React.FC<SupportSystemModuleProps> = ({
 
       {/* Phase 4: 1-Click Lead-to-Student Conversion Modal */}
       {convertingTicket && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in">
           <form
             onSubmit={handleConfirmConvertLead}
-            className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[92dvh] overflow-y-auto p-5 space-y-4 shadow-2xl"
+            className="bg-white border-t sm:border border-slate-200 rounded-t-3xl sm:rounded-2xl max-w-lg w-full max-h-[92dvh] overflow-y-auto p-5 pb-safe space-y-4 shadow-2xl animate-sheet-up sm:animate-fade-in"
           >
+            <div className="sm:hidden flex justify-center -mt-1 pb-1" aria-hidden="true">
+              <span className="w-10 h-1 rounded-full bg-slate-300" />
+            </div>
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
               <div>
                 <h3 className="text-base font-bold text-slate-950 flex items-center gap-2">
