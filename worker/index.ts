@@ -145,6 +145,21 @@ import {
   sanitizeShiftKeys as sanitizeSpecialShiftKeys,
 } from '../src/lib/timetableSpecialBlocks.ts';
 import {
+  DEFAULT_AI_AGENT_PLANS,
+  deletePrintTemplateForActor,
+  ensureExamStudioState,
+  getExamStudioGovernancePayload,
+  getOrCreateTeacherLicense,
+  listExamStudioLibrary,
+  listPrintTemplatesForActor,
+  runDeterministicExamGeneration,
+  saveExamStudioAssignment,
+  saveExamStudioLibraryResource,
+  updateTeacherLicensePreferences,
+  upsertMoetExamTemplate,
+  upsertPrintTemplateForActor,
+} from '../src/examStudio/server/examStudioService.ts';
+import {
   addCommunityComment,
   applyCoursePatch,
   applyGmailBulkMerge,
@@ -8049,6 +8064,153 @@ export async function handleApiRequest(
     if (result.error) return json({ error: result.error }, 404);
     await saveState(env, db);
     return json({ archive: result.archive, score: result.score });
+  }
+
+  // ---- EXAM STUDIO & TEACHER AUTHORING ROUTES (100% DETERMINISTIC) ----
+  const examStudioRoles: UserRole[] = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'];
+
+  if (method === 'GET' && pathname === '/api/exam-studio/governance') {
+    return json(getExamStudioGovernancePayload());
+  }
+
+  if (method === 'GET' && pathname === '/api/exam-studio/templates') {
+    const db = await loadState(env);
+    const state = ensureExamStudioState(db);
+    return json({ templates: state.templates });
+  }
+
+  if (method === 'POST' && pathname === '/api/exam-studio/templates') {
+    const denied = requireRole(examStudioRoles);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const result = upsertMoetExamTemplate(db, b);
+    if (result.error) return json({ error: result.error }, 400);
+    await saveState(env, db);
+    return json({ template: result.template, templates: result.templates }, 201);
+  }
+
+  if (method === 'GET' && pathname === '/api/exam-studio/print-templates') {
+    const db = await loadState(env);
+    const actor = user
+      ? { id: user.id, name: user.name, email: user.email, role: user.role }
+      : null;
+    return json(listPrintTemplatesForActor(db, actor));
+  }
+
+  if (method === 'POST' && pathname === '/api/exam-studio/print-templates') {
+    const denied = requireRole(examStudioRoles);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const result = upsertPrintTemplateForActor(db, b, {
+      id: user!.id,
+      name: user!.name,
+      email: user!.email,
+      role: user!.role,
+    });
+    if (result.error) return json({ error: result.error, code: result.code }, result.status || 400);
+    await saveState(env, db);
+    return json({ template: result.template }, 201);
+  }
+
+  const printTplDelMatch = pathname.match(/^\/api\/exam-studio\/print-templates\/([^/]+)$/);
+  if (method === 'DELETE' && printTplDelMatch) {
+    const denied = requireRole(examStudioRoles);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const result = deletePrintTemplateForActor(db, decodeURIComponent(printTplDelMatch[1]), {
+      id: user!.id,
+      name: user!.name,
+      email: user!.email,
+      role: user!.role,
+    });
+    if (result.error) return json({ error: result.error }, result.status || 400);
+    await saveState(env, db);
+    return json({ ok: true, id: result.id });
+  }
+
+  if (method === 'GET' && pathname === '/api/exam-studio/agent-state') {
+    const db = await loadState(env);
+    const email =
+      user?.email || url.searchParams.get('teacherEmail')?.trim() || 'teacher@daythemnhantri.com';
+    const name = user?.name || url.searchParams.get('teacherName')?.trim() || 'Giáo viên Nhân Trí';
+    const license = getOrCreateTeacherLicense(db, email, name);
+    return json({ plans: DEFAULT_AI_AGENT_PLANS, license });
+  }
+
+  if (method === 'POST' && pathname === '/api/exam-studio/ai-generate-exam') {
+    const denied = requireRole(examStudioRoles);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const output = runDeterministicExamGeneration(db, b, {
+      id: user!.id,
+      name: user!.name,
+      email: user!.email,
+      role: user!.role,
+    });
+    await saveState(env, db);
+    return json(output);
+  }
+
+  if (method === 'POST' && pathname === '/api/exam-studio/agent-request-upgrade') {
+    const denied = requireRole(examStudioRoles);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const output = updateTeacherLicensePreferences(db, b, {
+      id: user!.id,
+      name: user!.name,
+      email: user!.email,
+      role: user!.role,
+    });
+    await saveState(env, db);
+    return json(output);
+  }
+
+  if (method === 'GET' && pathname === '/api/exam-studio/assignments') {
+    const denied = requireRole(examStudioRoles);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const state = ensureExamStudioState(db);
+    return json({ assignments: state.assignments });
+  }
+
+  if (method === 'POST' && pathname === '/api/exam-studio/assignments') {
+    const denied = requireRole(examStudioRoles);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const output = saveExamStudioAssignment(db, b, {
+      id: user!.id,
+      name: user!.name,
+      email: user!.email,
+      role: user!.role,
+    });
+    await saveState(env, db);
+    return json(output, 201);
+  }
+
+  if (method === 'GET' && pathname === '/api/library') {
+    const db = await loadState(env);
+    return json(listExamStudioLibrary(db));
+  }
+
+  if (method === 'POST' && pathname === '/api/library/resources') {
+    const denied = requireRole(examStudioRoles);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const result = saveExamStudioLibraryResource(db, b, {
+      id: user!.id,
+      name: user!.name,
+      email: user!.email,
+      role: user!.role,
+    });
+    if (result.error) return json({ error: result.error }, result.status || 400);
+    await saveState(env, db);
+    return json({ item: result.item }, 201);
   }
 
   return json({ error: 'Không tìm thấy endpoint API.' }, 404);

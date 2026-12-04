@@ -1023,6 +1023,15 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <a
+              href="/#exam-studio?draftId=tks-active-draft"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F2D52] hover:bg-[#173D6B] text-white text-xs font-bold shadow-sm whitespace-nowrap transition-colors"
+            >
+              <FileText className="w-3.5 h-3.5 text-amber-300" />
+              <span>Soạn Đề &amp; Tài Liệu (A4 / 3D / Word)</span>
+            </a>
             {isManager && (
               <label className="flex items-center gap-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
                 <span className="font-medium whitespace-nowrap">Xem theo GV:</span>

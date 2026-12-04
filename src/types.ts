@@ -1340,6 +1340,14 @@ export interface DatabaseState {
   stateVersion?: number;
   productionMode?: boolean;
   productionActivatedAt?: string;
+  examStudioState?: {
+    templates?: unknown[];
+    printTemplates?: unknown[];
+    assignments?: unknown[];
+    licenses?: Record<string, unknown>;
+    folders?: unknown[];
+    resources?: unknown[];
+  };
 }
 
 export interface MediaUploadResult {

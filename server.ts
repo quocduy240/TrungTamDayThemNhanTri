@@ -122,6 +122,21 @@ import {
   sanitizeSubjectCatalog,
 } from './src/lib/subjectCatalog.ts';
 import {
+  DEFAULT_AI_AGENT_PLANS,
+  deletePrintTemplateForActor,
+  ensureExamStudioState,
+  getExamStudioGovernancePayload,
+  getOrCreateTeacherLicense,
+  listExamStudioLibrary,
+  listPrintTemplatesForActor,
+  runDeterministicExamGeneration,
+  saveExamStudioAssignment,
+  saveExamStudioLibraryResource,
+  updateTeacherLicensePreferences,
+  upsertMoetExamTemplate,
+  upsertPrintTemplateForActor,
+} from './src/examStudio/server/examStudioService.ts';
+import {
   isAllowedMutationOrigin,
   isSafeMediaOrImageUrl,
   safePublicErrorMessage,
@@ -9810,6 +9825,157 @@ app.post('/api/v1/infra/hydrate-all', requireAuth(['ADMIN']), async (req: Authed
     },
     elapsedMs: Date.now() - startedAt,
   });
+});
+
+// ============================================================
+// EXAM STUDIO & TEACHER AUTHORING ROUTES (100% DETERMINISTIC)
+// ============================================================
+
+const EXAM_STUDIO_STAFF_ROLES: Array<'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TEACHER'> = [
+  'SUPER_ADMIN',
+  'ADMIN',
+  'MANAGER',
+  'TEACHER',
+];
+
+app.get('/api/exam-studio/governance', (_req, res) => {
+  res.json(getExamStudioGovernancePayload());
+});
+
+app.get('/api/exam-studio/templates', (_req, res) => {
+  const db = loadDb();
+  const state = ensureExamStudioState(db);
+  res.json({ templates: state.templates });
+});
+
+app.post('/api/exam-studio/templates', requireAuth(EXAM_STUDIO_STAFF_ROLES), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = upsertMoetExamTemplate(db, (req.body || {}) as Record<string, unknown>);
+  if (result.error) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.status(201).json({ template: result.template, templates: result.templates });
+});
+
+app.get('/api/exam-studio/print-templates', (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const actor = req.user
+    ? { id: req.user.id, name: req.user.name, email: req.user.email, role: req.user.role }
+    : null;
+  res.json(listPrintTemplatesForActor(db, actor));
+});
+
+app.post('/api/exam-studio/print-templates', requireAuth(EXAM_STUDIO_STAFF_ROLES), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const result = upsertPrintTemplateForActor(
+    db,
+    (req.body || {}) as Record<string, unknown>,
+    { id: user.id, name: user.name, email: user.email, role: user.role },
+  );
+  if (result.error) {
+    res.status(result.status || 400).json({ error: result.error, code: result.code });
+    return;
+  }
+  saveDb(db);
+  res.status(201).json({ template: result.template });
+});
+
+app.delete('/api/exam-studio/print-templates/:id', requireAuth(EXAM_STUDIO_STAFF_ROLES), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const templateId = String(req.params.id || '').trim();
+  const result = deletePrintTemplateForActor(db, templateId, {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+  });
+  if (result.error) {
+    res.status(result.status || 400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json({ ok: true, id: result.id });
+});
+
+app.get('/api/exam-studio/agent-state', (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const email =
+    req.user?.email ||
+    (typeof req.query.teacherEmail === 'string' && req.query.teacherEmail.trim()) ||
+    'teacher@daythemnhantri.com';
+  const name =
+    req.user?.name ||
+    (typeof req.query.teacherName === 'string' && req.query.teacherName.trim()) ||
+    'Giáo viên Nhân Trí';
+  const license = getOrCreateTeacherLicense(db, email, name);
+  res.json({ plans: DEFAULT_AI_AGENT_PLANS, license });
+});
+
+app.post('/api/exam-studio/ai-generate-exam', requireAuth(EXAM_STUDIO_STAFF_ROLES), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const output = runDeterministicExamGeneration(
+    db,
+    (req.body || {}) as Record<string, unknown>,
+    { id: user.id, name: user.name, email: user.email, role: user.role },
+  );
+  saveDb(db);
+  res.json(output);
+});
+
+app.post('/api/exam-studio/agent-request-upgrade', requireAuth(EXAM_STUDIO_STAFF_ROLES), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const output = updateTeacherLicensePreferences(
+    db,
+    (req.body || {}) as Record<string, unknown>,
+    { id: user.id, name: user.name, email: user.email, role: user.role },
+  );
+  saveDb(db);
+  res.json(output);
+});
+
+app.get('/api/exam-studio/assignments', requireAuth(EXAM_STUDIO_STAFF_ROLES), (_req, res) => {
+  const db = loadDb();
+  const state = ensureExamStudioState(db);
+  res.json({ assignments: state.assignments });
+});
+
+app.post('/api/exam-studio/assignments', requireAuth(EXAM_STUDIO_STAFF_ROLES), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const output = saveExamStudioAssignment(
+    db,
+    (req.body || {}) as Record<string, unknown>,
+    { id: user.id, name: user.name, email: user.email, role: user.role },
+  );
+  saveDb(db);
+  res.status(201).json(output);
+});
+
+app.get('/api/library', (_req, res) => {
+  const db = loadDb();
+  res.json(listExamStudioLibrary(db));
+});
+
+app.post('/api/library/resources', requireAuth(EXAM_STUDIO_STAFF_ROLES), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const result = saveExamStudioLibraryResource(
+    db,
+    (req.body || {}) as Record<string, unknown>,
+    { id: user.id, name: user.name, email: user.email, role: user.role },
+  );
+  if (result.error) {
+    res.status(result.status || 400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.status(201).json({ item: result.item });
 });
 
 // Global JSON body syntax error & unexpected API error handler (never leaks HTML stack traces)

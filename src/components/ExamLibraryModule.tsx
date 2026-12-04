@@ -305,6 +305,17 @@ export const ExamLibraryModule: React.FC<ExamLibraryModuleProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start">
+          {['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(workspace.user.role) && (
+            <a
+              href="/#exam-studio?draftId=tks-active-draft"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold shadow-sm whitespace-nowrap transition-colors"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Mở Trình Soạn Đề Thi &amp; Tài Liệu</span>
+            </a>
+          )}
           <div className="inline-flex flex-wrap items-center p-1 bg-slate-100 rounded-lg">
             {[
               { id: 'ALL', label: 'Tất cả' },

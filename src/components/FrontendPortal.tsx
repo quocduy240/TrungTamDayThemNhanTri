@@ -1515,6 +1515,15 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <a
+                        href="/#exam-studio?draftId=tks-active-draft"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm whitespace-nowrap transition-colors"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>Soạn Đề Thi &amp; Tài Liệu (Chuẩn Bộ GD&amp;ĐT)</span>
+                      </a>
                       <button
                         type="button"
                         onClick={() => {

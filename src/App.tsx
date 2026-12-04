@@ -119,6 +119,21 @@ const ZpdBackendManualDrawer = lazy(() =>
     default: m.ZpdBackendManualDrawer,
   })),
 );
+const StandaloneExamStudioPage = lazy(() =>
+  import('./examStudio/components/StandaloneExamStudioPage').then((m) => ({
+    default: m.StandaloneExamStudioPage,
+  })),
+);
+
+function isExamStudioHash(hash: string): boolean {
+  const clean = (hash || '').trim().toLowerCase();
+  return (
+    clean === '#exam-studio' ||
+    clean.startsWith('#exam-studio?') ||
+    clean === '#soan-de' ||
+    clean.startsWith('#soan-de?')
+  );
+}
 
 const CmsOverview = lazy(() =>
   import('./components/CmsOverview').then((m) => ({ default: m.CmsOverview })),
@@ -268,6 +283,18 @@ export default function App() {
     const raw = new URLSearchParams(window.location.search).get('receipt');
     return raw ? raw.trim() : null;
   });
+  const [isExamStudioRoute, setIsExamStudioRoute] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? isExamStudioHash(window.location.hash) : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onHashChange = () => {
+      setIsExamStudioRoute(isExamStudioHash(window.location.hash));
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   // Zero-Data-Loss Session Recovery State
   const [sessionExpiredReason, setSessionExpiredReason] = useState<string | null>(null);
@@ -1139,6 +1166,36 @@ export default function App() {
     await refreshWorkspace();
     showToast(`Đã liên kết học sinh ${res.student.fullName} (${res.student.centerClass}).`);
     return { studentName: res.student.fullName };
+  }
+
+  // Standalone Fullscreen Teacher Exam & Document Authoring Studio (#exam-studio / #soan-de)
+  if (isExamStudioRoute) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-[#F1F5F9] flex items-center justify-center p-6 text-sm font-medium text-[#0F2D52]">
+            Đang mở Trình Soạn Đề Thi &amp; Tài Liệu Giáo Viên (Trung Tâm Nhân Trí)...
+          </div>
+        }
+      >
+        <StandaloneExamStudioPage
+          authUser={currentUser}
+          isVerifiedAdmin={isAdminOrSuper(currentUser?.role)}
+          onBackToLibrary={() => {
+            if (typeof window !== 'undefined') {
+              const url = new URL(window.location.href);
+              url.hash = '';
+              window.history.replaceState({}, '', url.toString());
+            }
+            setIsExamStudioRoute(false);
+            if (currentUser) {
+              setViewShell('CMS');
+              setActiveTab('exams');
+            }
+          }}
+        />
+      </Suspense>
+    );
   }
 
   if (!bootstrap) {
