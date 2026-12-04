@@ -99,7 +99,18 @@ import {
 import { submitSyncedClassExam } from '../lib/api';
 import type { VisionAnalysisMode } from '../types';
 import { isBannerVisibleNow, sanitizeSafeUrl } from '../lib/contentStudioEngine';
+import {
+  getSeasonTheme,
+  resolveActiveSeason,
+  sanitizeHeroSlides,
+  sanitizeSeasonalThemeConfig,
+  type HeroSlideActionTarget,
+  type SeasonKey,
+} from '../lib/seasonalThemeEngine';
 import { ModuleQuickGuideBar } from './ModuleQuickGuideBar';
+import { EnrollmentMarqueeBar } from './EnrollmentMarqueeBar';
+import { HeroIntroCarousel } from './HeroIntroCarousel';
+import { SoanTraBaiShowcase } from './SoanTraBaiShowcase';
 
 const BrandedPrintModal = lazy(() =>
   import('./BrandedPrintModal').then((m) => ({ default: m.BrandedPrintModal })),
@@ -276,10 +287,24 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   const [teacherDrivePickerOpen, setTeacherDrivePickerOpen] = useState(false);
   const [teacherDriveFeedback, setTeacherDriveFeedback] = useState('');
   const [teacherDriveSaving, setTeacherDriveSaving] = useState(false);
+  const [previewSeason, setPreviewSeason] = useState<SeasonKey | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const canInlineEdit = isAdminOrSuper(currentUser?.role);
   const isEditingActive = canInlineEdit && editMode;
+
+  const seasonalConfig = useMemo(
+    () => sanitizeSeasonalThemeConfig(siteConfig.seasonalTheme),
+    [siteConfig.seasonalTheme],
+  );
+  const scheduledSeason = useMemo(() => resolveActiveSeason(seasonalConfig), [seasonalConfig]);
+  const activeSeason: SeasonKey =
+    seasonalConfig.allowVisitorPreview && previewSeason ? previewSeason : scheduledSeason;
+  const seasonTheme = useMemo(() => getSeasonTheme(activeSeason), [activeSeason]);
+  const resolvedHeroSlides = useMemo(
+    () => sanitizeHeroSlides(siteConfig.heroSlides),
+    [siteConfig.heroSlides],
+  );
 
   useEffect(() => {
     function handleOutsideClick(e: MouseEvent) {
@@ -853,37 +878,21 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   );
 
   return (
-    <div className="min-h-screen bg-white text-slate-900 pb-20 md:pb-0">
+    <div className={`min-h-screen ${seasonTheme.pageBgClass} text-slate-900 pb-20 md:pb-0 transition-colors duration-300`}>
       {/* Dynamic Promotional TOP_BAR Banner (managed in Backend Banner Studio) */}
       <FrontendBannerSlot banners={promoBanners} placement="TOP_BAR" mode={frontendMode} />
-      {/* Optional Slim Top Announcement Bar (1-Click Editable) */}
+      {/* Full-Width Horizontal Scrolling Chiêu Sinh Marquee Banner (Seasonal & 1-Click Editable) */}
       {siteConfig.showAnnouncement && siteConfig.announcementBanner && (
-        <div className="bg-blue-950 text-blue-50 border-b border-blue-900">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 sm:py-2 flex items-center justify-between gap-3 text-[11px] sm:text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="font-mono-num text-[11px] font-semibold text-blue-300 shrink-0 hidden xs:inline">
-                {siteConfig.domain}
-              </span>
-              <span aria-hidden="true" className="text-blue-700 hidden xs:inline">·</span>
-              <InlineEditable
-                value={siteConfig.announcementBanner}
-                editMode={isEditingActive}
-                darkSurface
-                onSave={(val) => onQuickSaveConfig({ announcementBanner: val })}
-                className="truncate text-blue-50"
-              />
-            </div>
-            <a
-              href={sanitizeSafeUrl(siteConfig.zaloUrl, false) || `tel:${hotlineDigits}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-200 hover:text-white shrink-0 whitespace-nowrap"
-            >
-              <Phone className="w-3 h-3" />
-              <span>Zalo: {siteConfig.hotlineZalo}</span>
-            </a>
-          </div>
-        </div>
+        <EnrollmentMarqueeBar
+          text={siteConfig.announcementBanner}
+          domain={siteConfig.domain}
+          hotlineZalo={siteConfig.hotlineZalo}
+          zaloUrl={siteConfig.zaloUrl}
+          hotlineDigits={hotlineDigits}
+          seasonTheme={seasonTheme}
+          editMode={isEditingActive}
+          onSaveText={(val) => onQuickSaveConfig({ announcementBanner: val })}
+        />
       )}
 
       {/* Single-Row Responsive Sticky Header (56px mobile / 64px desktop — respects <=15% mobile sticky cap) */}
@@ -2747,147 +2756,38 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
       {/* ===================================================================== */}
       {frontendMode === 'NEW_CUSTOMER' && (
         <main>
-          {/* Hero Split — Modern Academic Blue (#1E3A8A) + Warm Amber (#D97706) */}
-          <section
-            id="top"
-            className="bg-gradient-to-b from-amber-50/40 via-slate-50 to-white border-b border-slate-200"
-          >
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 sm:py-12 lg:py-16">
-              <div className="grid lg:grid-cols-12 gap-10 items-stretch">
-                <div className="lg:col-span-6 flex flex-col justify-between space-y-6">
-                  <div className="space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-slate-500">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <InlineEditable
-                          value={siteConfig.campus1}
-                          editMode={isEditingActive}
-                          onSave={(val) => onQuickSaveConfig({ campus1: val })}
-                        />
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono-num text-blue-900 font-semibold">
-                          {siteConfig.domain}
-                        </span>
-                      </div>
-                      <ShareMenu
-                        title={siteConfig.centerName}
-                        text={siteConfig.heroSubtitleCustomer}
-                        zaloUrl={contactLinks.zaloUrl}
-                        label="Chia sẻ"
-                        size="sm"
-                        align="right"
-                      />
-                    </div>
-
-                    <InlineEditable
-                      as="h1"
-                      value={siteConfig.heroTitleCustomer}
-                      editMode={isEditingActive}
-                      onSave={(val) => onQuickSaveConfig({ heroTitleCustomer: val })}
-                      className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-slate-950 leading-[1.15]"
-                    />
-
-                    <InlineEditable
-                      as="p"
-                      multiline
-                      value={siteConfig.heroSubtitleCustomer}
-                      editMode={isEditingActive}
-                      onSave={(val) => onQuickSaveConfig({ heroSubtitleCustomer: val })}
-                      className="text-base text-slate-600 leading-relaxed max-w-xl"
-                    />
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2.5 pt-2">
-                    <a
-                      href="#khoa-hoc"
-                      className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap"
-                    >
-                      <span>Xem khóa học &amp; học phí</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => setShowQuickLookup(true)}
-                      className="inline-flex items-center gap-2 px-4 py-3 text-sm font-semibold text-amber-950 bg-amber-100/90 hover:bg-amber-200/80 border border-amber-300 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      <DoorOpen className="w-4 h-4 text-amber-700" />
-                      <span>Vào lớp nhanh (Tra Mã HS)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onChangeFrontendMode('PARENT')}
-                      className="inline-flex items-center gap-2 px-4 py-3 text-sm font-semibold text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      <span>Cổng Phụ huynh</span>
-                    </button>
-                  </div>
-
-                  <InlineEditable
-                    as="p"
-                    value={siteConfig.philosophy}
-                    editMode={isEditingActive}
-                    onSave={(val) => onQuickSaveConfig({ philosophy: val })}
-                    className="pt-2 text-xs text-slate-500"
-                  />
-                </div>
-
-                <div className="lg:col-span-6">
-                  <div className="relative h-full min-h-[320px] rounded-xl overflow-hidden border border-slate-200 bg-slate-200">
-                    <img
-                      src={normalizeAssetUrl(siteConfig.heroImageUrl)}
-                      alt={siteConfig.centerName}
-                      fetchPriority="high"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/85 via-slate-950/40 to-transparent p-5 text-white">
-                      <InlineEditable
-                        value={siteConfig.centerName}
-                        editMode={isEditingActive}
-                        darkSurface
-                        onSave={(val) => onQuickSaveConfig({ centerName: val })}
-                        className="text-sm font-semibold block"
-                      />
-                      <InlineEditable
-                        value={siteConfig.heroCaption}
-                        editMode={isEditingActive}
-                        darkSurface
-                        onSave={(val) => onQuickSaveConfig({ heroCaption: val })}
-                        className="text-xs text-slate-200 mt-0.5 block"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-10 pt-8 border-t border-slate-200">
-                <div>
-                  <p className="font-mono-num text-2xl font-bold text-blue-950">
-                    {publishedLevels.length} Cấp học
-                  </p>
-                  <p className="text-xs text-slate-600 mt-1">
-                    {getPublishedLevelsHeadline(activeLevelVis)}
-                  </p>
-                </div>
-                <div>
-                  <p className="font-mono-num text-2xl font-bold text-blue-950">
-                    {bootstrap.stats.teachersCount} Giáo viên
-                  </p>
-                  <p className="text-xs text-slate-600 mt-1">Thạc sĩ, Cử nhân tận tâm đứng lớp</p>
-                </div>
-                <div>
-                  <p className="font-mono-num text-2xl font-bold text-emerald-700">Nhắc trước 10p</p>
-                  <p className="text-xs text-slate-600 mt-1">Tự báo ca học &amp; phòng qua Web · Zalo · Email</p>
-                </div>
-                <div>
-                  <p className="font-mono-num text-2xl font-bold text-amber-700">
-                    -{siteConfig.annualDiscountPercent}% Học phí
-                  </p>
-                  <p className="text-xs text-slate-600 mt-1">Ưu đãi khi đóng trước nguyên năm học</p>
-                </div>
-              </div>
-            </div>
-          </section>
+          {/* Stylized 4-Season Animated Hero Intro Carousel */}
+          <div id="top">
+            <HeroIntroCarousel
+              slides={resolvedHeroSlides}
+              seasonTheme={seasonTheme}
+              activeSeason={activeSeason}
+              allowVisitorPreview={seasonalConfig.allowVisitorPreview}
+              onPreviewSeason={(s) => setPreviewSeason(s)}
+              centerName={siteConfig.centerName}
+              philosophy={siteConfig.philosophy}
+              zaloUrl={contactLinks.zaloUrl}
+              stats={{
+                levelsCount: publishedLevels.length,
+                levelsHeadline: getPublishedLevelsHeadline(activeLevelVis),
+                teachersCount: bootstrap.stats.teachersCount,
+                studentsCount: bootstrap.stats.activeStudents,
+                examsCount: bootstrap.stats.examsCount,
+              }}
+              onQuickLookup={() => setShowQuickLookup(true)}
+              onAction={(target: HeroSlideActionTarget) => {
+                if (target === 'COURSES') {
+                  document.getElementById('khoa-hoc')?.scrollIntoView({ behavior: 'smooth' });
+                } else if (target === 'PARENT_PORTAL') {
+                  onChangeFrontendMode('PARENT');
+                } else if (target === 'TIMETABLE') {
+                  onChangeFrontendMode('TEACHER_STUDENT');
+                } else if (target === 'ZALO') {
+                  window.open(contactLinks.zaloUrl, '_blank', 'noopener,noreferrer');
+                }
+              }}
+            />
+          </div>
 
           {/* Course Storefront (1-Click Editable Course Titles & Monthly Prices!) */}
           <section id="khoa-hoc" className="max-w-7xl mx-auto px-6 py-16">
@@ -3052,74 +2952,14 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             )}
           </section>
 
-          {/* Teaching Process & Authentic Center Gallery */}
-          <section id="quy-trinh" className="bg-slate-50 border-y border-slate-200 py-16">
-            <div className="max-w-7xl mx-auto px-6 grid lg:grid-cols-12 gap-10 items-start">
-              <div className="lg:col-span-5 space-y-6">
-                <div>
-                  <p className="text-xs font-semibold text-red-700">Quy trình Dạy &amp; Học tại Nhân Trí</p>
-                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 mt-1">
-                    Soạn bài, trả bài và theo sát tiến bộ từng ngày
-                  </h2>
-                </div>
-                <ol className="space-y-5">
-                  {[
-                    {
-                      step: '01',
-                      title: 'Đánh giá đầu vào & Xếp lớp đúng năng lực',
-                      desc: 'Phân nhóm theo lớp trường (THCS Lý Thường Kiệt, Nguyễn Trãi, Bình Khánh, THSP...) và trình độ thực tế.',
-                    },
-                    {
-                      step: '02',
-                      title: 'Lập Thời khóa biểu cá nhân & Đồng bộ Google Calendar',
-                      desc: 'Khớp lịch Sáng/Chiều/Tối tránh xung đột, tự động bố trí ca tối 17h30–19h00 học bù khi trùng lịch Thể dục.',
-                    },
-                    {
-                      step: '03',
-                      title: 'Giảng dạy bộ môn + Ca Trả bài & Soạn bài hằng ngày',
-                      desc: 'Thầy cô chuyên môn đứng lớp giảng bài mới; giáo viên quản nhiệm kiểm tra bài cũ và hướng dẫn làm bài tập.',
-                    },
-                    {
-                      step: '04',
-                      title: 'Chụp bài kiểm tra phân tích AI & Báo cáo Zalo định kỳ',
-                      desc: 'Tải bài kiểm tra lên Học bạ Online, hệ thống tự động đối chiếu lỗi sai và gửi báo cáo tiến bộ cho phụ huynh.',
-                    },
-                  ].map((item) => (
-                    <li key={item.step} className="flex gap-4">
-                      <span className="font-mono-num text-sm font-bold text-blue-900 pt-0.5 shrink-0">
-                        {item.step}.
-                      </span>
-                      <div>
-                        <h3 className="text-sm font-bold text-slate-950">{item.title}</h3>
-                        <p className="text-sm text-slate-600 mt-1">{item.desc}</p>
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-
-              <div className="lg:col-span-7 grid sm:grid-cols-2 gap-4">
-                {bootstrap.gallery.slice(1, 5).map((photo) => (
-                  <figure key={photo.id} className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                    <div className="aspect-[4/3] bg-slate-100 overflow-hidden">
-                      <img
-                        src={normalizeAssetUrl(photo.url)}
-                        alt={photo.title}
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                    <figcaption className="p-4">
-                      <p className="text-sm font-semibold text-slate-950">{photo.title}</p>
-                      <p className="text-xs text-slate-600 mt-1">{photo.caption}</p>
-                    </figcaption>
-                  </figure>
-                ))}
-              </div>
-            </div>
-          </section>
+          {/* Redesigned Interactive Module Soạn Trả Bài (4-Step Visual Journey) */}
+          <SoanTraBaiShowcase
+            seasonTheme={seasonTheme}
+            gallery={bootstrap.gallery}
+            zaloUrl={contactLinks.zaloUrl}
+            onOpenTimetable={() => onChangeFrontendMode('TEACHER_STUDENT')}
+            onOpenParentPortal={() => onChangeFrontendMode('PARENT')}
+          />
 
           {/* Faculty Directory */}
           <section id="doi-ngu-gv" className="max-w-7xl mx-auto px-6 py-16">

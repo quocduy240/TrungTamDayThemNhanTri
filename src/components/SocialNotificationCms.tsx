@@ -28,9 +28,12 @@ import {
 import { apiRequest, uploadMediaImage } from '../lib/api';
 import {
   ACTIVITY_PRESET_GALLERY,
+  ACTIVITY_TOPIC_FILTERS,
+  autoSelectContextualImageForArticle,
   LEGACY_DEFAULT_ACTIVITY_THUMB,
   pickPresetActivityImage,
   resolveActivityPostImage,
+  type ActivityImageTopic,
 } from '../lib/activityImageGallery';
 import {
   optimizeActivityImageFile,
@@ -118,6 +121,7 @@ export const SocialNotificationCms: React.FC<SocialNotificationCmsProps> = ({
   const [uploadingDraftThumb, setUploadingDraftThumb] = useState(false);
   const [draftOptStats, setDraftOptStats] = useState<OptimizedImageResult | null>(null);
   const [showDraftPresetPicker, setShowDraftPresetPicker] = useState(false);
+  const [draftGalleryTopic, setDraftGalleryTopic] = useState<ActivityImageTopic>('ALL');
 
   // Per-post cover image editor modal state
   const [editingImagePost, setEditingImagePost] = useState<SocialActivityPost | null>(null);
@@ -127,6 +131,7 @@ export const SocialNotificationCms: React.FC<SocialNotificationCmsProps> = ({
   const [modalOptStats, setModalOptStats] = useState<OptimizedImageResult | null>(null);
   const [modalUploading, setModalUploading] = useState(false);
   const [modalSaving, setModalSaving] = useState(false);
+  const [modalGalleryTopic, setModalGalleryTopic] = useState<ActivityImageTopic>('ALL');
   const [autoAssigningMissing, setAutoAssigningMissing] = useState(false);
 
   // Notification Config state
@@ -839,6 +844,25 @@ export const SocialNotificationCms: React.FC<SocialNotificationCmsProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      const picked = autoSelectContextualImageForArticle({
+                        title: draftTitle || 'Hoạt động Trung Tâm Nhân Trí',
+                        excerpt: draftExcerpt,
+                        category: draftCategory,
+                        seed: `${draftTitle}-${Date.now()}`,
+                        existingUrls: posts.map((p) => p.thumbnailUrl).filter((u) => Boolean(u) && u !== draftThumb),
+                      });
+                      setDraftThumb(picked.url);
+                      setDraftOptStats(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 h-9 rounded-lg bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-950 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-amber-700" />
+                    <span>Gợi ý theo ngữ cảnh</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
                       const picked = pickPresetActivityImage(
                         `${draftTitle}-${Date.now()}`,
                         draftCategory,
@@ -865,36 +889,57 @@ export const SocialNotificationCms: React.FC<SocialNotificationCmsProps> = ({
               </div>
 
               {showDraftPresetPicker && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 pt-2 border-t border-slate-200">
-                  {ACTIVITY_PRESET_GALLERY.map((preset) => {
-                    const selected = draftThumb === preset.url;
-                    return (
+                <div className="space-y-2.5 pt-2 border-t border-slate-200">
+                  <div className="flex flex-wrap gap-1.5">
+                    {ACTIVITY_TOPIC_FILTERS.map((tf) => (
                       <button
-                        key={preset.id}
+                        key={tf.id}
                         type="button"
-                        onClick={() => {
-                          setDraftThumb(preset.url);
-                          setDraftOptStats(null);
-                        }}
-                        className={`group rounded-lg overflow-hidden border text-left transition-all cursor-pointer ${
-                          selected
-                            ? 'border-[#1E3A8A] ring-2 ring-[#1E3A8A]/30'
-                            : 'border-slate-200 hover:border-blue-400'
+                        onClick={() => setDraftGalleryTopic(tf.id)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                          draftGalleryTopic === tf.id
+                            ? 'bg-[#1E3A8A] text-white'
+                            : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
                         }`}
                       >
-                        <div className="aspect-video bg-slate-200 overflow-hidden">
-                          <img
-                            src={preset.url}
-                            alt={preset.label}
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-                        <p className="p-1.5 text-[10px] font-medium text-slate-700 truncate bg-white">
-                          {preset.label}
-                        </p>
+                        {tf.label}
                       </button>
-                    );
-                  })}
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2">
+                    {(draftGalleryTopic === 'ALL'
+                      ? ACTIVITY_PRESET_GALLERY
+                      : ACTIVITY_PRESET_GALLERY.filter((p) => p.topic === draftGalleryTopic)
+                    ).map((preset) => {
+                      const selected = draftThumb === preset.url;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            setDraftThumb(preset.url);
+                            setDraftOptStats(null);
+                          }}
+                          className={`group rounded-lg overflow-hidden border text-left transition-all cursor-pointer ${
+                            selected
+                              ? 'border-[#1E3A8A] ring-2 ring-[#1E3A8A]/30'
+                              : 'border-slate-200 hover:border-blue-400'
+                          }`}
+                        >
+                          <div className="aspect-video bg-slate-200 overflow-hidden">
+                            <img
+                              src={preset.url}
+                              alt={preset.label}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                          <p className="p-1.5 text-[10px] font-medium text-slate-700 truncate bg-white">
+                            {preset.label}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
@@ -1180,11 +1225,52 @@ export const SocialNotificationCms: React.FC<SocialNotificationCmsProps> = ({
 
                   {/* Built-in Preset Gallery Grid */}
                   <div className="space-y-2.5 pt-3 border-t border-slate-200">
-                    <p className="text-xs font-bold text-slate-900">
-                      Hoặc chọn nhanh từ Thư viện ảnh thiết kế sẵn ({ACTIVITY_PRESET_GALLERY.length} mẫu)
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-slate-900">
+                        Hoặc chọn nhanh từ Thư viện ảnh đa chủ đề Nhân Trí ({ACTIVITY_PRESET_GALLERY.length} mẫu)
+                      </p>
+                      {editingImagePost && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const picked = autoSelectContextualImageForArticle({
+                              title: editingImagePost.title,
+                              excerpt: editingImagePost.excerpt,
+                              category: editingImagePost.category,
+                              seed: `${editingImagePost.id}-${Date.now()}`,
+                              existingUrls: [modalThumbUrl].filter(Boolean),
+                            });
+                            setModalThumbUrl(picked.url);
+                            setModalOptStats(null);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-300 hover:bg-amber-100 text-[11px] font-bold text-amber-950 cursor-pointer"
+                        >
+                          <Sparkles className="w-3 h-3 text-amber-700" />
+                          <span>Gợi ý theo ngữ cảnh</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {ACTIVITY_TOPIC_FILTERS.map((tf) => (
+                        <button
+                          key={tf.id}
+                          type="button"
+                          onClick={() => setModalGalleryTopic(tf.id)}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                            modalGalleryTopic === tf.id
+                              ? 'bg-[#1E3A8A] text-white'
+                              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {tf.label}
+                        </button>
+                      ))}
+                    </div>
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-                      {ACTIVITY_PRESET_GALLERY.map((preset) => {
+                      {(modalGalleryTopic === 'ALL'
+                        ? ACTIVITY_PRESET_GALLERY
+                        : ACTIVITY_PRESET_GALLERY.filter((p) => p.topic === modalGalleryTopic)
+                      ).map((preset) => {
                         const active = modalThumbUrl === preset.url;
                         return (
                           <button

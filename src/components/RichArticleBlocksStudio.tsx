@@ -26,6 +26,7 @@ import {
   Quote,
   Redo2,
   Save,
+  Sparkles,
   Strikethrough,
   Table2,
   Trash2,
@@ -35,6 +36,12 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import {
+  ACTIVITY_PRESET_GALLERY,
+  ACTIVITY_TOPIC_FILTERS,
+  autoSelectContextualImageForArticle,
+  type ActivityImageTopic,
+} from '../lib/activityImageGallery';
 import {
   REUSABLE_BLOCK_CATEGORY_LABELS,
   ensureDefaultReusableBlocks,
@@ -164,8 +171,10 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
   const [insertImgCaption, setInsertImgCaption] = useState('');
   const [insertImgWidth, setInsertImgWidth] = useState<'50%' | '75%' | '100%'>('100%');
 
-  // Google Drive picker state
+  // Google Drive picker & 20-image contextual library state
   const [driveTarget, setDriveTarget] = useState<'COVER' | 'INLINE' | null>(null);
+  const [showCoverGallery, setShowCoverGallery] = useState(false);
+  const [coverGalleryTopic, setCoverGalleryTopic] = useState<ActivityImageTopic>('ALL');
 
   // Reusable block filter & modal CRUD state
   const [blockFilter, setBlockFilter] = useState<ReusableBlockCategory | 'ALL'>('ALL');
@@ -685,14 +694,17 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
                 {/* Cover image selector */}
                 <div className="md:col-span-2">
                   <label className="block text-xs font-bold uppercase tracking-wide text-slate-500">
-                    Ảnh bìa bài viết (Tải từ máy, Google Drive cá nhân hoặc dán URL)
+                    Ảnh bìa bài viết (Thư viện 20 ảnh Nhân Trí, tự chọn theo ngữ cảnh, tải từ máy hoặc Google Drive)
                   </label>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Mẹo: Nếu để trống khi tạo bài mới, hệ thống tự động chọn ngầm 1 ảnh bìa khớp chủ đề từ Thư viện 20 ảnh Nhân Trí (không trùng bài cũ).
+                  </p>
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
                     <input
                       type="text"
                       value={coverImageUrl}
                       onChange={(e) => setCoverImageUrl(e.target.value)}
-                      placeholder="https://... hoặc chọn từ máy / Google Drive"
+                      placeholder="Để trống để tự chọn theo ngữ cảnh, hoặc dán URL / chọn bên cạnh..."
                       className="min-w-[200px] flex-1 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-blue-700"
                     />
                     <input
@@ -716,8 +728,37 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
                     />
                     <button
                       type="button"
+                      onClick={() => {
+                        const picked = autoSelectContextualImageForArticle({
+                          title: title || 'Hoạt động Trung Tâm Nhân Trí',
+                          excerpt,
+                          category,
+                          seed: `${title}-${Date.now()}`,
+                          existingUrls: articles
+                            .map((a) => a.coverImageUrl)
+                            .filter((u): u is string => Boolean(u) && u !== coverImageUrl),
+                          allowSyntheticWhenExhausted: false,
+                        });
+                        setCoverImageUrl(picked.url);
+                        showToast('ok', `Đã chọn ảnh khớp ngữ cảnh: ${picked.label}`);
+                      }}
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-950 hover:bg-amber-100 cursor-pointer"
+                    >
+                      <Sparkles className="h-4 w-4 text-amber-700" />
+                      Gợi ý theo ngữ cảnh
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowCoverGallery((v) => !v)}
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-900 hover:bg-indigo-100 cursor-pointer"
+                    >
+                      <ImageIcon className="h-4 w-4" />
+                      Thư viện ({ACTIVITY_PRESET_GALLERY.length})
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => coverFileInputRef.current?.click()}
-                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
                     >
                       <Upload className="h-4 w-4" />
                       Từ máy tính
@@ -725,7 +766,7 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
                     <button
                       type="button"
                       onClick={() => setDriveTarget('COVER')}
-                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-bold text-blue-900 hover:bg-blue-100"
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-bold text-blue-900 hover:bg-blue-100 cursor-pointer"
                     >
                       <FolderOpen className="h-4 w-4" />
                       Google Drive
@@ -734,12 +775,66 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
                       <button
                         type="button"
                         onClick={() => setCoverImageUrl('')}
-                        className="inline-flex min-h-[42px] items-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                        className="inline-flex min-h-[42px] items-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
                       >
                         Xóa ảnh
                       </button>
                     )}
                   </div>
+
+                  {showCoverGallery && (
+                    <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+                      <div className="flex flex-wrap gap-1.5">
+                        {ACTIVITY_TOPIC_FILTERS.map((tf) => (
+                          <button
+                            key={tf.id}
+                            type="button"
+                            onClick={() => setCoverGalleryTopic(tf.id)}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                              coverGalleryTopic === tf.id
+                                ? 'bg-blue-900 text-white'
+                                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            {tf.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2">
+                        {(coverGalleryTopic === 'ALL'
+                          ? ACTIVITY_PRESET_GALLERY
+                          : ACTIVITY_PRESET_GALLERY.filter((p) => p.topic === coverGalleryTopic)
+                        ).map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => {
+                              setCoverImageUrl(preset.url);
+                              setShowCoverGallery(false);
+                              showToast('ok', `Đã chọn ảnh bìa: ${preset.label}`);
+                            }}
+                            className={`rounded-lg overflow-hidden border text-left transition-all cursor-pointer ${
+                              coverImageUrl === preset.url
+                                ? 'border-blue-900 ring-2 ring-blue-900/30'
+                                : 'border-slate-200 hover:border-blue-400'
+                            }`}
+                          >
+                            <div className="aspect-video bg-slate-200 overflow-hidden">
+                              <img
+                                src={preset.url}
+                                alt={preset.label}
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                            <p className="p-1.5 text-[10px] font-medium text-slate-700 truncate bg-white">
+                              {preset.label}
+                            </p>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {coverImageUrl && sanitizeSafeUrl(coverImageUrl, true) && (
                     <div className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
                       <img

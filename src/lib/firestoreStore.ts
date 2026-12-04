@@ -2,6 +2,12 @@ import { OFFICIAL_DOMAIN } from './firebase';
 import { apiRequest } from './api';
 import { DEFAULT_AUTH_POLICY } from './identityPolicy';
 import { DEFAULT_LEVEL_VISIBILITY, sanitizeLevelVisibility } from './gradeLevelConfig';
+import {
+  DEFAULT_HERO_SLIDES,
+  DEFAULT_SEASONAL_THEME_CONFIG,
+  sanitizeHeroSlides,
+  sanitizeSeasonalThemeConfig,
+} from './seasonalThemeEngine';
 import type {
   AuthPolicy,
   CoursePackage,
@@ -66,6 +72,11 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   enableOnlinePayment: true,
   authPolicy: { ...DEFAULT_AUTH_POLICY },
   levelVisibility: { ...DEFAULT_LEVEL_VISIBILITY },
+  seasonalTheme: {
+    ...DEFAULT_SEASONAL_THEME_CONFIG,
+    schedule: { ...DEFAULT_SEASONAL_THEME_CONFIG.schedule },
+  },
+  heroSlides: DEFAULT_HERO_SLIDES.map((s) => ({ ...s })),
 };
 
 const ADMIN_ALLOWED_CONFIG_KEYS = new Set<keyof SiteConfig>([
@@ -96,6 +107,8 @@ const ADMIN_ALLOWED_CONFIG_KEYS = new Set<keyof SiteConfig>([
   'heroCaption',
   'annualDiscountPercent',
   'levelVisibility',
+  'seasonalTheme',
+  'heroSlides',
   'updatedBy',
   'updatedAt',
 ]);
@@ -192,6 +205,8 @@ export function sanitizeSiteConfig(cfg: SiteConfig): SiteConfig {
     enableOnlinePayment: Boolean(cfg.enableOnlinePayment),
     authPolicy: sanitizeAuthPolicy(cfg.authPolicy),
     levelVisibility: sanitizeLevelVisibility(cfg.levelVisibility),
+    seasonalTheme: sanitizeSeasonalThemeConfig(cfg.seasonalTheme),
+    heroSlides: sanitizeHeroSlides(cfg.heroSlides),
     updatedBy: clampStr(cfg.updatedBy, 128, 'system'),
     updatedAt: clampStr(cfg.updatedAt, 60, new Date().toISOString()),
   };

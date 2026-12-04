@@ -1,3 +1,12 @@
+import type {
+  HeroSlideActionTarget,
+  HeroSlideItem,
+  SeasonalThemeConfig,
+  SeasonKey,
+} from './lib/seasonalThemeEngine';
+
+export type { HeroSlideActionTarget, HeroSlideItem, SeasonalThemeConfig, SeasonKey };
+
 export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TEACHER' | 'PARENT' | 'STUDENT';
 
 export type TeacherGroup = 'SUBJECT' | 'TUTOR_REVIEW';
@@ -118,6 +127,8 @@ export interface SiteConfig {
   enableOnlinePayment: boolean;
   authPolicy?: AuthPolicy;
   levelVisibility?: EducationLevelVisibilityConfig;
+  seasonalTheme?: SeasonalThemeConfig;
+  heroSlides?: HeroSlideItem[];
   updatedBy?: string;
   updatedAt?: string;
 }

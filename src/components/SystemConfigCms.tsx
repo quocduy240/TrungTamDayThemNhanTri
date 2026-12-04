@@ -50,6 +50,7 @@ import { CloudflareEdgeCenter } from './CloudflareEdgeCenter';
 import { CloudflareInfraControlPanel } from './CloudflareInfraControlPanel';
 import { R2MediaVaultPanel } from './R2MediaVaultPanel';
 import { SchoolManagerPanel } from './SchoolManagerPanel';
+import { SeasonalAndSlidesCmsPanel } from './SeasonalAndSlidesCmsPanel';
 import { DEFAULT_LEVEL_VISIBILITY } from '../lib/gradeLevelConfig';
 import { resolveCampusMapUrl } from '../lib/campusLocationUtils';
 import type { SnapshotDiffPreview } from '../lib/operationsEngine';
@@ -525,8 +526,7 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
     }
   }, [canManageOperationalRbac, subTab]);
 
-  async function handleSaveConfig(e: React.FormEvent) {
-    e.preventDefault();
+  async function saveCurrentSiteForm() {
     setSaving(true);
     setStatusMsg('');
     setErrorMsg('');
@@ -547,6 +547,11 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
     } finally {
       setSaving(false);
     }
+  }
+
+  async function handleSaveConfig(e: React.FormEvent) {
+    e.preventDefault();
+    await saveCurrentSiteForm();
   }
 
   async function handleSaveCourse(course: CoursePackage) {
@@ -1062,6 +1067,18 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
               </div>
             </div>
           </form>
+
+          {/* 4-Season Frontend Template Scheduler & Hero Intro Carousel Slides Manager */}
+          <SeasonalAndSlidesCmsPanel
+            seasonalTheme={form.seasonalTheme}
+            heroSlides={form.heroSlides}
+            saving={saving}
+            onChangeSeasonalTheme={(next) => setForm((prev) => ({ ...prev, seasonalTheme: next }))}
+            onChangeHeroSlides={(next) => setForm((prev) => ({ ...prev, heroSlides: next }))}
+            onSaveNow={() => {
+              void saveCurrentSiteForm();
+            }}
+          />
 
           {/* Course Packages Live Price Editor */}
           <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">

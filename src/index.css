@@ -115,7 +115,63 @@
   animation: toastIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes ntMarquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.nt-marquee-track {
+  display: inline-flex;
+  align-items: center;
+  width: max-content;
+  will-change: transform;
+  animation: ntMarquee 34s linear infinite;
+}
+
+.nt-marquee-wrap:hover .nt-marquee-track,
+.nt-marquee-wrap:focus-within .nt-marquee-track {
+  animation-play-state: paused;
+}
+
+@keyframes ntHeroSlideIn {
+  from {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.nt-hero-slide-enter {
+  animation: ntHeroSlideIn 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes ntStepCardIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.nt-step-stage-enter {
+  animation: ntStepCardIn 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .nt-marquee-track {
+    animation: none !important;
+    transform: none !important;
+  }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;

@@ -256,7 +256,10 @@ import {
   fetchYouTubeChannelRssPosts,
   validateSocialUrl,
 } from './src/lib/socialFetcher.ts';
-import { pickPresetActivityImage } from './src/lib/activityImageGallery.ts';
+import {
+  autoSelectContextualImageForArticle,
+  pickPresetActivityImage,
+} from './src/lib/activityImageGallery.ts';
 import {
   dispatchUpcomingReminders,
   getOrBuildUserNotificationPref,
@@ -4750,12 +4753,21 @@ app.post('/api/v1/social/posts', requireAuth(['MANAGER']), (req, res) => {
   const db = loadDb();
   if (!Array.isArray(db.socialPosts)) db.socialPosts = [];
   const category = String(b.category || 'Hoạt động Nhân Trí').trim().slice(0, 80);
+  const excerptText = String(b.excerpt || '').trim().slice(0, 600);
   const rawThumb = typeof b.thumbnailUrl === 'string' ? b.thumbnailUrl.trim() : '';
   const safeThumb = rawThumb ? sanitizeSafeUrl(rawThumb, true) : '';
+  const existingPostThumbs = db.socialPosts.map((p) => p.thumbnailUrl).filter(Boolean);
   const resolvedThumb =
     safeThumb && safeThumb.length <= 450_000
       ? safeThumb
-      : pickPresetActivityImage(`${title}-${Date.now()}`, category).url;
+      : autoSelectContextualImageForArticle({
+          title,
+          excerpt: excerptText,
+          category,
+          seed: `${title}-${Date.now()}`,
+          existingUrls: existingPostThumbs,
+          allowSyntheticWhenExhausted: true,
+        }).url;
 
   const post: SocialActivityPost = {
     id: `sp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
@@ -7535,13 +7547,30 @@ app.post('/api/v1/articles', requireAuth(['MANAGER']), (req: AuthedRequest, res)
   }
   const nowIso = new Date().toISOString();
   const status = req.body?.status === 'DRAFT' ? 'DRAFT' : 'PUBLISHED';
+  if (!Array.isArray(db.editorialArticles)) db.editorialArticles = structuredClone(DEFAULT_EDITORIAL_ARTICLES);
+  const category = String(req.body?.category || 'Tin tức & Thông báo').trim().slice(0, 80);
+  const excerpt = String(req.body?.excerpt || '').trim().slice(0, 420);
+  const rawCover = sanitizeSafeUrl(String(req.body?.coverImageUrl || ''), true);
+  const existingCovers = db.editorialArticles
+    .map((a) => a.coverImageUrl)
+    .filter((u): u is string => Boolean(u));
+  const coverImageUrl =
+    rawCover ||
+    autoSelectContextualImageForArticle({
+      title,
+      excerpt,
+      category,
+      seed: `${title}-${Date.now()}`,
+      existingUrls: existingCovers,
+      allowSyntheticWhenExhausted: true,
+    }).url;
   const article = {
     id: `art-${Date.now().toString(36)}`,
     title: title.slice(0, 220),
     slug: slugifyVietnamese(title),
-    category: String(req.body?.category || 'Tin tức & Thông báo').trim().slice(0, 80),
-    excerpt: String(req.body?.excerpt || '').trim().slice(0, 420),
-    coverImageUrl: sanitizeSafeUrl(String(req.body?.coverImageUrl || ''), true),
+    category,
+    excerpt,
+    coverImageUrl,
     contentHtml: sanitizeRichHtml(String(req.body?.contentHtml || '')),
     authorName: req.user!.name || 'Ban Quản Trị',
     authorEmail: req.user!.email,
@@ -7551,7 +7580,6 @@ app.post('/api/v1/articles', requireAuth(['MANAGER']), (req: AuthedRequest, res)
     updatedAt: nowIso,
     publishedAt: status === 'PUBLISHED' ? nowIso : undefined,
   };
-  if (!Array.isArray(db.editorialArticles)) db.editorialArticles = structuredClone(DEFAULT_EDITORIAL_ARTICLES);
   db.editorialArticles.unshift(article);
   saveDb(db);
   res.status(201).json({ article });

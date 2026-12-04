@@ -35,6 +35,7 @@ import {
   sanitizeCommunityModerationConfig,
 } from './communityModeration.ts';
 import { sanitizeSafeUrl } from './contentStudioEngine.ts';
+import { sanitizeHeroSlides, sanitizeSeasonalThemeConfig } from './seasonalThemeEngine.ts';
 import { generateSmartStudentCode, buildDeterministicQrToken } from './smartCodeAndQr.ts';
 import {
   DEFAULT_CAMPUSES,
@@ -181,7 +182,7 @@ export function applySiteConfigOverride(
     'heroTitleParent', 'heroSubtitleParent',
     'heroTitleCustomer', 'heroSubtitleCustomer',
     'heroImageUrl', 'heroCaption',
-    'annualDiscountPercent', 'levelVisibility',
+    'annualDiscountPercent', 'levelVisibility', 'seasonalTheme', 'heroSlides',
   ];
   const superAdminOnlyKeys: (keyof SiteConfig)[] = [
     'domain', 'seoTitle', 'seoDescription',
@@ -193,7 +194,11 @@ export function applySiteConfigOverride(
   const nextOverrides: Record<string, unknown> = { ...(db.siteConfigOverrides || {}) };
   for (const k of allowedKeys) {
     if (patch[k] !== undefined) {
-      if (
+      if (k === 'seasonalTheme') {
+        nextOverrides[k] = sanitizeSeasonalThemeConfig(patch[k]);
+      } else if (k === 'heroSlides') {
+        nextOverrides[k] = sanitizeHeroSlides(patch[k]);
+      } else if (
         k === 'zaloUrl' ||
         k === 'facebookUrl' ||
         k === 'heroImageUrl' ||

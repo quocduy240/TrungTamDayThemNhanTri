@@ -89,7 +89,10 @@ import {
   fetchYouTubeChannelRssPosts,
   validateSocialUrl,
 } from '../src/lib/socialFetcher.ts';
-import { pickPresetActivityImage } from '../src/lib/activityImageGallery.ts';
+import {
+  autoSelectContextualImageForArticle,
+  pickPresetActivityImage,
+} from '../src/lib/activityImageGallery.ts';
 import {
   dispatchUpcomingReminders,
   getOrBuildUserNotificationPref,
@@ -4417,12 +4420,21 @@ export async function handleApiRequest(
     const db = await loadState(env);
     if (!Array.isArray(db.socialPosts)) db.socialPosts = [];
     const category = String(b.category || 'Hoạt động Nhân Trí').trim().slice(0, 80);
+    const excerptText = String(b.excerpt || '').trim().slice(0, 600);
     const rawThumb = typeof b.thumbnailUrl === 'string' ? b.thumbnailUrl.trim() : '';
     const safeThumb = rawThumb ? sanitizeSafeUrl(rawThumb, true) : '';
+    const existingPostThumbs = db.socialPosts.map((p) => p.thumbnailUrl).filter(Boolean);
     const resolvedThumb =
       safeThumb && safeThumb.length <= 450_000
         ? safeThumb
-        : pickPresetActivityImage(`${title}-${Date.now()}`, category).url;
+        : autoSelectContextualImageForArticle({
+            title,
+            excerpt: excerptText,
+            category,
+            seed: `${title}-${Date.now()}`,
+            existingUrls: existingPostThumbs,
+            allowSyntheticWhenExhausted: true,
+          }).url;
 
     const post: SocialActivityPost = {
       id: `sp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
@@ -7029,13 +7041,30 @@ export async function handleApiRequest(
     if (title.length < 3) return json({ error: 'Vui lòng nhập tiêu đề bài viết.' }, 400);
     const nowIso = new Date().toISOString();
     const status = b.status === 'DRAFT' ? 'DRAFT' : 'PUBLISHED';
+    if (!Array.isArray(db.editorialArticles)) db.editorialArticles = structuredClone(DEFAULT_EDITORIAL_ARTICLES);
+    const category = String(b.category || 'Tin tức & Thông báo').trim().slice(0, 80);
+    const excerpt = String(b.excerpt || '').trim().slice(0, 420);
+    const rawCover = sanitizeSafeUrl(String(b.coverImageUrl || ''), true);
+    const existingCovers = db.editorialArticles
+      .map((a) => a.coverImageUrl)
+      .filter((u): u is string => Boolean(u));
+    const coverImageUrl =
+      rawCover ||
+      autoSelectContextualImageForArticle({
+        title,
+        excerpt,
+        category,
+        seed: `${title}-${Date.now()}`,
+        existingUrls: existingCovers,
+        allowSyntheticWhenExhausted: true,
+      }).url;
     const article = {
       id: `art-${Date.now().toString(36)}`,
       title: title.slice(0, 220),
       slug: slugifyVietnamese(title),
-      category: String(b.category || 'Tin tức & Thông báo').trim().slice(0, 80),
-      excerpt: String(b.excerpt || '').trim().slice(0, 420),
-      coverImageUrl: sanitizeSafeUrl(String(b.coverImageUrl || ''), true),
+      category,
+      excerpt,
+      coverImageUrl,
       contentHtml: sanitizeRichHtml(String(b.contentHtml || '')),
       authorName: user!.name || 'Ban Quản Trị',
       authorEmail: user!.email,
@@ -7045,7 +7074,6 @@ export async function handleApiRequest(
       updatedAt: nowIso,
       publishedAt: status === 'PUBLISHED' ? nowIso : undefined,
     };
-    if (!Array.isArray(db.editorialArticles)) db.editorialArticles = structuredClone(DEFAULT_EDITORIAL_ARTICLES);
     db.editorialArticles.unshift(article);
     await saveState(env, db);
     return json({ article }, 201);
