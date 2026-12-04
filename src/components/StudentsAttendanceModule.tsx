@@ -19,10 +19,12 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   UserCheck,
   UserPlus,
+  Users,
   X,
   Zap,
 } from 'lucide-react';
@@ -53,6 +55,8 @@ import { SafeDeleteConfirmModal } from './SafeDeleteConfirmModal';
 import { StudentAvatarModal, StudentAvatarThumb } from './StudentAvatarEditor';
 import { CenterClassManagerModal, CenterClassSelect } from './CenterClassManagerPanel';
 import type { CrossNavIntent, QuickDrawerTarget } from './EntityQuickDrawer';
+import { StudentQuickFilterReviewGroupsTab } from './StudentQuickFilterReviewGroupsTab';
+import { reconcileReviewGroupsFromState } from '../lib/reviewGroupsEngine';
 
 interface StudentsAttendanceModuleProps {
   workspace: WorkspacePayload;
@@ -145,6 +149,17 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
     workspace.authPolicy?.minGradeForPersonalGmail ??
     DEFAULT_AUTH_POLICY.minGradeForPersonalGmail;
 
+  const [activeSubTab, setActiveSubTab] = useState<'ROSTER' | 'QUICK_FILTER'>('ROSTER');
+  const reviewGroupCount = useMemo(
+    () =>
+      reconcileReviewGroupsFromState(
+        workspace.reviewGroups,
+        workspace.timetable,
+        workspace.students,
+        workspace.centerClasses,
+      ).length,
+    [workspace.reviewGroups, workspace.timetable, workspace.students, workspace.centerClasses],
+  );
   const [search, setSearch] = useState(initialClassFilter || '');
   const [gradeFilter, setGradeFilter] = useState<'ALL' | 'CAP_1' | 'CAP_2' | 'CAP_3'>('ALL');
   const [showHiddenLevels, setShowHiddenLevels] = useState(false);
@@ -774,6 +789,7 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
             <button
               type="button"
               onClick={() => {
+                setActiveSubTab('ROSTER');
                 setShowAdd((v) => !v);
                 setShowImport(false);
               }}
@@ -785,6 +801,36 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
           </div>
         )}
       </div>
+
+      {/* 2-Tab Navigation: Roster & Attendance | Quick Filter & Review Groups */}
+      {isStaff && (
+        <div className="border-b border-slate-200 flex items-center gap-2 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('ROSTER')}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+              activeSubTab === 'ROSTER'
+                ? 'border-blue-900 text-blue-950'
+                : 'border-transparent text-slate-600 hover:text-slate-950 hover:border-slate-300'
+            }`}
+          >
+            <Users className="w-4 h-4" />
+            <span>Danh sách &amp; Điểm danh ({workspace.students.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('QUICK_FILTER')}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+              activeSubTab === 'QUICK_FILTER'
+                ? 'border-blue-900 text-blue-950'
+                : 'border-transparent text-slate-600 hover:text-slate-950 hover:border-slate-300'
+            }`}
+          >
+            <SlidersHorizontal className="w-4 h-4" />
+            <span>Lọc nhanh &amp; Nhóm trả bài ({reviewGroupCount} nhóm)</span>
+          </button>
+        </div>
+      )}
 
       {feedbackMsg && (
         <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs font-medium text-emerald-900 flex items-center justify-between">
@@ -800,8 +846,21 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
         onDismiss={() => setErrorMsg('')}
       />
 
-      {/* Smart Import Panel (Excel + Gemini Vision Roster OCR) */}
-      {showImport && isStaff && (
+      {isStaff && activeSubTab === 'QUICK_FILTER' ? (
+        <StudentQuickFilterReviewGroupsTab
+          workspace={workspace}
+          siteConfig={siteConfig}
+          canManage={canManageTemplates}
+          initialClassFilter={classSelect !== 'ALL' ? classSelect : initialClassFilter}
+          onRefresh={onRefresh}
+          onOpenDrawer={onOpenDrawer}
+          onCrossNavigate={onCrossNavigate}
+          onRequestRelogin={onRequestRelogin}
+        />
+      ) : (
+        <>
+          {/* Smart Import Panel (Excel + Gemini Vision Roster OCR) */}
+          {showImport && isStaff && (
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-slate-950">
@@ -1947,6 +2006,8 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
           </tbody>
         </table>
       </div>
+        </>
+      )}
 
       {/* Per-Student Identity Binding & PIN Governance Modal (Admin & SuperAdmin) */}
       {editingAccessStudent && isAdmin && (

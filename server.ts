@@ -66,10 +66,23 @@ import {
   mergeCenterClassCatalog,
   SCHOOL_PERIOD_ROWS,
 } from './src/lib/schoolTimetableUtils.ts';
+import {
+  applyStudentGroupAssignment,
+  computeAutoSplitGroups,
+  getReviewGroupLinkedSlots,
+  makeReviewGroupCompositeKey,
+  normalizeClassKey,
+  normalizeReviewGroupName,
+  reconcileReviewGroupsFromState,
+  studentBelongsToCenterClass,
+  syncReviewGroupToTimetable,
+  syncTimetableSlotToReviewGroups,
+} from './src/lib/reviewGroupsEngine.ts';
 import type {
   CenterClassConfig,
   ClassExamAssignment,
   NationalExam,
+  ReviewGroup,
   SchoolScheduleItem,
   VisionAnalysisMode,
 } from './src/types.ts';
@@ -1558,6 +1571,21 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
     user,
     campuses: db.campuses || [],
     centerClasses: mergeCenterClassCatalog(db.centerClasses, db.students, db.timetable),
+    reviewGroups: (() => {
+      const allGroups = reconcileReviewGroupsFromState(
+        db.reviewGroups,
+        db.timetable,
+        db.students,
+        db.centerClasses,
+      );
+      if (isStaff) return allGroups;
+      return allGroups
+        .filter((g) => g.studentIds.some((sid) => allowedStudentIds.has(sid)))
+        .map((g) => ({
+          ...g,
+          studentIds: g.studentIds.filter((sid) => allowedStudentIds.has(sid)),
+        }));
+    })(),
     rooms: db.rooms,
     teachers,
     teacherLeaves,
@@ -3025,6 +3053,14 @@ app.post('/api/v1/timetable', requireAuth(['MANAGER']), (req, res) => {
   };
 
   db.timetable.push(newSlot);
+  if (newSlot.slotType === 'TRA_BAI') {
+    db.reviewGroups = syncTimetableSlotToReviewGroups({
+      slot: newSlot,
+      existingGroups: db.reviewGroups,
+      students: db.students,
+      centerClasses: db.centerClasses,
+    });
+  }
   const groupSuffix = newSlot.groupLabel ? ` · ${newSlot.groupLabel}` : '';
   recordTimetableChange(db, {
     action: 'ADDED',
@@ -3262,6 +3298,15 @@ app.patch('/api/v1/timetable/:id', requireAuth(['MANAGER']), (req, res) => {
     after: slotToSnapshot(slot),
     affectedTeacherIds: [beforeSnap.teacherId, slot.teacherId],
   });
+
+  if (slot.slotType === 'TRA_BAI') {
+    db.reviewGroups = syncTimetableSlotToReviewGroups({
+      slot,
+      existingGroups: db.reviewGroups,
+      students: db.students,
+      centerClasses: db.centerClasses,
+    });
+  }
 
   saveDb(db);
   res.json({ slot, warnings: softWarnings });
@@ -5995,6 +6040,9 @@ app.patch('/api/v1/center-classes/:id', requireAuth(['MANAGER']), (req: AuthedRe
     (db.homeworkAssignments || []).forEach((hw) => {
       if (hw.centerClass === oldName) hw.centerClass = target.name;
     });
+    (db.reviewGroups || []).forEach((rg) => {
+      if (rg.centerClass === oldName) rg.centerClass = target.name;
+    });
   }
 
   appendAuditLog(db, {
@@ -6038,6 +6086,393 @@ app.delete('/api/v1/center-classes/:id', requireAuth(['MANAGER']), (req: AuthedR
   });
   saveDb(db);
   res.json({ deletedId: req.params.id, centerClasses: db.centerClasses });
+});
+
+// ============================================================
+// REVIEW GROUPS (NHÓM TRẢ BÀI & GV KIỂM TRẢ BÀI) — 2-WAY TIMETABLE SYNC
+// ============================================================
+
+app.get('/api/v1/review-groups', requireAuth(['TEACHER']), (_req: AuthedRequest, res) => {
+  const db = loadDb();
+  const reviewGroups = reconcileReviewGroupsFromState(
+    db.reviewGroups,
+    db.timetable,
+    db.students,
+    db.centerClasses,
+  );
+  res.json({ reviewGroups });
+});
+
+app.post('/api/v1/review-groups', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const body = (req.body || {}) as Record<string, unknown>;
+  const centerClass = String(body.centerClass || '').trim();
+  const name = normalizeReviewGroupName(String(body.name || ''));
+  if (!centerClass || !name) {
+    res.status(400).json({ error: 'Vui lòng chọn Lớp tại trung tâm và nhập Tên nhóm trả bài.' });
+    return;
+  }
+
+  const allGroups = reconcileReviewGroupsFromState(
+    db.reviewGroups,
+    db.timetable,
+    db.students,
+    db.centerClasses,
+  );
+  const compKey = makeReviewGroupCompositeKey(centerClass, name);
+  if (allGroups.some((g) => makeReviewGroupCompositeKey(g.centerClass, g.name) === compKey)) {
+    res.status(409).json({ error: `Lớp ${centerClass} đã có "${name}". Vui lòng đặt tên nhóm khác.` });
+    return;
+  }
+
+  const tutorTeacherId = body.tutorTeacherId ? String(body.tutorTeacherId).trim() : undefined;
+  const teacherObj = tutorTeacherId ? db.teachers.find((t) => t.id === tutorTeacherId) : undefined;
+  const ccObj = (db.centerClasses || []).find((c) => normalizeClassKey(c.name) === normalizeClassKey(centerClass));
+  const grade = ccObj?.grade || inferGradeFromClassName(centerClass);
+  const requestedStudentIds = Array.isArray(body.studentIds)
+    ? body.studentIds.map((id) => String(id)).filter((id) => db.students.some((s) => s.id === id))
+    : [];
+
+  const nowIso = new Date().toISOString();
+  const created: ReviewGroup = {
+    id: `rg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    centerClass,
+    grade,
+    name,
+    tutorTeacherId: teacherObj?.id,
+    tutorTeacherName: teacherObj?.name,
+    room: body.room ? String(body.room).trim() : ccObj?.defaultRoom || undefined,
+    studentIds: requestedStudentIds,
+    note: body.note ? String(body.note).trim() : undefined,
+    active: true,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  let nextGroups = [...allGroups, created];
+  if (requestedStudentIds.length > 0) {
+    nextGroups = applyStudentGroupAssignment({
+      groups: nextGroups,
+      centerClass,
+      studentIds: requestedStudentIds,
+      targetGroupId: created.id,
+    }).updatedGroups;
+  }
+
+  let syncResult = { updatedSlotsCount: 0, conflictSlots: [] as { slotId: string; day: string; shift: string; timeRange: string; reason: string }[], changes: [] as ReturnType<typeof syncReviewGroupToTimetable>['changes'] };
+  if (body.syncTimetable !== false) {
+    syncResult = syncReviewGroupToTimetable({
+      group: created,
+      timetable: db.timetable,
+      teachers: db.teachers,
+      actorName: req.user!.email,
+    });
+    syncResult.changes.forEach((ch) => recordTimetableChange(db, ch));
+  }
+
+  db.reviewGroups = reconcileReviewGroupsFromState(nextGroups, db.timetable, db.students, db.centerClasses);
+  appendAuditLog(db, {
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'REVIEW_GROUP_CREATED',
+    targetLabel: `${centerClass} · ${name}`,
+    detail: `Tạo nhóm trả bài "${name}" lớp ${centerClass}${teacherObj ? ` · GV: ${teacherObj.name}` : ''}.`,
+  });
+  saveDb(db);
+  res.status(201).json({
+    reviewGroup: db.reviewGroups.find((g) => g.id === created.id) || created,
+    reviewGroups: db.reviewGroups,
+    sync: { updatedSlotsCount: syncResult.updatedSlotsCount, conflictSlots: syncResult.conflictSlots },
+  });
+});
+
+app.patch('/api/v1/review-groups/:id', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const allGroups = reconcileReviewGroupsFromState(
+    db.reviewGroups,
+    db.timetable,
+    db.students,
+    db.centerClasses,
+  );
+  const idx = allGroups.findIndex((g) => g.id === req.params.id);
+  if (idx < 0) {
+    res.status(404).json({ error: 'Không tìm thấy nhóm trả bài.' });
+    return;
+  }
+  const existing = allGroups[idx];
+  const prevName = existing.name;
+  const body = (req.body || {}) as Record<string, unknown>;
+
+  const nextName =
+    body.name !== undefined ? normalizeReviewGroupName(String(body.name || '')) : existing.name;
+  if (!nextName) {
+    res.status(400).json({ error: 'Tên nhóm trả bài không được để trống.' });
+    return;
+  }
+  const nextCompKey = makeReviewGroupCompositeKey(existing.centerClass, nextName);
+  if (
+    allGroups.some(
+      (g) => g.id !== existing.id && makeReviewGroupCompositeKey(g.centerClass, g.name) === nextCompKey,
+    )
+  ) {
+    res.status(409).json({ error: `Lớp ${existing.centerClass} đã có nhóm "${nextName}".` });
+    return;
+  }
+
+  let tutorTeacherId = existing.tutorTeacherId;
+  let tutorTeacherName = existing.tutorTeacherName;
+  if (body.tutorTeacherId !== undefined) {
+    const rawTid = body.tutorTeacherId ? String(body.tutorTeacherId).trim() : '';
+    if (!rawTid) {
+      tutorTeacherId = undefined;
+      tutorTeacherName = undefined;
+    } else {
+      const teacherObj = db.teachers.find((t) => t.id === rawTid);
+      if (!teacherObj) {
+        res.status(404).json({ error: 'Không tìm thấy giáo viên được chọn.' });
+        return;
+      }
+      tutorTeacherId = teacherObj.id;
+      tutorTeacherName = teacherObj.name;
+    }
+  }
+
+  const updatedGroup: ReviewGroup = {
+    ...existing,
+    name: nextName,
+    tutorTeacherId,
+    tutorTeacherName,
+    room: body.room !== undefined ? String(body.room || '').trim() || undefined : existing.room,
+    note: body.note !== undefined ? String(body.note || '').trim() || undefined : existing.note,
+    active: typeof body.active === 'boolean' ? body.active : existing.active,
+    studentIds: Array.isArray(body.studentIds)
+      ? Array.from(
+          new Set(
+            body.studentIds.map((id) => String(id)).filter((id) => db.students.some((s) => s.id === id)),
+          ),
+        )
+      : existing.studentIds,
+    updatedAt: new Date().toISOString(),
+  };
+
+  let nextGroups = allGroups.map((g, i) => (i === idx ? updatedGroup : g));
+  if (Array.isArray(body.studentIds)) {
+    nextGroups = applyStudentGroupAssignment({
+      groups: nextGroups,
+      centerClass: updatedGroup.centerClass,
+      studentIds: updatedGroup.studentIds,
+      targetGroupId: updatedGroup.id,
+    }).updatedGroups;
+  }
+
+  let syncResult = { updatedSlotsCount: 0, conflictSlots: [] as { slotId: string; day: string; shift: string; timeRange: string; reason: string }[], changes: [] as ReturnType<typeof syncReviewGroupToTimetable>['changes'] };
+  if (body.syncTimetable !== false) {
+    syncResult = syncReviewGroupToTimetable({
+      group: updatedGroup,
+      previousName: prevName,
+      timetable: db.timetable,
+      teachers: db.teachers,
+      actorName: req.user!.email,
+    });
+    syncResult.changes.forEach((ch) => recordTimetableChange(db, ch));
+  }
+
+  db.reviewGroups = reconcileReviewGroupsFromState(nextGroups, db.timetable, db.students, db.centerClasses);
+  appendAuditLog(db, {
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'REVIEW_GROUP_UPDATED',
+    targetLabel: `${updatedGroup.centerClass} · ${updatedGroup.name}`,
+    detail: `Cập nhật nhóm "${updatedGroup.name}" (${updatedGroup.centerClass}) · GV: ${updatedGroup.tutorTeacherName || 'Chưa gán'} · Đồng bộ ${syncResult.updatedSlotsCount} ca TKB.`,
+  });
+  saveDb(db);
+  res.json({
+    reviewGroup: db.reviewGroups.find((g) => g.id === updatedGroup.id) || updatedGroup,
+    reviewGroups: db.reviewGroups,
+    sync: { updatedSlotsCount: syncResult.updatedSlotsCount, conflictSlots: syncResult.conflictSlots },
+  });
+});
+
+app.delete('/api/v1/review-groups/:id', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const allGroups = reconcileReviewGroupsFromState(
+    db.reviewGroups,
+    db.timetable,
+    db.students,
+    db.centerClasses,
+  );
+  const target = allGroups.find((g) => g.id === req.params.id);
+  if (!target) {
+    res.status(404).json({ error: 'Không tìm thấy nhóm trả bài cần xóa.' });
+    return;
+  }
+
+  let removedSlotsCount = 0;
+  if (req.query.removeSlots === '1' || req.query.removeSlots === 'true') {
+    const linkedIds = new Set(getReviewGroupLinkedSlots(target, db.timetable).map((s) => s.id));
+    removedSlotsCount = linkedIds.size;
+    if (removedSlotsCount > 0) {
+      db.timetable = db.timetable.filter((s) => !linkedIds.has(s.id));
+      recordTimetableChange(db, {
+        action: 'REMOVED',
+        updatedBy: req.user!.email,
+        summary: `Xóa ${removedSlotsCount} ca Trả bài liên kết khi xóa "${target.name}" (${target.centerClass})`,
+        affectedTeacherIds: target.tutorTeacherId ? [target.tutorTeacherId] : [],
+      });
+    }
+  }
+
+  db.reviewGroups = allGroups.filter((g) => g.id !== target.id);
+  appendAuditLog(db, {
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'REVIEW_GROUP_DELETED',
+    targetLabel: `${target.centerClass} · ${target.name}`,
+    detail: `Đã xóa nhóm trả bài "${target.name}" lớp ${target.centerClass} (chuyển ${target.studentIds.length} HS về Chưa phân nhóm).`,
+  });
+  saveDb(db);
+  res.json({ deletedId: target.id, reviewGroups: db.reviewGroups, removedSlotsCount });
+});
+
+app.post('/api/v1/review-groups/assign', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const body = (req.body || {}) as Record<string, unknown>;
+  const centerClass = String(body.centerClass || '').trim();
+  const rawStudentIds = Array.isArray(body.studentIds) ? body.studentIds.map((id) => String(id)) : [];
+  const targetGroupId = body.targetGroupId ? String(body.targetGroupId).trim() : null;
+
+  if (!centerClass || rawStudentIds.length === 0) {
+    res.status(400).json({ error: 'Vui lòng chọn lớp và ít nhất 1 học sinh để phân nhóm.' });
+    return;
+  }
+
+  const allGroups = reconcileReviewGroupsFromState(
+    db.reviewGroups,
+    db.timetable,
+    db.students,
+    db.centerClasses,
+  );
+  if (targetGroupId && !allGroups.some((g) => g.id === targetGroupId && normalizeClassKey(g.centerClass) === normalizeClassKey(centerClass))) {
+    res.status(404).json({ error: 'Nhóm trả bài đích không thuộc lớp đã chọn.' });
+    return;
+  }
+
+  const validStudentIds = rawStudentIds.filter((id) => db.students.some((s) => s.id === id));
+  const { updatedGroups, touchedGroupIds } = applyStudentGroupAssignment({
+    groups: allGroups,
+    centerClass,
+    studentIds: validStudentIds,
+    targetGroupId,
+  });
+
+  let totalUpdatedSlots = 0;
+  const allConflicts: { slotId: string; day: string; shift: string; timeRange: string; reason: string }[] = [];
+  if (body.syncTimetable !== false) {
+    for (const gid of touchedGroupIds) {
+      const grp = updatedGroups.find((g) => g.id === gid);
+      if (!grp) continue;
+      const syncRes = syncReviewGroupToTimetable({
+        group: grp,
+        timetable: db.timetable,
+        teachers: db.teachers,
+        actorName: req.user!.email,
+      });
+      totalUpdatedSlots += syncRes.updatedSlotsCount;
+      allConflicts.push(...syncRes.conflictSlots);
+      syncRes.changes.forEach((ch) => recordTimetableChange(db, ch));
+    }
+  }
+
+  db.reviewGroups = reconcileReviewGroupsFromState(updatedGroups, db.timetable, db.students, db.centerClasses);
+  const targetName = targetGroupId
+    ? db.reviewGroups.find((g) => g.id === targetGroupId)?.name || targetGroupId
+    : 'Chưa phân nhóm';
+  appendAuditLog(db, {
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'REVIEW_GROUP_STUDENTS_ASSIGNED',
+    targetLabel: `${centerClass} → ${targetName}`,
+    detail: `Đã chuyển ${validStudentIds.length} học sinh lớp ${centerClass} vào "${targetName}".`,
+  });
+  saveDb(db);
+  res.json({
+    reviewGroups: db.reviewGroups,
+    updatedCount: validStudentIds.length,
+    sync: { updatedSlotsCount: totalUpdatedSlots, conflictSlots: allConflicts },
+  });
+});
+
+app.post('/api/v1/review-groups/auto-split', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const body = (req.body || {}) as Record<string, unknown>;
+  const centerClass = String(body.centerClass || '').trim();
+  const groupCount = Number(body.groupCount || 2);
+  const mode = body.mode === 'REBALANCE_ALL' ? 'REBALANCE_ALL' : 'ONLY_UNASSIGNED';
+
+  if (!centerClass) {
+    res.status(400).json({ error: 'Vui lòng chọn Lớp tại trung tâm để chia nhóm nhanh.' });
+    return;
+  }
+
+  const allGroups = reconcileReviewGroupsFromState(
+    db.reviewGroups,
+    db.timetable,
+    db.students,
+    db.centerClasses,
+  );
+  const classKey = normalizeClassKey(centerClass);
+  const otherGroups = allGroups.filter((g) => normalizeClassKey(g.centerClass) !== classKey);
+  const existingClassGroups = allGroups.filter((g) => normalizeClassKey(g.centerClass) === classKey);
+  const studentsInClass = db.students.filter((st) => studentBelongsToCenterClass(st, centerClass));
+  const ccObj = (db.centerClasses || []).find((c) => normalizeClassKey(c.name) === classKey);
+  const grade = ccObj?.grade || studentsInClass[0]?.grade || inferGradeFromClassName(centerClass);
+
+  const classGroups = computeAutoSplitGroups({
+    centerClass,
+    grade,
+    groupCount,
+    mode,
+    studentsInClass,
+    existingClassGroups,
+    tutorTeachers: db.teachers,
+    defaultRoom: ccObj?.defaultRoom,
+  });
+
+  let totalUpdatedSlots = 0;
+  const allConflicts: { slotId: string; day: string; shift: string; timeRange: string; reason: string }[] = [];
+  if (body.syncTimetable !== false) {
+    for (const grp of classGroups) {
+      const syncRes = syncReviewGroupToTimetable({
+        group: grp,
+        timetable: db.timetable,
+        teachers: db.teachers,
+        actorName: req.user!.email,
+      });
+      totalUpdatedSlots += syncRes.updatedSlotsCount;
+      allConflicts.push(...syncRes.conflictSlots);
+      syncRes.changes.forEach((ch) => recordTimetableChange(db, ch));
+    }
+  }
+
+  db.reviewGroups = reconcileReviewGroupsFromState(
+    [...otherGroups, ...classGroups],
+    db.timetable,
+    db.students,
+    db.centerClasses,
+  );
+  appendAuditLog(db, {
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'REVIEW_GROUP_AUTO_SPLIT',
+    targetLabel: centerClass,
+    detail: `Chia nhanh ${studentsInClass.length} HS lớp ${centerClass} thành ${classGroups.length} nhóm trả bài (${mode === 'REBALANCE_ALL' ? 'Chia lại cả lớp' : 'Chỉ chia HS chưa có nhóm'}).`,
+  });
+  saveDb(db);
+  res.json({
+    reviewGroups: db.reviewGroups,
+    classGroups: db.reviewGroups.filter((g) => normalizeClassKey(g.centerClass) === classKey),
+    sync: { updatedSlotsCount: totalUpdatedSlots, conflictSlots: allConflicts },
+  });
 });
 
 // ============================================================

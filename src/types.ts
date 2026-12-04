@@ -334,6 +334,29 @@ export interface CenterClassConfig {
   updatedAt?: string;
 }
 
+/**
+ * Nhóm Kiểm và Trả bài gắn với một Lớp học tại Trung tâm.
+ * Đồng bộ 2 chiều với các ca TRA_BAI (groupLabel + teacherId + studentIds) trên Thời khóa biểu.
+ */
+export interface ReviewGroup {
+  id: string;
+  centerClass: string;
+  grade: number;
+  /** Tên nhóm trả bài trong lớp (VD: "Nhóm 1", "Nhóm 2", "Nhóm Tăng cường") */
+  name: string;
+  /** Giáo viên phụ trách Kiểm và Trả bài của nhóm */
+  tutorTeacherId?: string;
+  tutorTeacherName?: string;
+  /** Phòng trả bài mặc định (tùy chọn) */
+  room?: string;
+  /** Danh sách ID học sinh thuộc nhóm trả bài này */
+  studentIds: string[];
+  note?: string;
+  active: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface Student {
   id: string;
   ownerUid?: string;
@@ -1248,6 +1271,7 @@ export interface DatabaseState {
   campuses?: CampusInfo[];
   schools?: SchoolInfo[];
   centerClasses?: CenterClassConfig[];
+  reviewGroups?: ReviewGroup[];
   rooms: Room[];
   teachers: Teacher[];
   teacherLeaves: TeacherLeave[];

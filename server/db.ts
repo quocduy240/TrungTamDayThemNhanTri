@@ -25,6 +25,7 @@ import {
   upgradeLegacyContactText,
 } from '../src/lib/brandWatermark.ts';
 import { mergeCenterClassCatalog } from '../src/lib/schoolTimetableUtils.ts';
+import { reconcileReviewGroupsFromState } from '../src/lib/reviewGroupsEngine.ts';
 import { INITIAL_DB } from './seedData.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -203,6 +204,12 @@ function normalizeDbState(parsed: DatabaseState): DatabaseState {
     parsed.centerClasses,
     parsed.students,
     parsed.timetable,
+  );
+  parsed.reviewGroups = reconcileReviewGroupsFromState(
+    parsed.reviewGroups,
+    parsed.timetable,
+    parsed.students,
+    parsed.centerClasses,
   );
   // Migrate legacy contact numbers (0947 376 444 / 0987 405 186 / 0918 656 265) to Cô Mẫn 0383 884 575
   // while leaving any custom contact configured by Admin completely untouched.

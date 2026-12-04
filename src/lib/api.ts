@@ -29,6 +29,7 @@ import type {
   PromoBanner,
   ReminderDispatchLog,
   ReusableContentBlock,
+  ReviewGroup,
   Room,
   SchoolInfo,
   ScoreRecord,
@@ -408,6 +409,7 @@ export interface WorkspacePayload {
   campuses?: CampusInfo[];
   schools?: SchoolInfo[];
   centerClasses?: CenterClassConfig[];
+  reviewGroups?: ReviewGroup[];
   rooms: Room[];
   teachers: Teacher[];
   teacherLeaves: TeacherLeave[];
@@ -1121,5 +1123,104 @@ export async function lookupPublicProspectStatus(
     body: JSON.stringify({ trackingCode, phoneLast4 }),
   });
 }
+
+export interface ReviewGroupSyncSummary {
+  updatedSlotsCount: number;
+  conflictSlots: {
+    slotId: string;
+    day: string;
+    shift: string;
+    timeRange: string;
+    reason: string;
+  }[];
+}
+
+export async function createReviewGroupApi(payload: {
+  centerClass: string;
+  name: string;
+  tutorTeacherId?: string;
+  room?: string;
+  note?: string;
+  studentIds?: string[];
+  syncTimetable?: boolean;
+}): Promise<{
+  reviewGroup: ReviewGroup;
+  reviewGroups: ReviewGroup[];
+  sync?: ReviewGroupSyncSummary;
+}> {
+  return apiRequest('/api/v1/review-groups', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateReviewGroupApi(
+  id: string,
+  payload: {
+    name?: string;
+    tutorTeacherId?: string | null;
+    room?: string;
+    note?: string;
+    studentIds?: string[];
+    active?: boolean;
+    syncTimetable?: boolean;
+  },
+): Promise<{
+  reviewGroup: ReviewGroup;
+  reviewGroups: ReviewGroup[];
+  sync?: ReviewGroupSyncSummary;
+}> {
+  return apiRequest(`/api/v1/review-groups/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteReviewGroupApi(
+  id: string,
+  options?: { removeLinkedTimetableSlots?: boolean },
+): Promise<{
+  deletedId: string;
+  reviewGroups: ReviewGroup[];
+  removedSlotsCount?: number;
+}> {
+  const qs = options?.removeLinkedTimetableSlots ? '?removeSlots=1' : '';
+  return apiRequest(`/api/v1/review-groups/${encodeURIComponent(id)}${qs}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function assignReviewGroupStudentsApi(payload: {
+  centerClass: string;
+  studentIds: string[];
+  targetGroupId: string | null;
+  syncTimetable?: boolean;
+}): Promise<{
+  reviewGroups: ReviewGroup[];
+  updatedCount: number;
+  sync?: ReviewGroupSyncSummary;
+}> {
+  return apiRequest('/api/v1/review-groups/assign', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function autoSplitReviewGroupsApi(payload: {
+  centerClass: string;
+  groupCount: number;
+  mode: 'ONLY_UNASSIGNED' | 'REBALANCE_ALL';
+  syncTimetable?: boolean;
+}): Promise<{
+  reviewGroups: ReviewGroup[];
+  classGroups: ReviewGroup[];
+  sync?: ReviewGroupSyncSummary;
+}> {
+  return apiRequest('/api/v1/review-groups/auto-split', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 
 
