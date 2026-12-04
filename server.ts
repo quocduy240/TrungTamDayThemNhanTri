@@ -9415,7 +9415,7 @@ export function createHotContext() {
 `);
     });
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false, ws: false },
+      server: { middlewareMode: true, hmr: false, ws: false, allowedHosts: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
