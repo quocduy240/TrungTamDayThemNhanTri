@@ -174,7 +174,8 @@ export function applySiteConfigOverride(
   const adminKeys: (keyof SiteConfig)[] = [
     'centerName', 'shortName', 'slogan', 'philosophy',
     'hotlineZalo', 'zaloUrl', 'facebookUrl', 'contactEmail',
-    'campus1', 'campus2', 'announcementBanner', 'showAnnouncement',
+    'campus1', 'campus1MapUrl', 'campus2', 'campus2MapUrl', 'campus3', 'campus3MapUrl',
+    'announcementBanner', 'showAnnouncement',
     'defaultFrontendMode',
     'heroTitleTeacherStudent', 'heroSubtitleTeacherStudent',
     'heroTitleParent', 'heroSubtitleParent',
@@ -192,9 +193,21 @@ export function applySiteConfigOverride(
   const nextOverrides: Record<string, unknown> = { ...(db.siteConfigOverrides || {}) };
   for (const k of allowedKeys) {
     if (patch[k] !== undefined) {
-      if (k === 'zaloUrl' || k === 'facebookUrl' || k === 'heroImageUrl') {
-        const safe = sanitizeSafeUrl(String(patch[k] || ''), true);
-        if (safe !== null) nextOverrides[k] = safe;
+      if (
+        k === 'zaloUrl' ||
+        k === 'facebookUrl' ||
+        k === 'heroImageUrl' ||
+        k === 'campus1MapUrl' ||
+        k === 'campus2MapUrl' ||
+        k === 'campus3MapUrl'
+      ) {
+        const rawUrl = String(patch[k] || '').trim();
+        if (!rawUrl) {
+          nextOverrides[k] = '';
+        } else {
+          const safe = sanitizeSafeUrl(rawUrl, k === 'heroImageUrl');
+          if (safe !== null) nextOverrides[k] = safe;
+        }
       } else {
         nextOverrides[k] = patch[k];
       }
@@ -1059,11 +1072,14 @@ export function createCampus(
   }
   const name = String(body.name || '').trim().slice(0, 80) || `Cơ sở ${code.replace(/^CS/i, '')}`;
   const address = String(body.address || '').trim().slice(0, 160) || undefined;
+  const rawMapUrl = String(body.mapUrl || '').trim();
+  const safeMapUrl = rawMapUrl ? sanitizeSafeUrl(rawMapUrl, false) || undefined : undefined;
   const campus: CampusInfo = {
     code,
     shortLabel: String(body.shortLabel || code).trim().slice(0, 16) || code,
     name,
     address,
+    mapUrl: safeMapUrl,
     active: body.active !== false,
   };
   db.campuses = [...existing, campus];
@@ -1103,6 +1119,12 @@ export function updateCampus(
         : prev.shortLabel,
     address:
       typeof body.address === 'string' ? body.address.trim().slice(0, 160) || undefined : prev.address,
+    mapUrl:
+      typeof body.mapUrl === 'string'
+        ? body.mapUrl.trim()
+          ? sanitizeSafeUrl(body.mapUrl.trim(), false) || prev.mapUrl
+          : undefined
+        : prev.mapUrl,
     active: typeof body.active === 'boolean' ? body.active : prev.active,
   };
   if (updated.active === false && list.filter((c) => c.active && c.code !== targetCode).length === 0) {

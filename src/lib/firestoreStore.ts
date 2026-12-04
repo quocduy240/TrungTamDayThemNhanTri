@@ -32,8 +32,14 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   contactEmail: 'trungtamnhantri.lxag@gmail.com',
   facebookUrl:
     'https://www.facebook.com/people/Trung-t%C3%A2m-d%E1%BA%A1y-th%C3%AAm-Nh%C3%A2n-Tr%C3%AD/61586568261774/',
-  campus1: 'Cơ sở 1: 35 Lý Thường Kiệt, TP. Long Xuyên, Tỉnh An Giang',
-  campus2: 'Cơ sở 2: Trung Tâm Nhân Trí 2 — TP. Long Xuyên, Tỉnh An Giang',
+  campus1: 'Cơ sở 1: TT Nhân Trí 1 — 35 Lý Thường Kiệt, P. Long Xuyên, Tỉnh An Giang',
+  campus1MapUrl:
+    'https://www.google.com/maps/search/?api=1&query=35+L%C3%BD+Th%C6%B0%E1%BB%9Dng+Ki%E1%BB%87t,+Long+Xuy%C3%AAn,+An+Giang',
+  campus2: 'Cơ sở 2: TT Nhân Trí 2 — 80B Lê Lợi, P. Long Xuyên, Tỉnh An Giang',
+  campus2MapUrl:
+    'https://www.google.com/maps/search/?api=1&query=80B+L%C3%AA+L%E1%BB%A3i,+Long+Xuy%C3%AAn,+An+Giang',
+  campus3: '',
+  campus3MapUrl: '',
   announcementBanner:
     'Chiêu sinh thường xuyên năm học 2026–2027 (Tiểu học Lớp 1–5 · THCS Trọn gói Lớp 6–9 · Luyện thi vào Lớp 10 & THPT Toán - Văn - Anh - Lý - Hóa - Sinh) · Phụ đạo bù bài MIỄN PHÍ · Zalo / Hotline Cô Mẫn: 0383 884 575.',
   showAnnouncement: true,
@@ -72,7 +78,11 @@ const ADMIN_ALLOWED_CONFIG_KEYS = new Set<keyof SiteConfig>([
   'contactEmail',
   'facebookUrl',
   'campus1',
+  'campus1MapUrl',
   'campus2',
+  'campus2MapUrl',
+  'campus3',
+  'campus3MapUrl',
   'announcementBanner',
   'showAnnouncement',
   'defaultFrontendMode',
@@ -134,7 +144,11 @@ export function sanitizeSiteConfig(cfg: SiteConfig): SiteConfig {
     contactEmail: clampStr(cfg.contactEmail, 120, DEFAULT_SITE_CONFIG.contactEmail),
     facebookUrl: clampStr(cfg.facebookUrl, 240, DEFAULT_SITE_CONFIG.facebookUrl || ''),
     campus1: clampStr(cfg.campus1, 200, DEFAULT_SITE_CONFIG.campus1),
+    campus1MapUrl: clampStr(cfg.campus1MapUrl, 500, DEFAULT_SITE_CONFIG.campus1MapUrl || ''),
     campus2: clampStr(cfg.campus2, 200, DEFAULT_SITE_CONFIG.campus2),
+    campus2MapUrl: clampStr(cfg.campus2MapUrl, 500, DEFAULT_SITE_CONFIG.campus2MapUrl || ''),
+    campus3: clampStr(cfg.campus3, 200, ''),
+    campus3MapUrl: clampStr(cfg.campus3MapUrl, 500, ''),
     announcementBanner: clampStr(cfg.announcementBanner, 260, ''),
     showAnnouncement: Boolean(cfg.showAnnouncement),
     defaultFrontendMode: ['TEACHER_STUDENT', 'PARENT', 'NEW_CUSTOMER'].includes(

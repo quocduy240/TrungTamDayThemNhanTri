@@ -5,10 +5,12 @@ import {
   Check,
   Database,
   Download,
+  ExternalLink,
   Globe,
   HardDrive,
   History,
   Lock,
+  MapPin,
   Pencil,
   RefreshCw,
   Save,
@@ -49,6 +51,7 @@ import { CloudflareInfraControlPanel } from './CloudflareInfraControlPanel';
 import { R2MediaVaultPanel } from './R2MediaVaultPanel';
 import { SchoolManagerPanel } from './SchoolManagerPanel';
 import { DEFAULT_LEVEL_VISIBILITY } from '../lib/gradeLevelConfig';
+import { resolveCampusMapUrl } from '../lib/campusLocationUtils';
 import type { SnapshotDiffPreview } from '../lib/operationsEngine';
 import { ADMIN_EMAIL, ADMIN_EMAIL_SECONDARY, SUPER_ADMIN_EMAIL } from '../lib/firebase';
 import {
@@ -829,23 +832,135 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
                   className="w-full h-9 px-3 text-sm border border-slate-300 rounded-lg font-mono-num"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Cơ sở 1</label>
-                <input
-                  type="text"
-                  value={form.campus1}
-                  onChange={(e) => setForm({ ...form, campus1: e.target.value })}
-                  className="w-full h-9 px-3 text-sm border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Cơ sở 2</label>
-                <input
-                  type="text"
-                  value={form.campus2}
-                  onChange={(e) => setForm({ ...form, campus2: e.target.value })}
-                  className="w-full h-9 px-3 text-sm border border-slate-300 rounded-lg"
-                />
+              <div className="md:col-span-2 pt-2 border-t border-slate-100 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                    <MapPin className="w-4 h-4 text-blue-900" />
+                    <span>Địa chỉ từng Cơ sở &amp; Liên kết Google Maps (hiển thị tách dòng ở chân trang Frontend)</span>
+                  </p>
+                  <span className="text-[11px] text-slate-500">
+                    Bỏ trống link Maps sẽ tự mở đúng địa chỉ tương ứng trên Google Maps
+                  </span>
+                </div>
+
+                {/* Cơ sở 1 */}
+                <div className="grid md:grid-cols-2 gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Cơ sở 1 (Tên &amp; Địa chỉ hiển thị)
+                    </label>
+                    <input
+                      type="text"
+                      value={form.campus1}
+                      onChange={(e) => setForm({ ...form, campus1: e.target.value })}
+                      placeholder="Cơ sở 1: TT Nhân Trí 1 — 35 Lý Thường Kiệt, P. Long Xuyên, Tỉnh An Giang"
+                      className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Link Google Maps — Cơ sở 1
+                      </label>
+                      <a
+                        href={resolveCampusMapUrl(form.campus1, form.campus1MapUrl)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-900 hover:underline"
+                      >
+                        <span>Mở thử Maps</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                    <input
+                      type="url"
+                      value={form.campus1MapUrl || ''}
+                      onChange={(e) => setForm({ ...form, campus1MapUrl: e.target.value })}
+                      placeholder="https://maps.app.goo.gl/... hoặc https://www.google.com/maps/..."
+                      className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg font-mono-num"
+                    />
+                  </div>
+                </div>
+
+                {/* Cơ sở 2 */}
+                <div className="grid md:grid-cols-2 gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Cơ sở 2 (Tên &amp; Địa chỉ hiển thị)
+                    </label>
+                    <input
+                      type="text"
+                      value={form.campus2}
+                      onChange={(e) => setForm({ ...form, campus2: e.target.value })}
+                      placeholder="Cơ sở 2: TT Nhân Trí 2 — 80B Lê Lợi, P. Long Xuyên, Tỉnh An Giang"
+                      className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Link Google Maps — Cơ sở 2
+                      </label>
+                      <a
+                        href={resolveCampusMapUrl(form.campus2, form.campus2MapUrl)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-900 hover:underline"
+                      >
+                        <span>Mở thử Maps</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                    <input
+                      type="url"
+                      value={form.campus2MapUrl || ''}
+                      onChange={(e) => setForm({ ...form, campus2MapUrl: e.target.value })}
+                      placeholder="https://maps.app.goo.gl/... hoặc https://www.google.com/maps/..."
+                      className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg font-mono-num"
+                    />
+                  </div>
+                </div>
+
+                {/* Cơ sở 3 (tùy chọn) */}
+                <div className="grid md:grid-cols-2 gap-3 p-3 bg-slate-50/70 border border-dashed border-slate-300 rounded-xl">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Cơ sở 3 (tùy chọn — bỏ trống sẽ tự ẩn trên Frontend)
+                    </label>
+                    <input
+                      type="text"
+                      value={form.campus3 || ''}
+                      onChange={(e) => setForm({ ...form, campus3: e.target.value })}
+                      placeholder="VD: Cơ sở 3: TT Nhân Trí 3 — 120 Nguyễn Trãi, P. Long Xuyên, Tỉnh An Giang"
+                      className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Link Google Maps — Cơ sở 3
+                      </label>
+                      {form.campus3?.trim() && (
+                        <a
+                          href={resolveCampusMapUrl(form.campus3, form.campus3MapUrl)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-900 hover:underline"
+                        >
+                          <span>Mở thử Maps</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                    </div>
+                    <input
+                      type="url"
+                      value={form.campus3MapUrl || ''}
+                      onChange={(e) => setForm({ ...form, campus3MapUrl: e.target.value })}
+                      placeholder="https://maps.app.goo.gl/... hoặc https://www.google.com/maps/..."
+                      className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg font-mono-num"
+                    />
+                  </div>
+                </div>
               </div>
               <div className="md:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Đường dẫn Fanpage Facebook chính thức</label>

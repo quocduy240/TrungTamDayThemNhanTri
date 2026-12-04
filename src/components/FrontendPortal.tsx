@@ -18,6 +18,7 @@ import {
   Link2,
   LogIn,
   LogOut,
+  MapPin,
   Menu,
   Pencil,
   Phone,
@@ -58,6 +59,7 @@ import { buildTuitionTransferMemo, buildVietQrUrl } from '../lib/vietqr';
 import { calculateTuitionBreakdown, findFamilyForStudent } from '../lib/tuitionCalculator';
 import { studentBelongsToClass } from '../lib/timetableEngine';
 import { resolveTeacherAvatarDisplay } from '../lib/teacherAvatarLibrary';
+import { resolveFooterCampusLocations } from '../lib/campusLocationUtils';
 import {
   applyVisibilityToCourse,
   DEFAULT_LEVEL_VISIBILITY,
@@ -3522,23 +3524,41 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
       {/* Unified Clean Footer */}
       <footer className="bg-white border-t border-slate-200 py-8 sm:py-10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 text-sm text-slate-600">
-          <div className="flex items-center gap-3.5 min-w-0">
+          <div className="flex items-start gap-3.5 min-w-0">
             <BrandLogo size="md" />
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 <InlineEditable
                   value={siteConfig.centerName}
                   editMode={isEditingActive}
                   onSave={(val) => onQuickSaveConfig({ centerName: val })}
                   className="font-bold text-slate-950 block"
                 />
-                <span className="text-[10px] font-mono-num font-bold tracking-wider text-blue-900 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded">
-                  SINCE 2023
+                <span className="text-[11px] font-mono-num font-bold tracking-wider text-blue-900">
+                  · SINCE 2023
                 </span>
               </div>
-              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                {siteConfig.campus1} · {siteConfig.campus2}
-              </p>
+              <ul className="mt-2 space-y-1.5">
+                {resolveFooterCampusLocations(siteConfig, bootstrap.center.campusDetails).map(
+                  (loc) => (
+                    <li key={loc.code} className="text-xs leading-relaxed">
+                      <a
+                        href={loc.mapUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={`Mở chỉ đường Google Maps tới ${loc.label}`}
+                        className="group inline-flex items-start gap-1.5 text-slate-600 hover:text-blue-900 transition-colors"
+                      >
+                        <MapPin className="w-3.5 h-3.5 text-blue-900 shrink-0 mt-0.5" />
+                        <span className="group-hover:underline underline-offset-2">
+                          {loc.addressText}
+                        </span>
+                        <ExternalLink className="w-3 h-3 text-slate-400 group-hover:text-blue-900 shrink-0 mt-0.5" />
+                      </a>
+                    </li>
+                  ),
+                )}
+              </ul>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">

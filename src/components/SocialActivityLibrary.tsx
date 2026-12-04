@@ -14,6 +14,10 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { sanitizeSafeEmbedUrl, sanitizeSafeUrl } from '../lib/contentStudioEngine';
+import {
+  pickPresetActivityImage,
+  resolveActivityPostImage,
+} from '../lib/activityImageGallery';
 import type { SocialActivityPost, SocialChannelConfig, SocialPlatform } from '../types';
 import { ShareMenu } from './ShareMenu';
 
@@ -258,8 +262,15 @@ export const SocialActivityLibrary: React.FC<SocialActivityLibraryProps> = ({
             >
               <div className="lg:col-span-7 relative aspect-video lg:aspect-auto lg:min-h-[300px] bg-slate-100 overflow-hidden">
                 <img
-                  src={sanitizeSafeUrl(spotlightPost.thumbnailUrl, true) || '/assets/aistudio/IMG_9559_62d21d91.webp'}
+                  src={resolveActivityPostImage(spotlightPost, 0)}
                   alt={spotlightPost.title}
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    const el = e.currentTarget;
+                    if (el.dataset.fallbackApplied) return;
+                    el.dataset.fallbackApplied = '1';
+                    el.src = pickPresetActivityImage(spotlightPost.id, spotlightPost.category).url;
+                  }}
                   className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500"
                   loading="lazy"
                 />
@@ -322,8 +333,9 @@ export const SocialActivityLibrary: React.FC<SocialActivityLibraryProps> = ({
           {/* 3-Column Editorial Gallery Grid */}
           {secondaryPosts.length > 0 && (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {secondaryPosts.map((post) => {
+              {secondaryPosts.map((post, idx) => {
                 const meta = PLATFORM_META[post.platform];
+                const coverSrc = resolveActivityPostImage(post, idx + 1);
                 return (
                   <article
                     key={post.id}
@@ -332,8 +344,15 @@ export const SocialActivityLibrary: React.FC<SocialActivityLibraryProps> = ({
                   >
                     <div className="relative aspect-video bg-slate-100 overflow-hidden">
                       <img
-                        src={sanitizeSafeUrl(post.thumbnailUrl, true) || '/assets/aistudio/IMG_9559_62d21d91.webp'}
+                        src={coverSrc}
                         alt={post.title}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          const el = e.currentTarget;
+                          if (el.dataset.fallbackApplied) return;
+                          el.dataset.fallbackApplied = '1';
+                          el.src = pickPresetActivityImage(`${post.id}-fb`, post.category).url;
+                        }}
                         className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-500"
                         loading="lazy"
                       />
@@ -434,8 +453,15 @@ export const SocialActivityLibrary: React.FC<SocialActivityLibraryProps> = ({
                   }
                   return (
                     <img
-                      src={sanitizeSafeUrl(activePost.thumbnailUrl, true) || '/assets/aistudio/IMG_9559_62d21d91.webp'}
+                      src={resolveActivityPostImage(activePost, 0)}
                       alt={activePost.title}
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const el = e.currentTarget;
+                        if (el.dataset.fallbackApplied) return;
+                        el.dataset.fallbackApplied = '1';
+                        el.src = pickPresetActivityImage(activePost.id, activePost.category).url;
+                      }}
                       className="w-full h-full object-contain max-h-[460px]"
                     />
                   );

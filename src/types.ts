@@ -90,7 +90,11 @@ export interface SiteConfig {
   facebookUrl?: string;
   contactEmail: string;
   campus1: string;
+  campus1MapUrl?: string;
   campus2: string;
+  campus2MapUrl?: string;
+  campus3?: string;
+  campus3MapUrl?: string;
   announcementBanner: string;
   showAnnouncement: boolean;
   defaultFrontendMode: FrontendMode;
@@ -168,6 +172,7 @@ export interface CampusInfo {
   shortLabel: string;
   name: string;
   address?: string;
+  mapUrl?: string;
   active: boolean;
 }
 

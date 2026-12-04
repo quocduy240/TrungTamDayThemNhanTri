@@ -29,21 +29,25 @@ export const DEFAULT_CAMPUSES: CampusInfo[] = [
     code: 'CS1',
     shortLabel: 'CS1',
     name: 'Cơ sở 1',
-    address: '35 Lý Thường Kiệt',
+    address: 'TT Nhân Trí 1 — 35 Lý Thường Kiệt, P. Long Xuyên, Tỉnh An Giang',
+    mapUrl:
+      'https://www.google.com/maps/search/?api=1&query=35+L%C3%BD+Th%C6%B0%E1%BB%9Dng+Ki%E1%BB%87t,+Long+Xuy%C3%AAn,+An+Giang',
     active: true,
   },
   {
     code: 'CS2',
     shortLabel: 'CS2',
     name: 'Cơ sở 2',
-    address: 'Nhân Trí 2',
+    address: 'TT Nhân Trí 2 — 80B Lê Lợi, P. Long Xuyên, Tỉnh An Giang',
+    mapUrl:
+      'https://www.google.com/maps/search/?api=1&query=80B+L%C3%AA+L%E1%BB%A3i,+Long+Xuy%C3%AAn,+An+Giang',
     active: true,
   },
 ];
 
 export const CAMPUS_OPTIONS: { code: CampusCode; shortLabel: string; label: string }[] = [
   { code: 'CS1', shortLabel: 'CS1', label: 'Cơ sở 1 (35 Lý Thường Kiệt)' },
-  { code: 'CS2', shortLabel: 'CS2', label: 'Cơ sở 2 (Nhân Trí 2)' },
+  { code: 'CS2', shortLabel: 'CS2', label: 'Cơ sở 2 (80B Lê Lợi)' },
 ];
 
 export function formatCampusLabel(c: CampusInfo): string {
@@ -64,6 +68,7 @@ export function getCampusCatalog(campuses?: CampusInfo[] | null, includeInactive
       shortLabel: String(item.shortLabel || code).trim() || code,
       name: String(item.name || `Cơ sở ${code.replace(/^CS/i, '')}`).trim(),
       address: item.address ? String(item.address).trim() : undefined,
+      mapUrl: item.mapUrl ? String(item.mapUrl).trim() : undefined,
       active: item.active !== false,
     });
   }

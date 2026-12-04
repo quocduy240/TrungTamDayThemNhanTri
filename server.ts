@@ -256,6 +256,7 @@ import {
   fetchYouTubeChannelRssPosts,
   validateSocialUrl,
 } from './src/lib/socialFetcher.ts';
+import { pickPresetActivityImage } from './src/lib/activityImageGallery.ts';
 import {
   dispatchUpcomingReminders,
   getOrBuildUserNotificationPref,
@@ -606,6 +607,7 @@ app.get('/api/v1/bootstrap', (_req, res) => {
         ov.philosophy ||
         'Soạn bài, trả bài, làm bài tập theo thời khóa biểu trong lớp · Tận tâm, tận lực, tận tình',
       campuses: campusLabels,
+      campusDetails: activeCampuses,
       hotlineZalo: ov.hotlineZalo || '0383 884 575 (Cô Mẫn)',
       zaloUrl: ov.zaloUrl || 'https://zalo.me/0383884575',
       email: ov.contactEmail || 'trungtamnhantri.lxag@gmail.com',
@@ -4716,22 +4718,29 @@ app.post('/api/v1/social/sync-youtube', requireAuth(['MANAGER']), async (req, re
 app.post('/api/v1/social/posts', requireAuth(['MANAGER']), (req, res) => {
   const b = (req.body || {}) as Record<string, unknown>;
   const title = String(b.title || '').trim();
-  const sourceUrl = String(b.sourceUrl || '').trim();
+  const rawSourceUrl = String(b.sourceUrl || '').trim();
   if (title.length < 3) {
     res.status(400).json({ error: 'Vui lòng nhập tiêu đề bài viết/video (tối thiểu 3 ký tự).' });
     return;
   }
-  const urlCheck = validateSocialUrl(sourceUrl);
-  if (!urlCheck.ok) {
-    res.status(400).json({ error: urlCheck.error });
-    return;
+
+  let resolvedSourceUrl = OFFICIAL_FANPAGE_URL;
+  let inferredPlatform: SocialPlatform = 'FACEBOOK';
+  if (rawSourceUrl) {
+    const urlCheck = validateSocialUrl(rawSourceUrl);
+    if (!urlCheck.ok) {
+      res.status(400).json({ error: urlCheck.error });
+      return;
+    }
+    resolvedSourceUrl = urlCheck.parsed.toString();
+    inferredPlatform = urlCheck.platform;
   }
 
   const validPlatforms: SocialPlatform[] = ['FACEBOOK', 'YOUTUBE', 'TIKTOK', 'ZALO'];
   const validTypes: SocialMediaType[] = ['VIDEO', 'PHOTO', 'POST'];
   const platform: SocialPlatform = validPlatforms.includes(b.platform as SocialPlatform)
     ? (b.platform as SocialPlatform)
-    : urlCheck.platform;
+    : inferredPlatform;
   const mediaType: SocialMediaType = validTypes.includes(b.mediaType as SocialMediaType)
     ? (b.mediaType as SocialMediaType)
     : platform === 'YOUTUBE' || platform === 'TIKTOK'
@@ -4740,17 +4749,22 @@ app.post('/api/v1/social/posts', requireAuth(['MANAGER']), (req, res) => {
 
   const db = loadDb();
   if (!Array.isArray(db.socialPosts)) db.socialPosts = [];
+  const category = String(b.category || 'Hoạt động Nhân Trí').trim().slice(0, 80);
+  const rawThumb = typeof b.thumbnailUrl === 'string' ? b.thumbnailUrl.trim() : '';
+  const safeThumb = rawThumb ? sanitizeSafeUrl(rawThumb, true) : '';
+  const resolvedThumb =
+    safeThumb && safeThumb.length <= 450_000
+      ? safeThumb
+      : pickPresetActivityImage(`${title}-${Date.now()}`, category).url;
+
   const post: SocialActivityPost = {
     id: `sp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
     platform,
     mediaType,
     title: title.slice(0, 200),
     excerpt: String(b.excerpt || '').trim().slice(0, 600),
-    thumbnailUrl:
-      typeof b.thumbnailUrl === 'string' && b.thumbnailUrl.trim()
-        ? b.thumbnailUrl.trim().slice(0, 500)
-        : DEFAULT_FALLBACK_THUMBNAIL,
-    sourceUrl: urlCheck.parsed.toString(),
+    thumbnailUrl: resolvedThumb,
+    sourceUrl: resolvedSourceUrl,
     embedUrl:
       typeof b.embedUrl === 'string' && b.embedUrl.trim()
         ? b.embedUrl.trim().slice(0, 500)
@@ -4759,7 +4773,7 @@ app.post('/api/v1/social/posts', requireAuth(['MANAGER']), (req, res) => {
       typeof b.publishedAt === 'string' && b.publishedAt.trim()
         ? b.publishedAt.trim().slice(0, 20)
         : todayIso(),
-    category: String(b.category || 'Hoạt động Nhân Trí').trim().slice(0, 80),
+    category,
     viewCount: Math.max(0, Number(b.viewCount) || 0),
     featured: Boolean(b.featured),
     visible: b.visible !== false,
@@ -4780,8 +4794,16 @@ app.patch('/api/v1/social/posts/:id', requireAuth(['MANAGER']), (req, res) => {
   if (typeof b.title === 'string' && b.title.trim()) post.title = b.title.trim().slice(0, 200);
   if (typeof b.excerpt === 'string') post.excerpt = b.excerpt.trim().slice(0, 600);
   if (typeof b.category === 'string' && b.category.trim()) post.category = b.category.trim().slice(0, 80);
-  if (typeof b.thumbnailUrl === 'string' && b.thumbnailUrl.trim()) {
-    post.thumbnailUrl = b.thumbnailUrl.trim().slice(0, 500);
+  if (typeof b.thumbnailUrl === 'string') {
+    const trimmed = b.thumbnailUrl.trim();
+    if (!trimmed) {
+      post.thumbnailUrl = pickPresetActivityImage(post.id, post.category, { random: true, excludeUrl: post.thumbnailUrl }).url;
+    } else {
+      const safe = sanitizeSafeUrl(trimmed, true);
+      if (safe && safe.length <= 450_000) {
+        post.thumbnailUrl = safe;
+      }
+    }
   }
   if (typeof b.sourceUrl === 'string' && b.sourceUrl.trim()) {
     const check = validateSocialUrl(b.sourceUrl);

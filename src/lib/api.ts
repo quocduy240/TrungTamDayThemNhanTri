@@ -354,6 +354,7 @@ export interface BootstrapPayload {
     slogan: string;
     philosophy: string;
     campuses: string[];
+    campusDetails?: CampusInfo[];
     hotlineZalo: string;
     email: string;
     facebookUrl?: string;
