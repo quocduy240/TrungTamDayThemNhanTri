@@ -18,6 +18,7 @@ import type {
   EducationLevel,
   Student,
   Teacher,
+  TeacherAvatarMode,
   TeacherGroup,
   TeacherTeachingRule,
 } from '../types';
@@ -35,6 +36,7 @@ import { InlineErrorAlert } from './ContextualReloginBanner';
 import { SubjectChecklistPicker } from './SubjectChecklistPicker';
 import { TeacherCapabilityMatrixEditor } from './TeacherCapabilityMatrixEditor';
 import { SchoolSelectField } from './SchoolSelectField';
+import { TeacherAvatarEditor } from './TeacherAvatarEditor';
 
 export type QuickDrawerTarget =
   | { type: 'STUDENT'; id: string }
@@ -142,6 +144,9 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
     email: '',
     roomDefault: '',
     status: 'ACTIVE' as Teacher['status'],
+    avatarMode: undefined as TeacherAvatarMode | undefined,
+    avatarUrl: '',
+    avatarPresetId: '',
   });
 
   useEffect(() => {
@@ -187,6 +192,9 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
         email: teacher.email || '',
         roomDefault: teacher.roomDefault || '',
         status: teacher.status,
+        avatarMode: teacher.avatarMode,
+        avatarUrl: teacher.avatarUrl || '',
+        avatarPresetId: teacher.avatarPresetId || '',
       });
     }
   }, [student?.id, teacher?.id]);
@@ -303,6 +311,12 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
           email: teaForm.email,
           roomDefault: teaForm.roomDefault,
           status: teaForm.status,
+          avatarMode:
+            teaForm.avatarMode === 'CUSTOM' && !teaForm.avatarUrl
+              ? 'PRESET'
+              : teaForm.avatarMode,
+          avatarUrl: teaForm.avatarUrl || '',
+          avatarPresetId: teaForm.avatarPresetId || '',
         }),
       });
       const s = res.synced;
@@ -754,6 +768,24 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
           {/* TEACHER MODE */}
           {teacher && subTab === 'EDIT' && (
             <form id="drawer-teacher-form" onSubmit={handleSaveTeacher} className="space-y-3">
+              <TeacherAvatarEditor
+                teacherHint={{ id: teacher.id, name: teaForm.name || teacher.name, shortName: teaForm.shortName || teacher.shortName }}
+                value={{
+                  avatarMode: teaForm.avatarMode,
+                  avatarUrl: teaForm.avatarUrl,
+                  avatarPresetId: teaForm.avatarPresetId,
+                }}
+                disabled={!canEdit}
+                compact
+                onChange={(next) =>
+                  setTeaForm((prev) => ({
+                    ...prev,
+                    avatarMode: next.avatarMode,
+                    avatarUrl: next.avatarUrl || '',
+                    avatarPresetId: next.avatarPresetId || '',
+                  }))
+                }
+              />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Họ và tên Giáo viên</label>

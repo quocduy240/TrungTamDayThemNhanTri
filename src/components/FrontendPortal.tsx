@@ -57,6 +57,7 @@ import {
 import { buildTuitionTransferMemo, buildVietQrUrl } from '../lib/vietqr';
 import { calculateTuitionBreakdown, findFamilyForStudent } from '../lib/tuitionCalculator';
 import { studentBelongsToClass } from '../lib/timetableEngine';
+import { resolveTeacherAvatarDisplay } from '../lib/teacherAvatarLibrary';
 import {
   applyVisibilityToCourse,
   DEFAULT_LEVEL_VISIBILITY,
@@ -3047,19 +3048,52 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                 {bootstrap.teachers.length} thầy cô phụ trách chuyên môn và trả bài tại Cơ sở 1 &amp; Cơ sở 2.
               </p>
             </div>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {bootstrap.teachers.slice(0, 8).map((t) => (
-                <div key={t.id} className="p-5 bg-white border border-slate-200 rounded-xl">
-                  <p className="text-base font-bold text-slate-950">{t.name}</p>
-                  <p className="text-xs text-blue-900 font-medium mt-0.5">{t.subjects.join(' · ')}</p>
-                  <div className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-600 space-y-1">
-                    <p>{t.degree}</p>
-                    <p className="font-mono-num">
-                      {t.experienceYears} năm kinh nghiệm · {t.roomDefault}
-                    </p>
-                  </div>
-                </div>
-              ))}
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {bootstrap.teachers.slice(0, 8).map((t) => {
+                const avatar = resolveTeacherAvatarDisplay(t);
+                return (
+                  <article
+                    key={t.id}
+                    className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col"
+                  >
+                    {avatar.visible && avatar.src && (
+                      <div className="aspect-square w-full bg-slate-100 border-b border-slate-100 overflow-hidden">
+                        <img
+                          src={avatar.src}
+                          alt={`Giáo viên ${t.name}`}
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            const fallback = resolveTeacherAvatarDisplay({
+                              ...t,
+                              avatarMode: 'PRESET',
+                              avatarUrl: undefined,
+                            });
+                            if (fallback.src && e.currentTarget.src !== fallback.src) {
+                              e.currentTarget.src = fallback.src;
+                            }
+                          }}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    )}
+                    <div className="p-5 flex-1 flex flex-col justify-between">
+                      <div>
+                        <p className="text-base font-bold text-slate-950 leading-snug">{t.name}</p>
+                        <p className="text-xs text-blue-900 font-semibold mt-1">
+                          {t.subjects.join(' · ')}
+                        </p>
+                      </div>
+                      <div className="mt-3.5 pt-3 border-t border-slate-100 text-xs text-slate-600 space-y-1">
+                        <p className="text-slate-700 font-medium">{t.degree}</p>
+                        <p className="font-mono-num text-slate-500">
+                          {t.experienceYears} năm kinh nghiệm · {t.roomDefault}
+                        </p>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           </section>
 

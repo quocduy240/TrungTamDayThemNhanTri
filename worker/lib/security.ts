@@ -1,5 +1,5 @@
 import type { AuthUser } from '../../src/types.ts';
-import { SlidingWindowRateLimiter } from '../../src/lib/securityGuards.ts';
+import { isAllowedMutationOrigin, SlidingWindowRateLimiter } from '../../src/lib/securityGuards.ts';
 import type { WorkerEnv } from './types.ts';
 
 export const SECURITY_HEADERS: Record<string, string> = {
@@ -83,26 +83,13 @@ export function verifyMutationOrigin(
 ): Response | null {
   const method = request.method.toUpperCase();
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) return null;
-  if (pathname === '/api/v1/payments/bank-webhook') return null;
+  if (pathname === '/api/v1/payments/bank-webhook' || pathname === '/api/v1/webhooks/bank-transfer') return null;
 
   const origin = request.headers.get('Origin');
   if (!origin) return null;
-  try {
-    const originUrl = new URL(origin);
-    const reqUrl = new URL(request.url);
-    const host = originUrl.hostname.toLowerCase();
-    const allowed =
-      originUrl.host === reqUrl.host ||
-      host === 'daythemnhantri.com' ||
-      host === 'www.daythemnhantri.com' ||
-      host.endsWith('.workers.dev') ||
-      host === 'localhost' ||
-      host === '127.0.0.1';
-    if (!allowed) {
-      return makeErrorResponse({ error: 'Yêu cầu thay đổi dữ liệu không đến từ tên miền hợp lệ.' }, 403);
-    }
-  } catch {
-    return makeErrorResponse({ error: 'Header Origin không hợp lệ.' }, 403);
+  const reqUrl = new URL(request.url);
+  if (!isAllowedMutationOrigin(origin, reqUrl.host)) {
+    return makeErrorResponse({ error: 'Yêu cầu thay đổi dữ liệu không đến từ tên miền hợp lệ.' }, 403);
   }
   return null;
 }

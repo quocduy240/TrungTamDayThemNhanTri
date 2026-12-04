@@ -1,4 +1,5 @@
 import type { SocialMediaType, SocialPlatform } from '../types.ts';
+import { isSafeMediaOrImageUrl } from './securityGuards.ts';
 
 const ALLOWED_SOCIAL_HOSTS = new Set([
   'youtube.com',
@@ -87,20 +88,39 @@ function decodeHtmlEntities(input: string): string {
     .trim();
 }
 
-async function fetchWithTimeout(url: string, timeoutMs = 4000): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'NhanTriEducationBot/1.0 (+https://daythemnhantri.com)',
-        Accept: 'text/html,application/json,application/xml;q=0.9,*/*;q=0.8',
-      },
-    });
-  } finally {
-    clearTimeout(timer);
+async function fetchWithTimeout(url: string, timeoutMs = 4000, maxRedirects = 1): Promise<Response> {
+  let currentUrl = url;
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(currentUrl, {
+        signal: controller.signal,
+        redirect: 'manual',
+        headers: {
+          'User-Agent': 'NhanTriEducationBot/1.0 (+https://daythemnhantri.com)',
+          Accept: 'text/html,application/json,application/xml;q=0.9,*/*;q=0.8',
+        },
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        if (!location || hop === maxRedirects) {
+          throw new Error('Đã chặn chuyển hướng không an toàn.');
+        }
+        const resolved = new URL(location, currentUrl).toString();
+        const checked = validateSocialUrl(resolved);
+        if (!checked.ok) {
+          throw new Error('Đã chặn chuyển hướng sang tên miền không nằm trong danh sách cho phép.');
+        }
+        currentUrl = checked.parsed.toString();
+        continue;
+      }
+      return res;
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  throw new Error('Vượt quá giới hạn chuyển hướng cho phép.');
 }
 
 export interface FetchedSocialMetadata {
@@ -158,7 +178,7 @@ export async function fetchSocialUrlMetadata(rawUrl: string): Promise<FetchSocia
               : 'Video bài giảng & hoạt động thực tế tại Trung Tâm Dạy Thêm Nhân Trí.',
             sourceUrl: cleanUrl,
             embedUrl,
-            thumbnailUrl: data.thumbnail_url || defaultThumb,
+            thumbnailUrl: isSafeMediaOrImageUrl(data.thumbnail_url) ? data.thumbnail_url : defaultThumb,
             category: isShort ? 'YouTube Shorts' : 'Video YouTube',
             fetchedLive: true,
           },
@@ -209,7 +229,7 @@ export async function fetchSocialUrlMetadata(rawUrl: string): Promise<FetchSocia
               : 'Video ngắn thực tế từ TikTok Trung Tâm Nhân Trí.',
             sourceUrl: cleanUrl,
             embedUrl,
-            thumbnailUrl: data.thumbnail_url || DEFAULT_FALLBACK_THUMBNAIL,
+            thumbnailUrl: isSafeMediaOrImageUrl(data.thumbnail_url) ? data.thumbnail_url : DEFAULT_FALLBACK_THUMBNAIL,
             category: 'TikTok Clip',
             fetchedLive: true,
           },
@@ -271,8 +291,7 @@ export async function fetchSocialUrlMetadata(rawUrl: string): Promise<FetchSocia
     // Facebook/Zalo often restrict automated fetch; fallback smoothly
   }
 
-  const safeImage =
-    ogImage && ogImage.startsWith('https://') ? ogImage : DEFAULT_FALLBACK_THUMBNAIL;
+  const safeImage = isSafeMediaOrImageUrl(ogImage) ? ogImage : DEFAULT_FALLBACK_THUMBNAIL;
 
   return {
     ok: true,

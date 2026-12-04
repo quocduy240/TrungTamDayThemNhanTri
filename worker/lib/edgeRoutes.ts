@@ -28,7 +28,8 @@ import {
   verifyAndServeSignedR2Media,
 } from './r2Media.ts';
 import { getRealtimeHubStub, publishRealtimeEvent } from './realtimeHub.ts';
-import { getRequestUser, SECURITY_HEADERS } from './security.ts';
+import { getRequestUser, isWorkerRateLimited, SECURITY_HEADERS } from './security.ts';
+import { isSafeMediaOrImageUrl } from '../../src/lib/securityGuards.ts';
 import { getD1RelationalCounts, syncRelationalD1Tables } from './storage.ts';
 import { getTurnstilePublicConfig } from './turnstile.ts';
 import type { EdgeJobType, WorkerEnv, WorkerExecutionContext } from './types.ts';
@@ -42,10 +43,7 @@ import {
   executeClassClosingSession,
   type ClassClosingPayload,
 } from '../../src/lib/smartAutomationEngine.ts';
-import {
-  analyzeDocumentWithGeminiVision,
-  extractBase64AndMime,
-} from '../../src/lib/serverGeminiVision.ts';
+
 import {
   buildPersonalIcsCalendar,
   buildStudent360Timeline,
@@ -678,12 +676,14 @@ export async function handleEdgePlatformRoutes(
       contextHint?: string;
       useOptionalAi?: boolean;
     };
+    if (isWorkerRateLimited(request, 'vision-analyze', 20, 5 * 60_000)) {
+      return deps.json({ error: 'Bạn đã gửi quá nhiều yêu cầu trích xuất tài liệu. Vui lòng thử lại sau vài phút.' }, 429);
+    }
     const mode = body.mode;
     if (mode !== 'SCORE_PAPER' && mode !== 'EXAM_DIGITIZE' && mode !== 'SCHOOL_TIMETABLE') {
       return deps.json({ error: 'Chế độ trích xuất dữ liệu không hợp lệ.' }, 400);
     }
 
-    const db = await deps.loadState(env, ctx);
     const rawImages = Array.isArray(body.images) ? body.images.slice(0, 4) : [];
 
     // Offload first proof image to Cloudflare R2 immediately when present so D1 never holds base64
@@ -727,37 +727,7 @@ export async function handleEdgePlatformRoutes(
       });
     }
 
-    // Path B: Optional AI Adapter (strictly opt-in via Admin toggle + caller flag + server key)
-    const canUseOptionalAi = Boolean(
-      body.useOptionalAi &&
-        db.siteConfigOverrides?.enableOptionalAiBoost &&
-        env.GEMINI_API_KEY &&
-        env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY' &&
-        rawImages.length > 0,
-    );
-    if (canUseOptionalAi) {
-      try {
-        const normalizedImages = rawImages.map((img) =>
-          extractBase64AndMime(img.dataUrl || img.base64 || '', img.mimeType || 'image/jpeg'),
-        );
-        const analyzed = await analyzeDocumentWithGeminiVision({
-          apiKey: env.GEMINI_API_KEY,
-          mode,
-          images: normalizedImages,
-          contextHint: body.contextHint ? String(body.contextHint).slice(0, 240) : undefined,
-        });
-        return deps.json({
-          ok: true,
-          ...analyzed,
-          uploadedImageUrl,
-          engine: 'OPTIONAL_AI_VISION_BOOST',
-        });
-      } catch {
-        // Gracefully fall back to deterministic parser below so workflow never fails with 503
-      }
-    }
-
-    // Path C: 100% Deterministic OCR / Text State-Machine Parser (Default)
+    // Path B: 100% Deterministic OCR / Text State-Machine Parser (Zero-LLM)
     const textInput = String(body.ocrText || body.rawText || '').trim();
     const analyzed = parseDeterministicDocumentText(mode, textInput, {
       expectedStudentName: body.contextHint,
@@ -812,7 +782,7 @@ export async function handleEdgePlatformRoutes(
       kind: e.kind === 'EXAM' ? 'EXAM' : 'CLASS',
       examDate: e.examDate ? String(e.examDate).slice(0, 10) : undefined,
       note: e.note ? String(e.note).trim().slice(0, 200) : undefined,
-      sourcePhotoUrl: body.sourcePhotoUrl ? String(body.sourcePhotoUrl).slice(0, 500) : undefined,
+      sourcePhotoUrl: isSafeMediaOrImageUrl(body.sourcePhotoUrl) ? String(body.sourcePhotoUrl).trim() : undefined,
       createdAt: nowIso,
     }));
     const checked = detectTimetableConflicts(draftItems, db.timetable || [], student.centerClass);

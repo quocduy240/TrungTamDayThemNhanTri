@@ -167,6 +167,53 @@ export function validateOutboundWebhookUrl(
 }
 
 /**
+ * Validates that an image/media URL stored on score records, social thumbnails, or avatars
+ * cannot execute scripts (javascript:, data:) or point to private/internal/metadata hosts.
+ */
+export function isSafeMediaOrImageUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  if (!trimmed || trimmed.length > 512) return false;
+  if (/[\s<>"'`]/.test(trimmed)) return false;
+
+  if (/^\/api\/v1\/media\/\d{4}\/\d{2}\/[a-zA-Z0-9_-]{8,64}\.(?:jpg|jpeg|png|webp|pdf)$/i.test(trimmed)) {
+    return true;
+  }
+  if (/^\/assets\/[a-zA-Z0-9/_-]+\.(?:jpg|jpeg|png|webp|svg)$/i.test(trimmed)) {
+    return true;
+  }
+  if (/^https:\/\//i.test(trimmed)) {
+    return validateOutboundWebhookUrl(trimmed).ok;
+  }
+  return false;
+}
+
+/**
+ * Validates Origin header on state-changing HTTP mutations (CSRF / Cross-Origin protection)
+ * consistently across both Express and Cloudflare Worker runtimes.
+ */
+export function isAllowedMutationOrigin(originHeader: string | null | undefined, requestHost: string): boolean {
+  if (!originHeader) return true;
+  try {
+    const originUrl = new URL(originHeader);
+    if (originUrl.protocol !== 'https:' && originUrl.protocol !== 'http:') return false;
+    const originHost = originUrl.hostname.toLowerCase();
+    const reqHostNorm = String(requestHost || '').toLowerCase();
+    return (
+      originUrl.host.toLowerCase() === reqHostNorm ||
+      originHost === 'daythemnhantri.com' ||
+      originHost === 'www.daythemnhantri.com' ||
+      originHost.endsWith('.workers.dev') ||
+      originHost.endsWith('.run.app') ||
+      originHost === 'localhost' ||
+      originHost === '127.0.0.1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Returns a clean, user-facing Vietnamese error message without exposing
  * internal stack traces, API keys, hostnames, or raw runtime diagnostics.
  */

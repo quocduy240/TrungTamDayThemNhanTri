@@ -44,6 +44,7 @@ import type {
   Student,
   StudentPedagogicalNote,
   Teacher,
+  TeacherAvatarMode,
   TeacherLeave,
   TeacherResourceContribution,
   TimetableChangeAck,
@@ -61,6 +62,8 @@ import {
   resolveHighestPrioritySpecialBlock,
   sanitizeHexColor,
 } from '../lib/timetableSpecialBlocks';
+import { resolveTeacherAvatarDisplay } from '../lib/teacherAvatarLibrary';
+import { TeacherAvatarEditor } from './TeacherAvatarEditor';
 import {
   buildTeacherScheduleShareText,
   diffTeacherProfileFields,
@@ -307,6 +310,9 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
     degree: '',
     experienceYears: 1,
     subjectsText: '',
+    avatarMode: undefined as TeacherAvatarMode | undefined,
+    avatarUrl: '',
+    avatarPresetId: '',
   });
 
   useEffect(() => {
@@ -319,6 +325,9 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
       degree: activeTeacher.degree || '',
       experienceYears: Number(activeTeacher.experienceYears || 0),
       subjectsText: (activeTeacher.subjects || []).join(', '),
+      avatarMode: activeTeacher.avatarMode,
+      avatarUrl: activeTeacher.avatarUrl || '',
+      avatarPresetId: activeTeacher.avatarPresetId || '',
     });
   }, [activeTeacher]);
 
@@ -336,6 +345,12 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
       degree: profileForm.degree.trim(),
       experienceYears: Number(profileForm.experienceYears) || 0,
       subjects: parsedSubjects,
+      avatarMode:
+        profileForm.avatarMode === 'CUSTOM' && !profileForm.avatarUrl
+          ? 'PRESET'
+          : profileForm.avatarMode,
+      avatarUrl: profileForm.avatarUrl || undefined,
+      avatarPresetId: profileForm.avatarPresetId || undefined,
     });
   }, [activeTeacher, profileForm]);
 
@@ -770,6 +785,12 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
           degree: profileForm.degree.trim(),
           experienceYears: Number(profileForm.experienceYears) || 0,
           subjects: parsedSubjects,
+          avatarMode:
+            profileForm.avatarMode === 'CUSTOM' && !profileForm.avatarUrl
+              ? 'PRESET'
+              : profileForm.avatarMode,
+          avatarUrl: profileForm.avatarUrl || '',
+          avatarPresetId: profileForm.avatarPresetId || '',
         }),
       });
       await onRefresh();
@@ -925,13 +946,30 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
   const isTutorReview = activeTeacher.teacherGroup === 'TUTOR_REVIEW';
   const bellEnabled = activeTeacher.scheduleAlertEnabled !== false;
   const soundEnabled = activeTeacher.scheduleAlertSound !== false;
+  const activeAvatar = resolveTeacherAvatarDisplay(activeTeacher);
 
   return (
     <div className="space-y-5">
       {/* Top Identity & Freshness Bar */}
       <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div className="min-w-0">
+          <div className="flex items-start gap-3.5 min-w-0">
+            {activeAvatar.visible && activeAvatar.src && (
+              <button
+                type="button"
+                onClick={() => setSubTab('profile')}
+                title="Chỉnh sửa ảnh đại diện 1:1 trong Hồ sơ cá nhân"
+                className="w-14 h-14 sm:w-16 sm:h-16 aspect-square rounded-2xl border border-slate-200 overflow-hidden bg-slate-50 shrink-0 cursor-pointer hover:border-blue-900 transition"
+              >
+                <img
+                  src={activeAvatar.src}
+                  alt={`Ảnh đại diện ${activeTeacher.name}`}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              </button>
+            )}
+            <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
               <span className="font-semibold text-blue-900">
                 {isTutorReview ? 'Không gian Giáo viên Trả bài' : 'Không gian Giáo viên Bộ môn'}
@@ -966,6 +1004,7 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
                 </>
               )}
             </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1621,9 +1660,30 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
                 Tự chuẩn hóa thông tin cá nhân giáo viên
               </h3>
               <p className="text-xs text-slate-600 mt-0.5">
-                Nếu phát hiện Quản trị viên nhập sai họ tên, số điện thoại Zalo, email hay học vị, thầy cô có thể chỉnh trực tiếp tại đây. Hệ thống áp dụng ngay và gửi bảng đối chiếu <strong>Cũ → Mới</strong> vào nhật ký kiểm soát cho Admin.
+                Nếu phát hiện Quản trị viên nhập sai họ tên, số điện thoại Zalo, email hay học vị, hoặc muốn cập nhật ảnh đại diện 1:1 ngoài trang chủ, thầy cô có thể chỉnh trực tiếp tại đây. Hệ thống áp dụng ngay và gửi bảng đối chiếu <strong>Cũ → Mới</strong> vào nhật ký kiểm soát cho Admin.
               </p>
             </div>
+
+            <TeacherAvatarEditor
+              teacherHint={{
+                id: activeTeacher.id,
+                name: profileForm.name || activeTeacher.name,
+                shortName: profileForm.shortName || activeTeacher.shortName,
+              }}
+              value={{
+                avatarMode: profileForm.avatarMode,
+                avatarUrl: profileForm.avatarUrl,
+                avatarPresetId: profileForm.avatarPresetId,
+              }}
+              onChange={(next) =>
+                setProfileForm((p) => ({
+                  ...p,
+                  avatarMode: next.avatarMode,
+                  avatarUrl: next.avatarUrl || '',
+                  avatarPresetId: next.avatarPresetId || '',
+                }))
+              }
+            />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <label className="block">

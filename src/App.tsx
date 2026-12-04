@@ -429,6 +429,30 @@ export default function App() {
     try {
       const data = await apiRequest<WorkspacePayload>('/api/v1/workspace');
       setWorkspace(data);
+      setBootstrap((prev) => {
+        if (!prev || !Array.isArray(data.teachers)) return prev;
+        const freshById = new Map(data.teachers.map((t) => [t.id, t]));
+        return {
+          ...prev,
+          teachers: prev.teachers.map((pubT) => {
+            const fresh = freshById.get(pubT.id);
+            if (!fresh) return pubT;
+            return {
+              ...pubT,
+              name: fresh.name,
+              shortName: fresh.shortName,
+              degree: fresh.degree,
+              experienceYears: fresh.experienceYears,
+              subjects: fresh.subjects,
+              roomDefault: fresh.roomDefault,
+              status: fresh.status,
+              avatarUrl: fresh.avatarUrl,
+              avatarMode: fresh.avatarMode,
+              avatarPresetId: fresh.avatarPresetId,
+            };
+          }),
+        };
+      });
     } catch {
       // ignore if session expired
     }

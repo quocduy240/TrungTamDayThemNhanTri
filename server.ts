@@ -43,10 +43,7 @@ import {
   executeClassClosingSession,
   type ClassClosingPayload,
 } from './src/lib/smartAutomationEngine.ts';
-import {
-  analyzeDocumentWithGeminiVision,
-  extractBase64AndMime,
-} from './src/lib/serverGeminiVision.ts';
+
 import {
   buildPersonalIcsCalendar,
   buildStudent360Timeline,
@@ -58,6 +55,7 @@ import {
   createCalendarSubscriptionToken,
   verifyCalendarSubscriptionToken,
 } from './src/lib/calendarToken.ts';
+import { applyTeacherAvatarPatch } from './src/lib/teacherAvatarLibrary.ts';
 import type {
   ClassExamAssignment,
   NationalExam,
@@ -68,6 +66,7 @@ import {
   ADMIN_EMAIL,
   DEMO_ACCOUNTS,
   extractAuth,
+  getServerSessionSecret,
   hashPassword,
   isBootstrappedAdminEmail,
   requireAuth,
@@ -81,8 +80,6 @@ import {
   type AuthedRequest,
 } from './server/auth.ts';
 import {
-  analyzeTestPaperImage,
-  askNhanTriAdvisor,
   extractClassBulkScoresToCsv,
   extractStudentExamPaperToCsv,
   extractStudentsFromRosterImage,
@@ -101,6 +98,8 @@ import {
   sanitizeSubjectCatalog,
 } from './src/lib/subjectCatalog.ts';
 import {
+  isAllowedMutationOrigin,
+  isSafeMediaOrImageUrl,
   safePublicErrorMessage,
   sanitizeJsonPayload,
   SlidingWindowRateLimiter,
@@ -331,7 +330,22 @@ app.use((req, res, next) => {
   next();
 });
 app.use(express.json({ limit: '12mb' }));
-app.use((req, _res, next) => {
+app.use((req, res, next) => {
+  const method = req.method.toUpperCase();
+  const isMutation = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
+  if (
+    isMutation &&
+    req.path.startsWith('/api/') &&
+    req.path !== '/api/v1/webhooks/bank-transfer' &&
+    req.path !== '/api/v1/payments/bank-webhook'
+  ) {
+    const originHeader = req.get('origin');
+    const requestHost = req.get('host') || '';
+    if (!isAllowedMutationOrigin(originHeader, requestHost)) {
+      res.status(403).json({ error: 'Yêu cầu thay đổi dữ liệu không đến từ tên miền hợp lệ.' });
+      return;
+    }
+  }
   if (req.body && typeof req.body === 'object') {
     req.body = sanitizeJsonPayload(req.body);
   }
@@ -540,6 +554,9 @@ app.get('/api/v1/bootstrap', (_req, res) => {
       experienceYears: t.experienceYears,
       roomDefault: t.roomDefault,
       status: t.status,
+      avatarUrl: t.avatarUrl,
+      avatarMode: t.avatarMode,
+      avatarPresetId: t.avatarPresetId,
       phone: '',
     }));
   const visibleActiveStudentsCount = db.students.filter(
@@ -1014,6 +1031,11 @@ app.post('/api/v1/auth/admin-claim', (req, res) => {
 });
 
 app.post('/api/v1/auth/firebase-bridge', async (req, res) => {
+  const clientIp = req.ip || 'local';
+  if (isRateLimited(clientIp, 'firebase-bridge', 15, 5 * 60_000)) {
+    res.status(429).json({ error: 'Bạn đã gửi quá nhiều yêu cầu xác thực Gmail. Vui lòng thử lại sau vài phút.' });
+    return;
+  }
   const idToken = typeof req.body?.idToken === 'string' ? req.body.idToken : '';
   const verified = await verifyFirebaseIdToken(idToken);
   if (!verified || !verified.emailVerified) {
@@ -2240,6 +2262,7 @@ app.post('/api/v1/teachers', requireAuth(['MANAGER']), (req: AuthedRequest, res)
     availability: Array.isArray(b.availability) && b.availability.length > 0 ? b.availability.map(String) : [...ALL_SHIFT_KEYS],
   };
   applyTeacherCapabilityPatch(teacher, b, db);
+  applyTeacherAvatarPatch(teacher, b);
   db.teachers.push(teacher);
   if (group === 'SUBJECT') {
     db.subjectCatalog = sanitizeSubjectCatalog(db.subjectCatalog, teacher.subjects);
@@ -2310,6 +2333,7 @@ app.patch('/api/v1/teachers/:id', requireAuth(['MANAGER']), (req: AuthedRequest,
     teacher.availability = b.availability.map(String).filter((k: string) => ALL_SHIFT_KEYS.includes(k));
   }
   applyTeacherCapabilityPatch(teacher, b, db);
+  applyTeacherAvatarPatch(teacher, b);
   if (teacher.teacherGroup === 'SUBJECT') {
     db.subjectCatalog = sanitizeSubjectCatalog(db.subjectCatalog, teacher.subjects);
   }
@@ -2349,6 +2373,9 @@ app.patch('/api/v1/teachers/me/profile', requireAuth(['TEACHER', 'MANAGER']), (r
     degree: teacher.degree,
     experienceYears: teacher.experienceYears,
     subjects: [...(teacher.subjects || [])],
+    avatarMode: teacher.avatarMode,
+    avatarUrl: teacher.avatarUrl,
+    avatarPresetId: teacher.avatarPresetId,
   };
 
   // Whitelisted personal fields only (blocks role, status, teacherGroup, roomDefault escalation)
@@ -2378,6 +2405,7 @@ app.patch('/api/v1/teachers/me/profile', requireAuth(['TEACHER', 'MANAGER']), (r
     const cleaned = arr.map((s: unknown) => String(s || '').trim().slice(0, 80)).filter(Boolean).slice(0, 10);
     if (cleaned.length > 0) teacher.subjects = cleaned;
   }
+  applyTeacherAvatarPatch(teacher, b);
 
   const diffs = diffTeacherProfileFields(before, teacher);
   const nowIso = new Date().toISOString();
@@ -3545,18 +3573,22 @@ app.post('/api/v1/scores', requireAuth(), (req: AuthedRequest, res) => {
     studentId: student.id,
     studentName: student.fullName,
     centerClass: student.centerClass,
-    subject: String(b.subject || 'Toán').trim(),
-    examType: b.examType || '15_PHUT',
+    subject: String(b.subject || 'Toán').trim().slice(0, 80) || 'Toán',
+    examType: normalizeExamType(b.examType) as ScoreRecord['examType'],
     score: Math.round(numericScore * 100) / 100,
     maxScore: 10,
-    date: String(b.date || todayIso()),
-    school: String(b.school || student.school),
+    date: String(b.date || todayIso()).slice(0, 10),
+    school: String(b.school || student.school).trim().slice(0, 120),
     source: isStaff ? (b.source || 'TEACHER') : (b.source === 'AI_SCAN' ? 'AI_SCAN' : 'SELF_ENTRY'),
     verified: isStaff,
-    aiSummary: b.aiSummary ? String(b.aiSummary) : undefined,
-    strengths: Array.isArray(b.strengths) ? b.strengths.map(String) : undefined,
-    improvements: Array.isArray(b.improvements) ? b.improvements.map(String) : undefined,
-    imageUrl: b.imageUrl ? String(b.imageUrl) : undefined,
+    aiSummary: b.aiSummary ? String(b.aiSummary).trim().slice(0, 400) : undefined,
+    strengths: Array.isArray(b.strengths)
+      ? b.strengths.map((x: unknown) => String(x).trim().slice(0, 140)).filter(Boolean).slice(0, 6)
+      : undefined,
+    improvements: Array.isArray(b.improvements)
+      ? b.improvements.map((x: unknown) => String(x).trim().slice(0, 140)).filter(Boolean).slice(0, 6)
+      : undefined,
+    imageUrl: isSafeMediaOrImageUrl(b.imageUrl) ? b.imageUrl.trim() : undefined,
   };
 
   db.scores.unshift(record);
@@ -4712,7 +4744,7 @@ app.post('/api/v1/social/posts/:id/view', (req, res) => {
 });
 
 // ============================================================
-// SERVER-SIDE GEMINI AI ROUTES (VISION OCR + 24/7 ADVISOR)
+// 100% DETERMINISTIC DOCUMENT PARSERS & RULE-BASED ADVISOR (ZERO-LLM)
 // ============================================================
 
 app.post('/api/v1/ai/analyze-test', requireAuth(), async (req, res) => {
@@ -4722,67 +4754,53 @@ app.post('/api/v1/ai/analyze-test', requireAuth(), async (req, res) => {
     return;
   }
   try {
-    const db = loadDb();
-    const ocrText = typeof req.body?.ocrText === 'string' ? req.body.ocrText.trim() : '';
-    const useOptAi = Boolean(
-      req.body?.useOptionalAi &&
-        db.siteConfigOverrides?.enableOptionalAiBoost &&
-        process.env.GEMINI_API_KEY &&
-        process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY',
-    );
-    if (ocrText || !useOptAi) {
-      const parsed = parseScorePaperDeterministic(ocrText);
-      res.json({
-        analysis: {
-          studentName: parsed.studentNameHint || 'Học sinh',
-          subject: parsed.subject,
-          examType: parsed.examType,
-          score: parsed.score ?? 8,
-          maxScore: parsed.maxScore,
-          summary: parsed.verificationHint,
-          strengths: ['Đã trích xuất chuẩn xác bằng bộ phân tích thuần code'],
-          improvements: parsed.weakTopics.length > 0 ? parsed.weakTopics : ['Đối chiếu trực tiếp ảnh minh chứng'],
-        },
-        engine: 'DETERMINISTIC_OCR_PARSER',
-      });
-      return;
-    }
-
-    let base64Data = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64 : '';
-    let mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType : 'image/jpeg';
-
-    if (!base64Data && typeof req.body?.sampleFilename === 'string') {
+    const ocrText = typeof req.body?.ocrText === 'string'
+      ? req.body.ocrText.trim()
+      : typeof req.body?.rawText === 'string'
+        ? req.body.rawText.trim()
+        : '';
+    if (!ocrText && typeof req.body?.sampleFilename === 'string') {
       const sample = readSafeSampleImage(req.body.sampleFilename);
       if (!sample) {
         res.status(400).json({ error: 'Ảnh mẫu không hợp lệ.' });
         return;
       }
-      base64Data = sample.base64;
-      mimeType = sample.mimeType;
     }
-
-    if (!base64Data) {
-      res.status(400).json({ error: 'Vui lòng tải lên ảnh bài kiểm tra hoặc gửi văn bản OCR.' });
-      return;
-    }
-
-    const cleanedBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
-    const analysis = await analyzeTestPaperImage(cleanedBase64, mimeType);
-    res.json({ analysis, engine: 'OPTIONAL_AI_VISION_BOOST' });
+    const parsed = parseScorePaperDeterministic(ocrText);
+    res.json({
+      analysis: {
+        studentName: parsed.studentNameHint || 'Học sinh',
+        schoolClass: '',
+        school: '',
+        subject: parsed.subject,
+        examType: parsed.examType,
+        score: parsed.score ?? 8,
+        maxScore: parsed.maxScore,
+        summary: parsed.verificationHint,
+        strengths: ['Đã trích xuất chuẩn xác bằng bộ phân tích thuần code (0-LLM)'],
+        improvements: parsed.weakTopics.length > 0 ? parsed.weakTopics : ['Đối chiếu trực tiếp ảnh minh chứng'],
+      },
+      engine: 'DETERMINISTIC_OCR_PARSER',
+    });
   } catch (err: unknown) {
-    res.status(500).json({ error: safePublicErrorMessage(err, 'Lỗi phân tích ảnh bài kiểm tra.') });
+    res.status(500).json({ error: safePublicErrorMessage(err, 'Lỗi phân tích bài kiểm tra.') });
   }
 });
 
 app.post('/api/v1/ai/import-students-image', requireAuth(['MANAGER', 'TEACHER']), async (req, res) => {
   const clientIp = req.ip || 'local';
   if (isRateLimited(clientIp, 'ai-import-students', 20, 5 * 60_000)) {
-    res.status(429).json({ error: 'Thao tác nhận dạng ảnh danh sách quá nhanh. Vui lòng thử lại sau vài phút.' });
+    res.status(429).json({ error: 'Thao tác nhận dạng danh sách quá nhanh. Vui lòng thử lại sau vài phút.' });
     return;
   }
   try {
     let base64Data = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64 : '';
     let mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType : 'image/jpeg';
+    const rawText = typeof req.body?.ocrText === 'string'
+      ? req.body.ocrText
+      : typeof req.body?.rawText === 'string'
+        ? req.body.rawText
+        : '';
 
     if (!base64Data && typeof req.body?.sampleFilename === 'string') {
       const sample = readSafeSampleImage(req.body.sampleFilename);
@@ -4794,16 +4812,16 @@ app.post('/api/v1/ai/import-students-image', requireAuth(['MANAGER', 'TEACHER'])
       mimeType = sample.mimeType;
     }
 
-    if (!base64Data) {
-      res.status(400).json({ error: 'Vui lòng tải ảnh danh sách học sinh.' });
+    if (!base64Data && !rawText.trim()) {
+      res.status(400).json({ error: 'Vui lòng tải ảnh danh sách hoặc dán dữ liệu CSV/OCR học sinh.' });
       return;
     }
 
     const cleanedBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
-    const rows = await extractStudentsFromRosterImage(cleanedBase64, mimeType);
-    res.json({ rows });
+    const rows = await extractStudentsFromRosterImage(cleanedBase64, mimeType, rawText);
+    res.json({ rows, engine: 'DETERMINISTIC_ROSTER_PARSER' });
   } catch (err: unknown) {
-    res.status(500).json({ error: safePublicErrorMessage(err, 'Lỗi nhận dạng danh sách học sinh từ ảnh.') });
+    res.status(500).json({ error: safePublicErrorMessage(err, 'Lỗi nhận dạng danh sách học sinh.') });
   }
 });
 
@@ -4815,37 +4833,12 @@ app.post('/api/v1/ai/consult', async (req, res) => {
   }
   try {
     const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
-    const language = req.body?.language === 'en' ? 'en' : 'vi';
     if (!question || question.length > 800) {
       res.status(400).json({ error: 'Vui lòng nhập câu hỏi cần tư vấn (tối đa 800 ký tự).' });
       return;
     }
     const db = loadDb();
     const det = runDeterministicAdvisor(db, question);
-
-    if (
-      req.body?.useOptionalAi &&
-      db.siteConfigOverrides?.enableOptionalAiBoost &&
-      process.env.GEMINI_API_KEY &&
-      process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
-    ) {
-      try {
-        const answer = await askNhanTriAdvisor(question, det.reply, language);
-        if (answer && answer.trim()) {
-          res.json({
-            answer: answer.trim(),
-            intent: det.intent,
-            matchedFacts: det.matchedFacts,
-            engine: 'OPTIONAL_AI_ADVISOR_BOOST',
-            latencyMs: det.latencyMs,
-          });
-          return;
-        }
-      } catch {
-        // Always serve exact deterministic response
-      }
-    }
-
     res.json({
       answer: det.reply,
       intent: det.intent,
@@ -4859,7 +4852,7 @@ app.post('/api/v1/ai/consult', async (req, res) => {
 });
 
 // ============================================================
-// UNIVERSAL MULTIMODAL AI EXTRACTION + BULK UPSERT + DYNAMIC QR
+// UNIVERSAL DETERMINISTIC TABULAR EXTRACTION + BULK UPSERT + DYNAMIC QR
 // ============================================================
 
 app.post('/api/v1/ai/smart-extract', requireAuth(['MANAGER', 'TEACHER']), async (req, res) => {
@@ -4877,9 +4870,13 @@ app.post('/api/v1/ai/smart-extract', requireAuth(['MANAGER', 'TEACHER']), async 
     }
     const fileBase64 = typeof b.fileBase64 === 'string' ? b.fileBase64 : undefined;
     const mimeType = typeof b.mimeType === 'string' ? b.mimeType : undefined;
-    const rawText = typeof b.rawText === 'string' ? b.rawText : undefined;
+    const rawText = typeof b.rawText === 'string'
+      ? b.rawText
+      : typeof b.ocrText === 'string'
+        ? b.ocrText
+        : undefined;
     if (!fileBase64 && (!rawText || !rawText.trim())) {
-      res.status(400).json({ error: 'Vui lòng cung cấp ảnh, PDF, file Word hoặc bảng dữ liệu để AI phân tích.' });
+      res.status(400).json({ error: 'Vui lòng cung cấp tệp hoặc bảng dữ liệu CSV/OCR để trích xuất tự động.' });
       return;
     }
 
@@ -4895,9 +4892,9 @@ app.post('/api/v1/ai/smart-extract', requireAuth(['MANAGER', 'TEACHER']), async 
         classes: Array.from(new Set(db.timetable.map((s) => s.centerClass))),
       },
     });
-    res.json({ rows, count: rows.length });
+    res.json({ rows, count: rows.length, engine: 'DETERMINISTIC_TABULAR_PARSER' });
   } catch (err: unknown) {
-    res.status(500).json({ error: safePublicErrorMessage(err, 'Lỗi AI trích xuất tài liệu đa phương thức.') });
+    res.status(500).json({ error: safePublicErrorMessage(err, 'Lỗi trích xuất dữ liệu tự động.') });
   }
 });
 
@@ -5156,7 +5153,8 @@ app.get('/api/v1/media/:year/:month/:file', (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   if (found.mimeType === 'application/pdf') {
-    res.setHeader('Content-Disposition', `inline; filename="${req.params.file}"`);
+    const safeFile = path.basename(String(req.params.file || '')).replace(/[^a-zA-Z0-9._-]/g, '');
+    res.setHeader('Content-Disposition', `inline; filename="${safeFile || 'document.pdf'}"`);
   }
   res.send(found.buffer);
 });
@@ -6093,6 +6091,11 @@ app.patch('/api/v1/reports/:id', requireAuth(['TEACHER']), (req: AuthedRequest, 
 });
 
 app.get('/api/v1/public/report/:shareToken', (req, res) => {
+  const clientIp = req.ip || 'local';
+  if (isRateLimited(clientIp, 'public-report', 30, 60_000)) {
+    res.status(429).json({ error: 'Bạn truy cập Sổ Liên Lạc quá nhanh. Vui lòng thử lại sau ít giây.' });
+    return;
+  }
   const token = String(req.params.shareToken || '').trim();
   if (!/^ntr_[a-zA-Z0-9]{8,40}$/.test(token)) {
     res.status(400).json({ error: 'Mã liên kết Sổ Liên Lạc không hợp lệ.' });
@@ -6191,8 +6194,10 @@ app.patch('/api/v1/homework/:id/submission', requireAuth(), (req: AuthedRequest,
     sub = { studentId: st.id, studentName: st.fullName, studentCode: st.code, status: 'NOT_STARTED' };
     hw.submissions.push(sub);
   }
-  const validStatuses = ['NOT_STARTED', 'SUBMITTED', 'NEEDS_REVIEW', 'COMPLETED'];
-  if (typeof b.status === 'string' && validStatuses.includes(b.status)) {
+  const staffStatuses = ['NOT_STARTED', 'SUBMITTED', 'NEEDS_REVIEW', 'COMPLETED'];
+  const studentStatuses = ['NOT_STARTED', 'SUBMITTED'];
+  const allowedStatuses = isStaff ? staffStatuses : studentStatuses;
+  if (typeof b.status === 'string' && allowedStatuses.includes(b.status)) {
     sub.status = b.status as typeof sub.status;
   } else if (!isStaff) {
     sub.status = 'SUBMITTED';
@@ -6293,6 +6298,11 @@ app.post('/api/v1/webhooks/bank-transfer', (req, res) => {
 });
 
 app.get('/api/v1/public/receipt/:verifyToken', (req, res) => {
+  const clientIp = req.ip || 'local';
+  if (isRateLimited(clientIp, 'public-receipt', 30, 60_000)) {
+    res.status(429).json({ error: 'Bạn tra cứu biên lai quá nhanh. Vui lòng thử lại sau ít giây.' });
+    return;
+  }
   const token = String(req.params.verifyToken || '').trim();
   if (!/^ntrc_[a-zA-Z0-9]{8,40}$/.test(token)) {
     res.status(400).json({ error: 'Mã xác thực biên lai không hợp lệ.' });
@@ -7335,9 +7345,13 @@ app.post('/api/v1/community/posts', requireAuth(['MANAGER', 'TEACHER']), (req: A
 });
 
 app.post('/api/v1/community/posts/:id/like', extractAuth, (req: AuthedRequest, res) => {
+  const clientIp = req.ip || req.socket?.remoteAddress || 'anon';
+  if (isRateLimited(clientIp, 'community-like', 30, 60_000)) {
+    res.status(429).json({ error: 'Thao tác thả tim quá nhanh. Vui lòng thử lại sau ít giây.' });
+    return;
+  }
   const db = loadDb();
   const user = req.user;
-  const clientIp = req.ip || req.socket?.remoteAddress || 'anon';
   const actorKey = user ? `u:${user.id}` : `ip:${clientIp}`;
   const result = likeCommunityPost(db, String(req.params.id), actorKey);
   if (result.error) {
@@ -7606,13 +7620,23 @@ app.post('/api/v1/scores/smart-entry', requireAuth(), async (req: AuthedRequest,
   );
   saveDb(db);
 
-  const runAiExtraction = async () => {
+  const runDeterministicExtraction = async () => {
     try {
+      const ocrText = typeof body.ocrText === 'string'
+        ? body.ocrText
+        : typeof body.rawText === 'string'
+          ? body.rawText
+          : undefined;
+      const manualScore = body.score !== undefined && Number.isFinite(Number(body.score))
+        ? Number(body.score)
+        : undefined;
       const extracted = await extractStudentExamPaperToCsv(imageBase64, mimeType, {
         expectedStudentName: student.fullName,
         expectedClass: student.centerClass,
         hintSubject: subjectHint,
         hintExamType: examTypeHint,
+        ocrText,
+        manualScore,
       });
       const latestDb = loadDb();
       const fin = finalizeExamArchiveJob(latestDb, pendingArchive.id, extracted, user);
@@ -7620,7 +7644,7 @@ app.post('/api/v1/scores/smart-entry', requireAuth(), async (req: AuthedRequest,
       return fin;
     } catch (err) {
       const latestDb = loadDb();
-      const message = safePublicErrorMessage(err, 'Không thể kết nối AI đọc bài kiểm tra.');
+      const message = safePublicErrorMessage(err, 'Không thể xử lý bài kiểm tra.');
       failExamArchiveJob(latestDb, pendingArchive.id, message);
       saveDb(latestDb);
       throw err;
@@ -7628,7 +7652,7 @@ app.post('/api/v1/scores/smart-entry', requireAuth(), async (req: AuthedRequest,
   };
 
   if (backgroundMode) {
-    void runAiExtraction().catch(() => {
+    void runDeterministicExtraction().catch(() => {
       // Failure state already recorded on archive record for client polling
     });
     res.status(202).json({
@@ -7640,7 +7664,7 @@ app.post('/api/v1/scores/smart-entry', requireAuth(), async (req: AuthedRequest,
   }
 
   try {
-    const fin = await runAiExtraction();
+    const fin = await runDeterministicExtraction();
     if (fin.error) {
       res.status(400).json({ error: fin.error });
       return;
@@ -7650,10 +7674,11 @@ app.post('/api/v1/scores/smart-entry', requireAuth(), async (req: AuthedRequest,
       score: fin.score,
       auditLog: fin.auditLog,
       mode: 'SYNC',
+      engine: 'DETERMINISTIC_OCR_PARSER',
     });
   } catch (err) {
     res.status(502).json({
-      error: safePublicErrorMessage(err, 'AI chưa thể phân tích ảnh bài kiểm tra lúc này. Vui lòng thử lại.'),
+      error: safePublicErrorMessage(err, 'Chưa thể phân tích bài kiểm tra lúc này. Vui lòng thử lại.'),
       archiveId: pendingArchive.id,
     });
   }
@@ -7714,11 +7739,17 @@ app.post('/api/v1/scores/bulk-photo-extract', requireAuth(['MANAGER', 'TEACHER']
   const roster = classStudents.map((s) => ({ code: s.code, fullName: s.fullName }));
 
   try {
+    const ocrText = typeof body.ocrText === 'string'
+      ? body.ocrText
+      : typeof body.rawText === 'string'
+        ? body.rawText
+        : undefined;
     const extracted = await extractClassBulkScoresToCsv(imageBase64, mimeType, {
       centerClass: centerClass || 'Toàn trung tâm',
       subject,
       examType,
       roster,
+      ocrText,
     });
     const matchedRows = extracted.rows.map((row) => {
       const match = fuzzyMatchStudentInClass(row.studentName, row.studentCode, classStudents);
@@ -7741,10 +7772,11 @@ app.post('/api/v1/scores/bulk-photo-extract', requireAuth(['MANAGER', 'TEACHER']
       imageHash: typeof body.imageHash === 'string' ? body.imageHash.trim().slice(0, 64) : undefined,
       originalKB: Number(body.originalKB) || undefined,
       compressedKB: Number(body.compressedKB) || undefined,
+      engine: 'DETERMINISTIC_BULK_SCORE_PARSER',
     });
   } catch (err) {
     res.status(502).json({
-      error: safePublicErrorMessage(err, 'AI chưa thể bóc tách bảng điểm lúc này. Vui lòng thử lại.'),
+      error: safePublicErrorMessage(err, 'Chưa thể bóc tách bảng điểm lúc này. Vui lòng thử lại.'),
     });
   }
 });
@@ -8192,7 +8224,7 @@ app.get('/api/v1/realtime/stream', (req, res) => {
 
 app.get('/api/v1/sync/calendar.ics', async (req, res) => {
   const token = String(req.query?.token || '');
-  const payload = await verifyCalendarSubscriptionToken(token, process.env.SESSION_SECRET);
+  const payload = await verifyCalendarSubscriptionToken(token, getServerSessionSecret());
   if (!payload) {
     res.status(401).type('text/plain; charset=utf-8').send('Calendar subscription link is invalid or expired.');
     return;
@@ -8232,12 +8264,16 @@ app.post(
   '/api/v1/vision/analyze',
   requireAuth(['ADMIN', 'MANAGER', 'TEACHER', 'PARENT', 'STUDENT']),
   async (req: AuthedRequest, res) => {
+    const clientIp = req.ip || 'local';
+    if (isRateLimited(clientIp, 'vision-analyze', 20, 5 * 60_000)) {
+      res.status(429).json({ error: 'Bạn đã gửi quá nhiều yêu cầu trích xuất tài liệu. Vui lòng thử lại sau vài phút.' });
+      return;
+    }
     const mode = req.body?.mode as VisionAnalysisMode;
     if (mode !== 'SCORE_PAPER' && mode !== 'EXAM_DIGITIZE' && mode !== 'SCHOOL_TIMETABLE') {
       res.status(400).json({ error: 'Chế độ trích xuất dữ liệu không hợp lệ.' });
       return;
     }
-    const db = loadDb();
     const rawImages = Array.isArray(req.body?.images) ? req.body.images.slice(0, 4) : [];
 
     // Offload proof photo into local media store (express parity with Cloudflare R2)
@@ -8267,31 +8303,6 @@ app.post(
               });
       res.json({ ok: true, ...analyzed, uploadedImageUrl, engine: 'DETERMINISTIC_CSV_PARSER' });
       return;
-    }
-
-    const canUseOptionalAi = Boolean(
-      req.body?.useOptionalAi &&
-        db.siteConfigOverrides?.enableOptionalAiBoost &&
-        process.env.GEMINI_API_KEY &&
-        process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY' &&
-        rawImages.length > 0,
-    );
-    if (canUseOptionalAi) {
-      try {
-        const normalizedImages = rawImages.map((img: { dataUrl?: string; base64?: string; mimeType?: string }) =>
-          extractBase64AndMime(img.dataUrl || img.base64 || '', img.mimeType || 'image/jpeg'),
-        );
-        const analyzed = await analyzeDocumentWithGeminiVision({
-          apiKey: process.env.GEMINI_API_KEY,
-          mode,
-          images: normalizedImages,
-          contextHint: req.body?.contextHint ? String(req.body.contextHint).slice(0, 240) : undefined,
-        });
-        res.json({ ok: true, ...analyzed, uploadedImageUrl, engine: 'OPTIONAL_AI_VISION_BOOST' });
-        return;
-      } catch {
-        // Fall through cleanly to deterministic OCR/text parser
-      }
     }
 
     const textInput = String(req.body?.ocrText || req.body?.rawText || '').trim();
@@ -8349,7 +8360,9 @@ app.post(
         kind: e.kind === 'EXAM' ? 'EXAM' : 'CLASS',
         examDate: e.examDate ? String(e.examDate).slice(0, 10) : undefined,
         note: e.note ? String(e.note).trim().slice(0, 200) : undefined,
-        sourcePhotoUrl: req.body?.sourcePhotoUrl ? String(req.body.sourcePhotoUrl).slice(0, 500) : undefined,
+        sourcePhotoUrl: isSafeMediaOrImageUrl(req.body?.sourcePhotoUrl)
+          ? String(req.body.sourcePhotoUrl).trim()
+          : undefined,
         createdAt: nowIso,
       }),
     );
@@ -8715,7 +8728,7 @@ app.get(
         linkedStudentIds,
         linkedTeacherId: user.linkedTeacherId,
       },
-      process.env.SESSION_SECRET,
+      getServerSessionSecret(),
     );
     const origin = `${req.protocol}://${req.get('host')}`;
     const icsUrl = `${origin}/api/v1/sync/calendar.ics?token=${encodeURIComponent(token)}`;

@@ -1,4 +1,3 @@
-import { GoogleGenAI, Type } from '@google/genai';
 import {
   parseScorePaperDeterministic,
   runDeterministicAdvisor,
@@ -33,6 +32,7 @@ import {
   sanitizeSubjectCatalog,
 } from '../src/lib/subjectCatalog.ts';
 import {
+  isSafeMediaOrImageUrl,
   safePublicErrorMessage,
   sanitizeJsonPayload,
   SlidingWindowRateLimiter,
@@ -59,6 +59,7 @@ import {
   computeQuickClassSnapshot,
   getVietnamClock,
 } from '../src/lib/quickClassEngine.ts';
+import { applyTeacherAvatarPatch } from '../src/lib/teacherAvatarLibrary.ts';
 import {
   DEFAULT_FALLBACK_THUMBNAIL,
   fetchSocialUrlMetadata,
@@ -74,9 +75,8 @@ import {
 import {
   extractClassBulkScoresToCsv,
   extractStudentExamPaperToCsv,
-  parseGeminiJsonSafely,
+  extractStudentsFromRosterImage,
   smartExtractWithGemini,
-  validateAiMediaPayload,
 } from '../server/gemini.ts';
 import { sanitizeSchoolCatalog } from '../src/lib/schoolCatalog.ts';
 import { fuzzyMatchStudentInClass, normalizeExamType } from '../src/lib/scoreSmartEngine.ts';
@@ -510,23 +510,8 @@ function sanitizeEmailList(raw: unknown): string[] {
 // Storage (D1 + KV) and Web Crypto HMAC/PBKDF2 helpers are modularized in ./lib/storage.ts & ./lib/security.ts
 
 // ============================================================
-// GEMINI AI HELPERS (CLOUDFLARE EDGE COMPATIBLE)
+// DETERMINISTIC EDGE HELPERS (ZERO-LLM · CLOUDFLARE EDGE COMPATIBLE)
 // ============================================================
-
-function getGeminiClient(env: WorkerEnv): GoogleGenAI {
-  const apiKey = env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    throw new Error('GEMINI_API_KEY chưa được cấu hình trong Cloudflare Secrets.');
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -669,6 +654,9 @@ export async function handleApiRequest(
         experienceYears: t.experienceYears,
         roomDefault: t.roomDefault,
         status: t.status,
+        avatarUrl: t.avatarUrl,
+        avatarMode: t.avatarMode,
+        avatarPresetId: t.avatarPresetId,
         phone: '',
       }));
     const visibleActiveStudentsCount = (db.students || []).filter(
@@ -1134,6 +1122,9 @@ export async function handleApiRequest(
   }
 
   if (method === 'POST' && pathname === '/api/v1/auth/firebase-bridge') {
+    if (isWorkerRateLimited(request, 'firebase-bridge', 15, 5 * 60_000)) {
+      return json({ error: 'Bạn đã gửi quá nhiều yêu cầu xác thực Gmail. Vui lòng thử lại sau vài phút.' }, 429);
+    }
     const body = await readJson<{
       idToken?: string;
       requestedRole?: string;
@@ -2395,6 +2386,7 @@ export async function handleApiRequest(
       availability: Array.isArray(b.availability) && b.availability.length > 0 ? b.availability.map(String) : [...ALL_SHIFT_KEYS],
     };
     applyTeacherCapabilityPatch(teacher, b, db);
+    applyTeacherAvatarPatch(teacher, b);
     db.teachers.push(teacher);
     if (group === 'SUBJECT') {
       db.subjectCatalog = sanitizeSubjectCatalog(db.subjectCatalog, teacher.subjects);
@@ -2475,6 +2467,9 @@ export async function handleApiRequest(
       degree: teacher.degree,
       experienceYears: teacher.experienceYears,
       subjects: [...(teacher.subjects || [])],
+      avatarMode: teacher.avatarMode,
+      avatarUrl: teacher.avatarUrl,
+      avatarPresetId: teacher.avatarPresetId,
     };
 
     if (typeof b.name === 'string' && b.name.trim().length >= 2) teacher.name = b.name.trim().slice(0, 120);
@@ -2497,6 +2492,7 @@ export async function handleApiRequest(
       const cleaned = arr.map((s) => String(s || '').trim().slice(0, 80)).filter(Boolean).slice(0, 10);
       if (cleaned.length > 0) teacher.subjects = cleaned;
     }
+    applyTeacherAvatarPatch(teacher, b);
 
     const diffs = diffTeacherProfileFields(before, teacher);
     teacher.profileUpdatedAt = new Date().toISOString();
@@ -2633,6 +2629,7 @@ export async function handleApiRequest(
       teacher.availability = b.availability.map(String).filter((k) => ALL_SHIFT_KEYS.includes(k));
     }
     applyTeacherCapabilityPatch(teacher, b, db);
+    applyTeacherAvatarPatch(teacher, b);
     if (teacher.teacherGroup === 'SUBJECT' && Array.isArray(teacher.subjects) && teacher.subjects.length > 0) {
       db.subjectCatalog = sanitizeSubjectCatalog(db.subjectCatalog, teacher.subjects);
     }
@@ -3483,20 +3480,24 @@ export async function handleApiRequest(
       studentId: student.id,
       studentName: student.fullName,
       centerClass: student.centerClass,
-      subject: String(b.subject || 'Toán').trim(),
-      examType: (b.examType as ScoreRecord['examType']) || '15_PHUT',
+      subject: String(b.subject || 'Toán').trim().slice(0, 80) || 'Toán',
+      examType: normalizeExamType(b.examType) as ScoreRecord['examType'],
       score: Math.round(numericScore * 100) / 100,
       maxScore: 10,
-      date: String(b.date || todayIso()),
-      school: String(b.school || student.school),
+      date: String(b.date || todayIso()).slice(0, 10),
+      school: String(b.school || student.school).trim().slice(0, 120),
       source: isStaff
         ? ((b.source as ScoreRecord['source']) || 'TEACHER')
         : (b.source === 'AI_SCAN' ? 'AI_SCAN' : 'SELF_ENTRY'),
       verified: isStaff,
-      aiSummary: b.aiSummary ? String(b.aiSummary) : undefined,
-      strengths: Array.isArray(b.strengths) ? b.strengths.map(String) : undefined,
-      improvements: Array.isArray(b.improvements) ? b.improvements.map(String) : undefined,
-      imageUrl: b.imageUrl ? String(b.imageUrl) : undefined,
+      aiSummary: b.aiSummary ? String(b.aiSummary).trim().slice(0, 400) : undefined,
+      strengths: Array.isArray(b.strengths)
+        ? b.strengths.map((x) => String(x).trim().slice(0, 140)).filter(Boolean).slice(0, 6)
+        : undefined,
+      improvements: Array.isArray(b.improvements)
+        ? b.improvements.map((x) => String(x).trim().slice(0, 140)).filter(Boolean).slice(0, 6)
+        : undefined,
+      imageUrl: isSafeMediaOrImageUrl(b.imageUrl) ? b.imageUrl.trim() : undefined,
     };
     db.scores.unshift(record);
     db.notifications.unshift({
@@ -4399,7 +4400,7 @@ export async function handleApiRequest(
     return json({ ok: true, posts: db.socialPosts });
   }
 
-  // 11. DETERMINISTIC-FIRST ADVISOR & DOCUMENT PARSERS (OPTIONAL AI ADAPTER)
+  // 11. 100% DETERMINISTIC ADVISOR & DOCUMENT PARSERS (ZERO-LLM)
   if (method === 'POST' && pathname === '/api/v1/ai/analyze-test') {
     const denied = requireRole();
     if (denied) return denied;
@@ -4409,80 +4410,36 @@ export async function handleApiRequest(
     try {
       const b = await readJson<{
         ocrText?: string;
+        rawText?: string;
         imageBase64?: string;
         mimeType?: string;
         sampleFilename?: string;
-        useOptionalAi?: boolean;
       }>();
-      const db = await loadState(env);
-      const ocrText = typeof b.ocrText === 'string' ? b.ocrText.trim() : '';
-      const useOptAi = Boolean(
-        b.useOptionalAi &&
-          db.siteConfigOverrides?.enableOptionalAiBoost &&
-          env.GEMINI_API_KEY &&
-          env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY',
-      );
-      if (ocrText || !useOptAi) {
-        const parsed = parseScorePaperDeterministic(ocrText);
-        return json({
-          analysis: {
-            studentName: parsed.studentNameHint || 'Học sinh',
-            subject: parsed.subject,
-            examType: parsed.examType,
-            score: parsed.score ?? 8,
-            maxScore: parsed.maxScore,
-            summary: parsed.verificationHint,
-            strengths: ['Đã trích xuất chuẩn xác bằng bộ phân tích thuần code'],
-            improvements: parsed.weakTopics.length > 0 ? parsed.weakTopics : ['Đối chiếu trực tiếp ảnh minh chứng R2'],
-          },
-          engine: 'DETERMINISTIC_OCR_PARSER',
-        });
-      }
-      let base64Data = typeof b.imageBase64 === 'string' ? b.imageBase64 : '';
-      let mimeType = typeof b.mimeType === 'string' ? b.mimeType : 'image/jpeg';
-      if (!base64Data && typeof b.sampleFilename === 'string') {
+      const ocrText = typeof b.ocrText === 'string'
+        ? b.ocrText.trim()
+        : typeof b.rawText === 'string'
+          ? b.rawText.trim()
+          : '';
+      if (!ocrText && typeof b.sampleFilename === 'string') {
         const sample = await loadSafeSampleBase64(request, env, b.sampleFilename);
         if (!sample) return json({ error: 'Ảnh mẫu không hợp lệ.' }, 400);
-        base64Data = sample.base64;
-        mimeType = sample.mimeType;
       }
-      if (!base64Data) return json({ error: 'Vui lòng tải ảnh bài kiểm tra hoặc dán nội dung OCR.' }, 400);
-      const media = validateAiMediaPayload(base64Data, mimeType);
-      const ai = getGeminiClient(env);
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: {
-          parts: [
-            { inlineData: { mimeType: media.mimeType, data: media.data } },
-            {
-              text:
-                'Bạn là trợ lý học vụ tại Trung Tâm Dạy Thêm Học Thêm Nhân Trí (Long Xuyên). ' +
-                'Đọc ảnh bài kiểm tra và trích xuất họ tên học sinh, lớp, trường, môn học, loại bài (15_PHUT, 1_TIET, GIUA_KY, CUOI_KY), điểm (thang 10), tóm tắt, điểm mạnh và lỗi sai cần khắc phục.',
-            },
-          ],
+      const parsed = parseScorePaperDeterministic(ocrText);
+      return json({
+        analysis: {
+          studentName: parsed.studentNameHint || 'Học sinh',
+          schoolClass: '',
+          school: '',
+          subject: parsed.subject,
+          examType: parsed.examType,
+          score: parsed.score ?? 8,
+          maxScore: parsed.maxScore,
+          summary: parsed.verificationHint,
+          strengths: ['Đã trích xuất chuẩn xác bằng bộ phân tích thuần code (0-LLM)'],
+          improvements: parsed.weakTopics.length > 0 ? parsed.weakTopics : ['Đối chiếu trực tiếp ảnh minh chứng R2'],
         },
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              studentName: { type: Type.STRING },
-              schoolClass: { type: Type.STRING },
-              school: { type: Type.STRING },
-              subject: { type: Type.STRING },
-              examType: { type: Type.STRING },
-              score: { type: Type.NUMBER },
-              maxScore: { type: Type.NUMBER },
-              summary: { type: Type.STRING },
-              strengths: { type: Type.ARRAY, items: { type: Type.STRING } },
-              improvements: { type: Type.ARRAY, items: { type: Type.STRING } },
-            },
-            required: ['studentName', 'subject', 'examType', 'score', 'maxScore', 'summary', 'strengths', 'improvements'],
-          },
-        },
+        engine: 'DETERMINISTIC_OCR_PARSER',
       });
-      const analysis = parseGeminiJsonSafely<Record<string, unknown>>(response.text, {});
-      return json({ analysis, engine: 'OPTIONAL_AI_VISION_BOOST' });
     } catch (err: unknown) {
       return json({ error: safePublicErrorMessage(err, 'Lỗi phân tích bài kiểm tra.') }, 500);
     }
@@ -4492,53 +4449,35 @@ export async function handleApiRequest(
     const denied = requireRole(['MANAGER', 'TEACHER']);
     if (denied) return denied;
     if (isWorkerRateLimited(request, 'ai-import-students', 20, 5 * 60_000)) {
-      return json({ error: 'Thao tác nhận dạng ảnh danh sách quá nhanh. Vui lòng thử lại sau vài phút.' }, 429);
+      return json({ error: 'Thao tác nhận dạng danh sách quá nhanh. Vui lòng thử lại sau vài phút.' }, 429);
     }
     try {
-      const b = await readJson<{ imageBase64?: string; mimeType?: string; sampleFilename?: string }>();
+      const b = await readJson<{
+        imageBase64?: string;
+        mimeType?: string;
+        sampleFilename?: string;
+        ocrText?: string;
+        rawText?: string;
+      }>();
       let base64Data = typeof b.imageBase64 === 'string' ? b.imageBase64 : '';
       let mimeType = typeof b.mimeType === 'string' ? b.mimeType : 'image/jpeg';
+      const rawText = typeof b.ocrText === 'string'
+        ? b.ocrText
+        : typeof b.rawText === 'string'
+          ? b.rawText
+          : '';
       if (!base64Data && typeof b.sampleFilename === 'string') {
         const sample = await loadSafeSampleBase64(request, env, b.sampleFilename);
         if (!sample) return json({ error: 'Ảnh danh sách mẫu không hợp lệ.' }, 400);
         base64Data = sample.base64;
         mimeType = sample.mimeType;
       }
-      if (!base64Data) return json({ error: 'Vui lòng tải ảnh danh sách học sinh.' }, 400);
-      const media = validateAiMediaPayload(base64Data, mimeType);
-      const ai = getGeminiClient(env);
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: {
-          parts: [
-            { inlineData: { mimeType: media.mimeType, data: media.data } },
-            {
-              text:
-                'Trích xuất danh sách học sinh từ ảnh bảng danh sách của Trung Tâm Dạy Thêm Nhân Trí gồm fullName, schoolClass, school, centerClass, parentPhone (ẩn 3 số giữa bằng ***), homeroomTeacher.',
-            },
-          ],
-        },
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                fullName: { type: Type.STRING },
-                schoolClass: { type: Type.STRING },
-                school: { type: Type.STRING },
-                centerClass: { type: Type.STRING },
-                parentPhone: { type: Type.STRING },
-                homeroomTeacher: { type: Type.STRING },
-              },
-              required: ['fullName', 'centerClass'],
-            },
-          },
-        },
-      });
-      const rows = parseGeminiJsonSafely<unknown[]>(response.text, []);
-      return json({ rows: Array.isArray(rows) ? rows.slice(0, 50) : [] });
+      if (!base64Data && !rawText.trim()) {
+        return json({ error: 'Vui lòng tải ảnh danh sách hoặc dán dữ liệu CSV/OCR học sinh.' }, 400);
+      }
+      const cleanedBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
+      const rows = await extractStudentsFromRosterImage(cleanedBase64, mimeType, rawText);
+      return json({ rows: Array.isArray(rows) ? rows.slice(0, 50) : [], engine: 'DETERMINISTIC_ROSTER_PARSER' });
     } catch (err: unknown) {
       return json({ error: safePublicErrorMessage(err, 'Lỗi nhận dạng danh sách học sinh.') }, 500);
     }
@@ -4549,45 +4488,13 @@ export async function handleApiRequest(
       return json({ error: 'Cố vấn Tự động đang nhận nhiều yêu cầu, vui lòng thử lại sau ít giây.' }, 429);
     }
     try {
-      const b = await readJson<{ question?: string; language?: string; useOptionalAi?: boolean }>();
+      const b = await readJson<{ question?: string; language?: string }>();
       const question = typeof b.question === 'string' ? b.question.trim() : '';
       if (!question || question.length > 800) {
         return json({ error: 'Vui lòng nhập câu hỏi cần tư vấn (tối đa 800 ký tự).' }, 400);
       }
       const db = await loadState(env);
       const det = runDeterministicAdvisor(db, question);
-
-      // Optional AI polish ONLY if Admin opted-in AND caller explicitly requested it
-      if (
-        b.useOptionalAi &&
-        db.siteConfigOverrides?.enableOptionalAiBoost &&
-        env.GEMINI_API_KEY &&
-        env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
-      ) {
-        try {
-          const ai = getGeminiClient(env);
-          const response = await ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: `Dữ liệu xác thực từ hệ thống:\n${det.reply}\n\nCâu hỏi phụ huynh: ${question}`,
-            config: {
-              systemInstruction:
-                'Bạn là Cố vấn Học vụ Trung Tâm Nhân Trí. Diễn đạt lại câu trả lời thật tự nhiên, ngắn gọn, giữ nguyên 100% số liệu học phí và lịch học đã cung cấp.',
-            },
-          });
-          if (response.text && response.text.trim()) {
-            return json({
-              answer: response.text.trim(),
-              intent: det.intent,
-              matchedFacts: det.matchedFacts,
-              engine: 'OPTIONAL_AI_ADVISOR_BOOST',
-              latencyMs: det.latencyMs,
-            });
-          }
-        } catch {
-          // Always return exact deterministic answer if AI fails
-        }
-      }
-
       return json({
         answer: det.reply,
         intent: det.intent,
@@ -4600,7 +4507,7 @@ export async function handleApiRequest(
     }
   }
 
-  // 12. UNIVERSAL MULTIMODAL AI EXTRACTION + BULK UPSERT + DYNAMIC QR + TIMETABLE DISPATCH
+  // 12. UNIVERSAL DETERMINISTIC TABULAR EXTRACTION + BULK UPSERT + DYNAMIC QR + TIMETABLE DISPATCH
   if (method === 'POST' && pathname === '/api/v1/ai/smart-extract') {
     const denied = requireRole(['MANAGER', 'TEACHER']);
     if (denied) return denied;
@@ -4615,29 +4522,29 @@ export async function handleApiRequest(
       }
       const fileBase64 = typeof b.fileBase64 === 'string' ? b.fileBase64 : undefined;
       const mimeType = typeof b.mimeType === 'string' ? b.mimeType : undefined;
-      const rawText = typeof b.rawText === 'string' ? b.rawText : undefined;
+      const rawText = typeof b.rawText === 'string'
+        ? b.rawText
+        : typeof b.ocrText === 'string'
+          ? b.ocrText
+          : undefined;
       if (!fileBase64 && (!rawText || !rawText.trim())) {
-        return json({ error: 'Vui lòng cung cấp ảnh, PDF, file Word hoặc bảng dữ liệu để AI phân tích.' }, 400);
+        return json({ error: 'Vui lòng cung cấp tệp hoặc bảng dữ liệu CSV/OCR để trích xuất tự động.' }, 400);
       }
       const db = await loadState(env);
-      const ai = getGeminiClient(env);
-      const rows = await smartExtractWithGemini(
-        {
-          entityType: entityType as 'STUDENTS' | 'TEACHERS' | 'SCORES' | 'TIMETABLE',
-          fileBase64,
-          mimeType,
-          rawText,
-          canonicalContext: {
-            teachers: db.teachers.map((t) => `${t.shortName} (${t.name})`),
-            rooms: db.rooms.map((r) => `${r.name} (${r.code})`),
-            classes: Array.from(new Set(db.timetable.map((s) => s.centerClass))),
-          },
+      const rows = await smartExtractWithGemini({
+        entityType: entityType as 'STUDENTS' | 'TEACHERS' | 'SCORES' | 'TIMETABLE',
+        fileBase64,
+        mimeType,
+        rawText,
+        canonicalContext: {
+          teachers: db.teachers.map((t) => `${t.shortName} (${t.name})`),
+          rooms: db.rooms.map((r) => `${r.name} (${r.code})`),
+          classes: Array.from(new Set(db.timetable.map((s) => s.centerClass))),
         },
-        ai,
-      );
-      return json({ rows, count: rows.length });
+      });
+      return json({ rows, count: rows.length, engine: 'DETERMINISTIC_TABULAR_PARSER' });
     } catch (err: unknown) {
-      return json({ error: safePublicErrorMessage(err, 'Lỗi AI trích xuất tài liệu đa phương thức.') }, 500);
+      return json({ error: safePublicErrorMessage(err, 'Lỗi trích xuất dữ liệu tự động.') }, 500);
     }
   }
 
@@ -5802,6 +5709,9 @@ export async function handleApiRequest(
 
   const publicReportMatch = pathname.match(/^\/api\/v1\/public\/report\/([^/]+)$/);
   if (method === 'GET' && publicReportMatch) {
+    if (isWorkerRateLimited(request, 'public-report', 30, 60_000)) {
+      return json({ error: 'Bạn truy cập Sổ Liên Lạc quá nhanh. Vui lòng thử lại sau ít giây.' }, 429);
+    }
     const token = decodeURIComponent(publicReportMatch[1]).trim();
     if (!/^ntr_[a-zA-Z0-9]{8,40}$/.test(token)) {
       return json({ error: 'Mã liên kết Sổ Liên Lạc không hợp lệ.' }, 400);
@@ -5895,8 +5805,10 @@ export async function handleApiRequest(
       sub = { studentId: st.id, studentName: st.fullName, studentCode: st.code, status: 'NOT_STARTED' };
       hw.submissions.push(sub);
     }
-    const validStatuses = ['NOT_STARTED', 'SUBMITTED', 'NEEDS_REVIEW', 'COMPLETED'];
-    if (typeof b.status === 'string' && validStatuses.includes(b.status)) {
+    const staffStatuses = ['NOT_STARTED', 'SUBMITTED', 'NEEDS_REVIEW', 'COMPLETED'];
+    const studentStatuses = ['NOT_STARTED', 'SUBMITTED'];
+    const allowedStatuses = isStaff ? staffStatuses : studentStatuses;
+    if (typeof b.status === 'string' && allowedStatuses.includes(b.status)) {
       sub.status = b.status as typeof sub.status;
     } else if (!isStaff) {
       sub.status = 'SUBMITTED';
@@ -5999,6 +5911,9 @@ export async function handleApiRequest(
 
   const publicReceiptMatch = pathname.match(/^\/api\/v1\/public\/receipt\/([^/]+)$/);
   if (method === 'GET' && publicReceiptMatch) {
+    if (isWorkerRateLimited(request, 'public-receipt', 30, 60_000)) {
+      return json({ error: 'Bạn tra cứu biên lai quá nhanh. Vui lòng thử lại sau ít giây.' }, 429);
+    }
     const token = decodeURIComponent(publicReceiptMatch[1]).trim();
     if (!/^ntrc_[a-zA-Z0-9]{8,40}$/.test(token)) {
       return json({ error: 'Mã xác thực biên lai không hợp lệ.' }, 400);
@@ -6931,6 +6846,9 @@ export async function handleApiRequest(
 
   const commLikeMatch = pathname.match(/^\/api\/v1\/community\/posts\/([^/]+)\/like$/);
   if (method === 'POST' && commLikeMatch) {
+    if (isWorkerRateLimited(request, 'community-like', 30, 60_000)) {
+      return json({ error: 'Thao tác thả tim quá nhanh. Vui lòng thử lại sau ít giây.' }, 429);
+    }
     const db = await loadState(env);
     const actorKey = user ? `u:${user.id}` : `ip:${request.headers.get('cf-connecting-ip') || 'anon'}`;
     const result = likeCommunityPost(db, commLikeMatch[1], actorKey);
@@ -7160,10 +7078,7 @@ export async function handleApiRequest(
     }
     const imageBase64 = typeof b.imageBase64 === 'string' ? b.imageBase64.trim() : '';
     const mimeType = typeof b.mimeType === 'string' && b.mimeType.trim() ? b.mimeType.trim() : 'image/jpeg';
-    if (!imageBase64) return json({ error: 'Vui lòng chụp hoặc tải lên ảnh bài kiểm tra để AI phân tích.' }, 400);
-    if (!env.GEMINI_API_KEY) {
-      return json({ error: 'Chưa cấu hình GEMINI_API_KEY trên máy chủ để phân tích bài kiểm tra.' }, 503);
-    }
+    if (!imageBase64) return json({ error: 'Vui lòng chụp hoặc tải lên ảnh bài kiểm tra để lưu và trích xuất.' }, 400);
 
     let storedImageUrl = '';
     try {
@@ -7195,49 +7110,52 @@ export async function handleApiRequest(
     );
     await saveState(env, db);
 
-    const workerAi = new GoogleGenAI({
-      apiKey: env.GEMINI_API_KEY,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
-
-    const runWorkerAi = async () => {
+    const runWorkerDeterministic = async () => {
       try {
-        const extracted = await extractStudentExamPaperToCsv(
-          imageBase64,
-          mimeType,
-          {
-            expectedStudentName: student.fullName,
-            expectedClass: student.centerClass,
-            hintSubject: subjectHint,
-            hintExamType: examTypeHint,
-          },
-          workerAi,
-        );
+        const ocrText = typeof b.ocrText === 'string'
+          ? b.ocrText
+          : typeof b.rawText === 'string'
+            ? b.rawText
+            : undefined;
+        const manualScore = b.score !== undefined && Number.isFinite(Number(b.score))
+          ? Number(b.score)
+          : undefined;
+        const extracted = await extractStudentExamPaperToCsv(imageBase64, mimeType, {
+          expectedStudentName: student.fullName,
+          expectedClass: student.centerClass,
+          hintSubject: subjectHint,
+          hintExamType: examTypeHint,
+          ocrText,
+          manualScore,
+        });
         const latestDb = await loadState(env);
         const fin = finalizeExamArchiveJob(latestDb, pendingArchive.id, extracted, user!);
         await saveState(env, latestDb);
         return fin;
       } catch (err) {
         const latestDb = await loadState(env);
-        failExamArchiveJob(latestDb, pendingArchive.id, safePublicErrorMessage(err, 'Không thể kết nối AI đọc bài kiểm tra.'));
+        failExamArchiveJob(latestDb, pendingArchive.id, safePublicErrorMessage(err, 'Không thể xử lý bài kiểm tra.'));
         await saveState(env, latestDb);
         throw err;
       }
     };
 
     if (backgroundMode && ctx && typeof ctx.waitUntil === 'function') {
-      ctx.waitUntil(runWorkerAi().catch(() => {}));
+      ctx.waitUntil(runWorkerDeterministic().catch(() => {}));
       return json({ archive: pendingArchive, status: 'PROCESSING', mode: 'BACKGROUND' }, 202);
     }
 
     try {
-      const fin = await runWorkerAi();
+      const fin = await runWorkerDeterministic();
       if (fin.error) return json({ error: fin.error }, 400);
-      return json({ archive: fin.archive, score: fin.score, auditLog: fin.auditLog, mode: 'SYNC' }, 201);
+      return json(
+        { archive: fin.archive, score: fin.score, auditLog: fin.auditLog, mode: 'SYNC', engine: 'DETERMINISTIC_OCR_PARSER' },
+        201,
+      );
     } catch (err) {
       return json(
         {
-          error: safePublicErrorMessage(err, 'AI chưa thể phân tích ảnh bài kiểm tra lúc này.'),
+          error: safePublicErrorMessage(err, 'Chưa thể phân tích bài kiểm tra lúc này.'),
           archiveId: pendingArchive.id,
         },
         502,
@@ -7271,9 +7189,6 @@ export async function handleApiRequest(
     if (isWorkerRateLimited(request, 'bulk-score-ai', 15, 5 * 60_000)) {
       return json({ error: 'Bạn quét bảng điểm quá nhanh. Vui lòng thử lại sau vài phút.' }, 429);
     }
-    if (!env.GEMINI_API_KEY) {
-      return json({ error: 'Chưa cấu hình GEMINI_API_KEY trên máy chủ.' }, 503);
-    }
     const b = await readJson<Record<string, unknown>>();
     const centerClass = String(b.centerClass || '').trim();
     const subject = String(b.subject || '').trim().slice(0, 80) || 'Toán';
@@ -7296,16 +7211,18 @@ export async function handleApiRequest(
     const roster = classStudents.map((s) => ({ code: s.code, fullName: s.fullName }));
 
     try {
-      const workerAi = new GoogleGenAI({
-        apiKey: env.GEMINI_API_KEY,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      const ocrText = typeof b.ocrText === 'string'
+        ? b.ocrText
+        : typeof b.rawText === 'string'
+          ? b.rawText
+          : undefined;
+      const extracted = await extractClassBulkScoresToCsv(imageBase64, mimeType, {
+        centerClass: centerClass || 'Toàn trung tâm',
+        subject,
+        examType,
+        roster,
+        ocrText,
       });
-      const extracted = await extractClassBulkScoresToCsv(
-        imageBase64,
-        mimeType,
-        { centerClass: centerClass || 'Toàn trung tâm', subject, examType, roster },
-        workerAi,
-      );
       const matchedRows = extracted.rows.map((row) => {
         const match = fuzzyMatchStudentInClass(row.studentName, row.studentCode, classStudents);
         return {
@@ -7327,10 +7244,11 @@ export async function handleApiRequest(
         imageHash: typeof b.imageHash === 'string' ? b.imageHash.trim().slice(0, 64) : undefined,
         originalKB: Number(b.originalKB) || undefined,
         compressedKB: Number(b.compressedKB) || undefined,
+        engine: 'DETERMINISTIC_BULK_SCORE_PARSER',
       });
     } catch (err) {
       return json(
-        { error: safePublicErrorMessage(err, 'AI chưa thể bóc tách bảng điểm lúc này.') },
+        { error: safePublicErrorMessage(err, 'Chưa thể bóc tách bảng điểm lúc này.') },
         502,
       );
     }

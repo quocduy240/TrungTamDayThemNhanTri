@@ -5,6 +5,10 @@ import type { AuthUser, UserRole } from '../src/types.ts';
 
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 
+export function getServerSessionSecret(): string {
+  return SESSION_SECRET;
+}
+
 export const SUPER_ADMIN_EMAIL = 'duyweb5@gmail.com';
 export const ADMIN_EMAIL = 'lethituman2021@gmail.com';
 export const ADMIN_EMAIL_SECONDARY = 'trungtamnhantri2026@gmail.com';

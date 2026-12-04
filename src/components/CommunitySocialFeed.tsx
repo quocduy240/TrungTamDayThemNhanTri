@@ -257,8 +257,13 @@ export const CommunitySocialFeed: React.FC<CommunitySocialFeedProps> = ({
     const shareText = `[Trung Tâm Nhân Trí · ${post.centerClass}] ${post.title}\n${post.content.slice(0, 180)}...\nXem thêm tại: ${baseUrl}`;
 
     if (channel === 'FACEBOOK') {
-      const fbUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(baseUrl)}&quote=${encodeURIComponent(shareText)}`;
-      window.open(fbUrl, '_blank', 'noopener,noreferrer');
+      navigator.clipboard?.writeText(shareText).catch(() => {});
+      setCopiedPostId(post.id);
+      setTimeout(() => setCopiedPostId(null), 2600);
+      setBanner({
+        type: 'success',
+        text: 'Đã sao chép nội dung & liên kết bài viết chuẩn Facebook — dán trực tiếp lên bài đăng Fanpage hoặc trang cá nhân!',
+      });
       return;
     }
     if (channel === 'ZALO') {

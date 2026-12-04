@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Calendar,
+  Camera,
   CheckCircle2,
+  EyeOff,
   FileSpreadsheet,
   GraduationCap,
   Layers,
@@ -42,6 +44,8 @@ import { InlineErrorAlert } from './ContextualReloginBanner';
 import { SafeDeleteConfirmModal } from './SafeDeleteConfirmModal';
 import { SubjectChecklistPicker } from './SubjectChecklistPicker';
 import { TeacherCapabilityMatrixEditor } from './TeacherCapabilityMatrixEditor';
+import { TeacherAvatarQuickModal } from './TeacherAvatarEditor';
+import { resolveTeacherAvatarDisplay } from '../lib/teacherAvatarLibrary';
 import type { CrossNavIntent, QuickDrawerTarget } from './EntityQuickDrawer';
 
 interface TeachersDirectoryModuleProps {
@@ -96,6 +100,7 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
 
   const [creating, setCreating] = useState(false);
   const [deletingTeacher, setDeletingTeacher] = useState<Teacher | null>(null);
+  const [avatarTeacher, setAvatarTeacher] = useState<Teacher | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -1049,9 +1054,10 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
                       const coreSubjects = getTeacherCoreSubjects(t);
                       const isMulti = isMultiSubjectSpecialist(t);
                       const workloadBySubj = getTeacherSubjectWorkloadBreakdown(t.id, workspace.timetable);
+                      const avatarInfo = resolveTeacherAvatarDisplay(t);
                       return (
                         <div key={`mob-tch-${t.id}`} className="p-4 space-y-3">
-                          <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-100">
+                          <div className="flex items-start justify-between gap-2.5 pb-2 border-b border-slate-100">
                             {canManage && (
                               <input
                                 type="checkbox"
@@ -1061,6 +1067,29 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
                                 className="mt-1 w-4 h-4 rounded border-slate-300 text-[#1E3A8A] shrink-0"
                               />
                             )}
+                            <button
+                              type="button"
+                              disabled={!canManage}
+                              onClick={() => canManage && setAvatarTeacher(t)}
+                              title={canManage ? 'Đổi ảnh đại diện 1:1' : undefined}
+                              className="relative w-11 h-11 aspect-square rounded-xl border border-slate-200 bg-slate-50 overflow-hidden shrink-0 flex items-center justify-center group cursor-pointer disabled:cursor-default"
+                            >
+                              {avatarInfo.visible && avatarInfo.src ? (
+                                <img
+                                  src={avatarInfo.src}
+                                  alt={t.name}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <EyeOff className="w-4 h-4 text-slate-400" />
+                              )}
+                              {canManage && (
+                                <span className="absolute inset-x-0 bottom-0 bg-slate-950/60 text-white py-0.5 flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
+                                  <Camera className="w-3 h-3" />
+                                </span>
+                              )}
+                            </button>
                             <button
                               type="button"
                               onClick={() => onOpenDrawer({ type: 'TEACHER', id: t.id })}
@@ -1217,6 +1246,7 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
                           const coreSubjects = getTeacherCoreSubjects(t);
                           const isMulti = isMultiSubjectSpecialist(t);
                           const workloadBySubj = getTeacherSubjectWorkloadBreakdown(t.id, workspace.timetable);
+                          const avatarInfo = resolveTeacherAvatarDisplay(t);
                           return (
                             <tr
                               key={t.id}
@@ -1234,18 +1264,43 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
                                 </td>
                               )}
                               <td className="py-3 px-4">
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenDrawer({ type: 'TEACHER', id: t.id })}
-                                  className="text-left group cursor-pointer"
-                                >
-                                  <div className="font-bold text-slate-900 group-hover:text-[#1E3A8A] transition">
-                                    {t.name}
-                                  </div>
-                                  <div className="text-xs text-slate-500 mt-0.5">
-                                    Tên TKB: <span className="font-semibold text-slate-700">{t.shortName}</span> · {t.degree} ({t.experienceYears} năm KN)
-                                  </div>
-                                </button>
+                                <div className="flex items-center gap-3">
+                                  <button
+                                    type="button"
+                                    disabled={!canManage}
+                                    onClick={() => canManage && setAvatarTeacher(t)}
+                                    title={canManage ? 'Tải ảnh 1:1 / Chọn ảnh mẫu / Ẩn ảnh' : undefined}
+                                    className="relative w-11 h-11 aspect-square rounded-xl border border-slate-200 bg-slate-50 overflow-hidden shrink-0 flex items-center justify-center group cursor-pointer disabled:cursor-default"
+                                  >
+                                    {avatarInfo.visible && avatarInfo.src ? (
+                                      <img
+                                        src={avatarInfo.src}
+                                        alt={t.name}
+                                        referrerPolicy="no-referrer"
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <EyeOff className="w-4 h-4 text-slate-400" />
+                                    )}
+                                    {canManage && (
+                                      <span className="absolute inset-0 bg-slate-950/50 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
+                                        <Camera className="w-3.5 h-3.5" />
+                                      </span>
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenDrawer({ type: 'TEACHER', id: t.id })}
+                                    className="text-left group cursor-pointer min-w-0"
+                                  >
+                                    <div className="font-bold text-slate-900 group-hover:text-[#1E3A8A] transition">
+                                      {t.name}
+                                    </div>
+                                    <div className="text-xs text-slate-500 mt-0.5">
+                                      Tên TKB: <span className="font-semibold text-slate-700">{t.shortName}</span> · {t.degree} ({t.experienceYears} năm KN)
+                                    </div>
+                                  </button>
+                                </div>
                               </td>
                               <td className="py-3 px-3">
                                 <div className="flex flex-wrap items-center gap-1">
@@ -1477,6 +1532,14 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
           );
         }}
         onClose={() => setDeletingTeacher(null)}
+      />
+      <TeacherAvatarQuickModal
+        teacher={avatarTeacher}
+        onClose={() => setAvatarTeacher(null)}
+        onSaved={async () => {
+          await onRefresh();
+          setFeedback('Đã cập nhật ảnh đại diện 1:1 của giáo viên và đồng bộ lên trang chủ.');
+        }}
       />
     </div>
   );

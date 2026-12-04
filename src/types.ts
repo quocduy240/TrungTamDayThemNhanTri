@@ -195,6 +195,8 @@ export interface TeacherTeachingRule {
   roomConstraintMode?: 'STRICT' | 'PREFERRED';
 }
 
+export type TeacherAvatarMode = 'CUSTOM' | 'PRESET' | 'HIDDEN';
+
 export interface Teacher {
   id: string;
   name: string;
@@ -217,6 +219,10 @@ export interface Teacher {
   email?: string;
   roomDefault: string;
   status: 'ACTIVE' | 'ON_LEAVE';
+  /** Ảnh đại diện vuông 1:1 (tải lên R2/server, chọn ảnh mẫu, hoặc không hiển thị) */
+  avatarUrl?: string;
+  avatarMode?: TeacherAvatarMode;
+  avatarPresetId?: string;
   availability?: string[];
   scheduleAlertEnabled?: boolean;
   scheduleAlertSound?: boolean;

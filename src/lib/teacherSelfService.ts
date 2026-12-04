@@ -168,14 +168,29 @@ const PROFILE_FIELD_LABELS: Record<string, string> = {
   degree: 'Học vị / Bằng cấp',
   experienceYears: 'Số năm kinh nghiệm',
   subjects: 'Môn giảng dạy / Trả bài',
+  avatar: 'Ảnh đại diện (1:1)',
 };
+
+function describeAvatarDiffLabel(t: Pick<Teacher, 'avatarMode' | 'avatarUrl' | 'avatarPresetId'>): string {
+  if (t.avatarMode === 'HIDDEN') return 'Không hiển thị ảnh';
+  if (t.avatarMode === 'CUSTOM' && t.avatarUrl) return `Ảnh tải lên (${t.avatarUrl.split('/').pop() || '1:1'})`;
+  if (t.avatarMode === 'PRESET') return `Ảnh mẫu (${t.avatarPresetId || 'mặc định'})`;
+  if (t.avatarUrl) return `Ảnh tải lên (${t.avatarUrl.split('/').pop() || '1:1'})`;
+  return 'Ảnh mẫu mặc định';
+}
 
 /**
  * Computes field-level Old -> New diff when a teacher self-standardizes their own profile.
  */
 export function diffTeacherProfileFields(
-  before: Pick<Teacher, 'name' | 'shortName' | 'phone' | 'email' | 'degree' | 'experienceYears' | 'subjects'>,
-  after: Pick<Teacher, 'name' | 'shortName' | 'phone' | 'email' | 'degree' | 'experienceYears' | 'subjects'>,
+  before: Pick<
+    Teacher,
+    'name' | 'shortName' | 'phone' | 'email' | 'degree' | 'experienceYears' | 'subjects' | 'avatarMode' | 'avatarUrl' | 'avatarPresetId'
+  >,
+  after: Pick<
+    Teacher,
+    'name' | 'shortName' | 'phone' | 'email' | 'degree' | 'experienceYears' | 'subjects' | 'avatarMode' | 'avatarUrl' | 'avatarPresetId'
+  >,
 ): TeacherProfileFieldDiff[] {
   const diffs: TeacherProfileFieldDiff[] = [];
 
@@ -207,6 +222,17 @@ export function diffTeacherProfileFields(
       label: PROFILE_FIELD_LABELS.subjects,
       oldValue: oldSubs || '(Trống)',
       newValue: newSubs || '(Trống)',
+    });
+  }
+
+  const avatarBeforeKey = `${before.avatarMode || ''}|${before.avatarUrl || ''}|${before.avatarPresetId || ''}`;
+  const avatarAfterKey = `${after.avatarMode || ''}|${after.avatarUrl || ''}|${after.avatarPresetId || ''}`;
+  if (avatarBeforeKey !== avatarAfterKey) {
+    diffs.push({
+      field: 'avatar',
+      label: PROFILE_FIELD_LABELS.avatar,
+      oldValue: describeAvatarDiffLabel(before),
+      newValue: describeAvatarDiffLabel(after),
     });
   }
 
