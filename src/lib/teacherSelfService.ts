@@ -409,7 +409,7 @@ export function buildParentClassCancelNotice(params: {
   parentEmails: string[];
 } {
   const centerName = params.siteConfig?.centerName || 'TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ';
-  const hotline = params.siteConfig?.hotlineZalo || '0987 405 186';
+  const hotline = params.siteConfig?.hotlineZalo || '0383 884 575 (Cô Mẫn)';
   const classSet = new Set<string>(params.affectedSlots.map((s) => s.centerClass));
   const affectedClasses = Array.from(classSet);
 
@@ -777,7 +777,7 @@ export async function renderTeacherSchedulePngDataUrl(params: {
   ctx.fillStyle = '#475569';
   ctx.font = '500 13px "Plus Jakarta Sans", sans-serif';
   ctx.fillText(
-    `${params.siteConfig?.domain || 'daythemnhantri.com'}  ·  Hotline/Zalo: ${params.siteConfig?.hotlineZalo || '0987 405 186'}  ·  Trao tri thức — Gửi yêu thương`,
+    `${params.siteConfig?.domain || 'daythemnhantri.com'}  ·  Hotline/Zalo: ${params.siteConfig?.hotlineZalo || '0383 884 575 (Cô Mẫn)'}  ·  Trao tri thức — Gửi yêu thương`,
     padX,
     footY,
   );

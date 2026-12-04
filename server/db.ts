@@ -19,6 +19,12 @@ import { sanitizeLevelVisibility } from '../src/lib/gradeLevelConfig.ts';
 import { sanitizeSubjectCatalog } from '../src/lib/subjectCatalog.ts';
 import { ensureDomainCollections } from '../src/lib/domainMutations.ts';
 import { DEFAULT_AUTH_POLICY } from '../src/lib/identityPolicy.ts';
+import {
+  isLegacyDefaultContact,
+  OFFICIAL_ZALO_URL,
+  upgradeLegacyContactText,
+} from '../src/lib/brandWatermark.ts';
+import { mergeCenterClassCatalog } from '../src/lib/schoolTimetableUtils.ts';
 import { INITIAL_DB } from './seedData.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -193,6 +199,79 @@ function normalizeDbState(parsed: DatabaseState): DatabaseState {
     homeroomTeacherId: st.homeroomTeacherId || teacherByKey.get(normalizeLookupKey(st.homeroomTeacher)),
     roomId: st.roomId || roomByKey.get(normalizeLookupKey(st.room)),
   }));
+  parsed.centerClasses = mergeCenterClassCatalog(
+    parsed.centerClasses,
+    parsed.students,
+    parsed.timetable,
+  );
+  // Migrate legacy contact numbers (0947 376 444 / 0987 405 186 / 0918 656 265) to Cô Mẫn 0383 884 575
+  // while leaving any custom contact configured by Admin completely untouched.
+  if (parsed.siteConfigOverrides) {
+    if (isLegacyDefaultContact(parsed.siteConfigOverrides.hotlineZalo)) {
+      parsed.siteConfigOverrides.hotlineZalo = upgradeLegacyContactText(parsed.siteConfigOverrides.hotlineZalo);
+    }
+    if (isLegacyDefaultContact(parsed.siteConfigOverrides.zaloUrl)) {
+      parsed.siteConfigOverrides.zaloUrl = OFFICIAL_ZALO_URL;
+    }
+    if (isLegacyDefaultContact(parsed.siteConfigOverrides.momoPhone)) {
+      parsed.siteConfigOverrides.momoPhone = upgradeLegacyContactText(parsed.siteConfigOverrides.momoPhone);
+    }
+    if (isLegacyDefaultContact(parsed.siteConfigOverrides.announcementBanner)) {
+      parsed.siteConfigOverrides.announcementBanner = upgradeLegacyContactText(
+        parsed.siteConfigOverrides.announcementBanner,
+      );
+    }
+  }
+  if (Array.isArray(parsed.socialChannels)) {
+    parsed.socialChannels = parsed.socialChannels.map((ch) => ({
+      ...ch,
+      handle: isLegacyDefaultContact(ch.handle) ? upgradeLegacyContactText(ch.handle) : ch.handle,
+      url: isLegacyDefaultContact(ch.url) ? OFFICIAL_ZALO_URL : ch.url,
+    }));
+  }
+  if (Array.isArray(parsed.socialPosts)) {
+    parsed.socialPosts = parsed.socialPosts.map((p) => ({
+      ...p,
+      sourceUrl: isLegacyDefaultContact(p.sourceUrl) ? OFFICIAL_ZALO_URL : p.sourceUrl,
+      excerpt: isLegacyDefaultContact(p.excerpt) ? upgradeLegacyContactText(p.excerpt) : p.excerpt,
+    }));
+  }
+  if (Array.isArray(parsed.courses)) {
+    parsed.courses = parsed.courses.map((c) => ({
+      ...c,
+      highlights: (c.highlights || []).map((h) =>
+        isLegacyDefaultContact(h) ? upgradeLegacyContactText(h) : h,
+      ),
+    }));
+  }
+  if (Array.isArray(parsed.promoBanners)) {
+    parsed.promoBanners = parsed.promoBanners.map((b) => ({
+      ...b,
+      headline: isLegacyDefaultContact(b.headline) ? upgradeLegacyContactText(b.headline) : b.headline,
+      subheadline: isLegacyDefaultContact(b.subheadline)
+        ? upgradeLegacyContactText(b.subheadline)
+        : b.subheadline,
+    }));
+  }
+  if (Array.isArray(parsed.reusableBlocks)) {
+    parsed.reusableBlocks = parsed.reusableBlocks.map((b) => ({
+      ...b,
+      description: isLegacyDefaultContact(b.description)
+        ? upgradeLegacyContactText(b.description)
+        : b.description,
+      htmlContent: isLegacyDefaultContact(b.htmlContent)
+        ? upgradeLegacyContactText(b.htmlContent)
+        : b.htmlContent,
+    }));
+  }
+  if (Array.isArray(parsed.editorialArticles)) {
+    parsed.editorialArticles = parsed.editorialArticles.map((a) => ({
+      ...a,
+      contentHtml: isLegacyDefaultContact(a.contentHtml)
+        ? upgradeLegacyContactText(a.contentHtml)
+        : a.contentHtml,
+    }));
+  }
   ensureDomainCollections(parsed);
   return parsed;
 }

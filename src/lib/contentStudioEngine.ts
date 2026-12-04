@@ -377,11 +377,11 @@ export const DEFAULT_REUSABLE_BLOCKS: ReusableContentBlock[] = [
     id: 'blk-contact',
     name: 'Thông tin Liên hệ & Hotline Zalo Trung tâm',
     category: 'CONTACT',
-    description: 'Chân bài viết chuẩn gồm địa chỉ 2 cơ sở, Zalo Hotline 0987 405 186 và cổng tra cứu daythemnhantri.com.',
+    description: 'Chân bài viết chuẩn gồm địa chỉ 2 cơ sở, Zalo Hotline Cô Mẫn 0383 884 575 và cổng tra cứu daythemnhantri.com.',
     isSystemDefault: true,
     updatedAt: '2026-11-27T00:00:00.000Z',
     htmlContent:
-      '<div style="background-color: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 12px; padding: 16px; margin-top: 16px; margin-bottom: 16px;"><p style="font-weight: 700; color: #1E3A8A; margin-bottom: 6px;">TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ</p><p style="color: #334155; margin-bottom: 4px;"><strong>Cơ sở 1:</strong> Khu phố Trung tâm · <strong>Cơ sở 2:</strong> Gần THCS Lý Thường Kiệt</p><p style="color: #334155; margin-bottom: 4px;"><strong>Hotline / Zalo học vụ:</strong> 0987 405 186 · <strong>Cổng trực tuyến:</strong> daythemnhantri.com</p><p style="color: #475569;"><em>Trao tri thức — Gửi yêu thương · Đồng hành sát sao cùng từng học sinh.</em></p></div>',
+      '<div style="background-color: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 12px; padding: 16px; margin-top: 16px; margin-bottom: 16px;"><p style="font-weight: 700; color: #1E3A8A; margin-bottom: 6px;">TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ</p><p style="color: #334155; margin-bottom: 4px;"><strong>Cơ sở 1:</strong> 35 Lý Thường Kiệt, TP. Long Xuyên · <strong>Cơ sở 2:</strong> Trung Tâm Nhân Trí 2, TP. Long Xuyên</p><p style="color: #334155; margin-bottom: 4px;"><strong>Hotline / Zalo học vụ (Cô Mẫn):</strong> <a href="https://zalo.me/0383884575" target="_blank" rel="noopener noreferrer">0383 884 575</a> · <strong>Cổng trực tuyến:</strong> daythemnhantri.com</p><p style="color: #475569;"><em>Trao tri thức — Gửi yêu thương · Đồng hành sát sao cùng từng học sinh.</em></p></div>',
   },
   {
     id: 'blk-schedule',
@@ -411,7 +411,7 @@ export const DEFAULT_REUSABLE_BLOCKS: ReusableContentBlock[] = [
     isSystemDefault: true,
     updatedAt: '2026-11-27T00:00:00.000Z',
     htmlContent:
-      '<div style="background-color: #FFFBEB; border: 1px solid #FCD34D; border-radius: 12px; padding: 16px; margin-top: 16px; margin-bottom: 16px;"><p style="font-weight: 700; color: #92400E; margin-bottom: 6px;">ĐĂNG KÝ HỌC THỬ &amp; TƯ VẤN XẾP LỚP NGAY HÔM NAY</p><p style="color: #78350F; margin-bottom: 8px;">Mỗi lớp chỉ nhận tối đa 15–18 học sinh để thầy cô theo sát từng em. Quý Phụ huynh vui lòng để lại SĐT hoặc nhắn trực tiếp <strong>Zalo 0987 405 186</strong> (ghi rõ: Họ tên bé + Lớp + Buổi học ở trường) để được xếp lịch học thử trong tuần.</p></div>',
+      '<div style="background-color: #FFFBEB; border: 1px solid #FCD34D; border-radius: 12px; padding: 16px; margin-top: 16px; margin-bottom: 16px;"><p style="font-weight: 700; color: #92400E; margin-bottom: 6px;">ĐĂNG KÝ HỌC THỬ &amp; TƯ VẤN XẾP LỚP NGAY HÔM NAY</p><p style="color: #78350F; margin-bottom: 8px;">Mỗi lớp chỉ nhận tối đa 15–18 học sinh để thầy cô theo sát từng em. Quý Phụ huynh vui lòng để lại SĐT hoặc nhắn trực tiếp <strong>Zalo Cô Mẫn: 0383 884 575</strong> (ghi rõ: Họ tên bé + Lớp + Buổi học ở trường) để được xếp lịch học thử trong tuần.</p></div>',
   },
   {
     id: 'blk-parent-note',
@@ -421,7 +421,7 @@ export const DEFAULT_REUSABLE_BLOCKS: ReusableContentBlock[] = [
     isSystemDefault: true,
     updatedAt: '2026-11-27T00:00:00.000Z',
     htmlContent:
-      '<div style="background-color: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 12px; padding: 16px; margin-top: 16px; margin-bottom: 16px;"><p style="font-weight: 700; color: #1E293B; margin-bottom: 6px;">LƯU Ý DÀNH CHO QUÝ PHỤ HUYNH</p><ol><li>Quý Phụ huynh vui lòng đưa đón học sinh đúng giờ ca học; nếu bé cần xin nghỉ hoặc đổi ca bù Thể dục, báo sớm qua Zalo <strong>0987 405 186</strong>.</li><li>Lịch học cá nhân, kết quả điểm danh và bảng điểm từng môn luôn cập nhật trực tiếp tại <strong>Cổng Phụ huynh (daythemnhantri.com)</strong>.</li><li>Học phí hỗ trợ quét mã <strong>VietQR</strong> đúng nội dung chuyển khoản để hệ thống tự đối soát và xuất phiếu thu chuẩn trung tâm.</li></ol></div>',
+      '<div style="background-color: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 12px; padding: 16px; margin-top: 16px; margin-bottom: 16px;"><p style="font-weight: 700; color: #1E293B; margin-bottom: 6px;">LƯU Ý DÀNH CHO QUÝ PHỤ HUYNH</p><ol><li>Quý Phụ huynh vui lòng đưa đón học sinh đúng giờ ca học; nếu bé cần xin nghỉ hoặc đổi ca bù Thể dục, báo sớm qua Zalo Cô Mẫn: <strong>0383 884 575</strong>.</li><li>Lịch học cá nhân, kết quả điểm danh và bảng điểm từng môn luôn cập nhật trực tiếp tại <strong>Cổng Phụ huynh (daythemnhantri.com)</strong>.</li><li>Học phí hỗ trợ quét mã <strong>VietQR</strong> đúng nội dung chuyển khoản để hệ thống tự đối soát và xuất phiếu thu chuẩn trung tâm.</li></ol></div>',
   },
 ];
 
@@ -651,7 +651,7 @@ export const BANNER_TEMPLATES: PromoBannerTemplate[] = [
       category: 'HOLIDAY',
       kicker: 'LỊCH NGHỈ LỄ & KẾ HOẠCH HỌC BÙ',
       headline: 'Thông báo nghỉ lễ 01 ngày — Các ca trùng lịch được sắp xếp học bù chu đáo',
-      subheadline: 'Quý Phụ huynh và Học sinh xem chi tiết ca học bù cá nhân tại Cổng Phụ huynh hoặc liên hệ Zalo 0987 405 186.',
+      subheadline: 'Quý Phụ huynh và Học sinh xem chi tiết ca học bù cá nhân tại Cổng Phụ huynh hoặc liên hệ Zalo Cô Mẫn: 0383 884 575.',
       ctaLabel: 'Xem lịch bù ngay',
       ctaHref: '#parent-portal',
       bgStart: '#0369A1',
@@ -767,7 +767,7 @@ export const DEFAULT_PROMO_BANNERS: PromoBanner[] = [
     ...BANNER_TEMPLATES[6].defaults,
     id: 'bnr-topbar-info',
     kicker: 'CHIÊU SINH LIÊN TỤC · SĨ SỐ NHỎ',
-    headline: 'Nhận học sinh Tiểu học – THCS – THPT học thử miễn phí tuần này · Zalo tư vấn 0987 405 186',
+    headline: 'Nhận học sinh Tiểu học – THCS – THPT học thử miễn phí tuần này · Zalo Cô Mẫn: 0383 884 575',
     subheadline: 'Đăng ký nhóm anh em ruột nhận ngay ưu đãi học phí đặc biệt.',
     ctaLabel: 'Xem khóa học',
     ctaHref: '#courses',
@@ -827,7 +827,8 @@ export function isBannerVisibleNow(banner: PromoBanner, mode: FrontendMode, now 
  */
 export async function renderPromoBannerPngDataUrl(
   banner: PromoBanner,
-  logoUrl = '/logo-nhantri.png',
+  logoUrl = '/assets/aistudio/IMG_9576_37a847ca.JPG',
+  hotlineLabel = '0383 884 575 (Cô Mẫn)',
 ): Promise<string> {
   if (typeof document === 'undefined') {
     throw new Error('Canvas chỉ khả dụng trên trình duyệt.');
@@ -1003,7 +1004,7 @@ export async function renderPromoBannerPngDataUrl(
   ctx.textAlign = 'left';
   ctx.fillStyle = 'rgba(255,255,255,0.75)';
   ctx.font = '600 15px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('Hotline / Zalo học vụ: 0987 405 186  ·  daythemnhantri.com', padX, height - 34);
+  ctx.fillText(`Hotline / Zalo học vụ: ${hotlineLabel}  ·  daythemnhantri.com`, padX, height - 34);
 
   return canvas.toDataURL('image/png', 1.0);
 }

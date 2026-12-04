@@ -37,6 +37,9 @@ import { SubjectChecklistPicker } from './SubjectChecklistPicker';
 import { TeacherCapabilityMatrixEditor } from './TeacherCapabilityMatrixEditor';
 import { SchoolSelectField } from './SchoolSelectField';
 import { TeacherAvatarEditor } from './TeacherAvatarEditor';
+import { StudentAvatarModal, StudentAvatarThumb } from './StudentAvatarEditor';
+import { CenterClassSelect } from './CenterClassManagerPanel';
+import { OfficialSchoolTimetablePanel } from './OfficialSchoolTimetablePanel';
 
 export type QuickDrawerTarget =
   | { type: 'STUDENT'; id: string }
@@ -105,6 +108,8 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
     if (!target || target.type !== 'TEACHER') return null;
     return indexes?.teacherById.get(target.id) || workspace.teachers.find((t) => t.id === target.id) || null;
   }, [target, indexes, workspace.teachers]);
+
+  const [studentAvatarOpen, setStudentAvatarOpen] = useState(false);
 
   // Student form draft
   const [stForm, setStForm] = useState({
@@ -349,9 +354,18 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
         {/* Header */}
         <div className="px-5 py-4 bg-[#1E3A8A] text-white flex items-start justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center font-extrabold text-base text-amber-300 shrink-0">
-              {student ? <GraduationCap className="w-6 h-6" /> : <Users className="w-6 h-6" />}
-            </div>
+            {student ? (
+              <StudentAvatarThumb
+                student={student}
+                size="md"
+                onClick={canEdit ? () => setStudentAvatarOpen(true) : undefined}
+                className="border-white/30 bg-white/15"
+              />
+            ) : (
+              <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center font-extrabold text-base text-amber-300 shrink-0">
+                <Users className="w-6 h-6" />
+              </div>
+            )}
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h3 className="text-base font-bold truncate">
@@ -360,7 +374,7 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
               </div>
               <p className="text-xs text-blue-100 mt-0.5 tabular-nums truncate">
                 {student
-                  ? `${student.code} · ${student.centerClass} · Khối ${student.grade}`
+                  ? `${student.code} · Lớp TT: ${student.centerClass} · Lớp trường: ${student.schoolClass || '—'}`
                   : `${teacher?.shortName} · ${teacher?.teacherGroup === 'TUTOR_REVIEW' ? 'GV Trả bài' : 'GV Bộ môn'}`}
               </p>
             </div>
@@ -431,14 +445,22 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Lớp Trung tâm</label>
-                  <input
-                    type="text"
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Lớp tại Trung tâm</label>
+                  <CenterClassSelect
                     required
                     disabled={!canEdit}
                     value={stForm.centerClass}
-                    onChange={(e) => setStForm({ ...stForm, centerClass: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
+                    centerClasses={workspace.centerClasses}
+                    students={workspace.students}
+                    timetable={workspace.timetable}
+                    onChange={(nextClass, cfg) =>
+                      setStForm({
+                        ...stForm,
+                        centerClass: nextClass,
+                        grade: cfg?.grade || stForm.grade,
+                      })
+                    }
+                    className="!min-h-[38px]"
                   />
                 </div>
                 <div>
@@ -468,12 +490,13 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Lớp chính khóa</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Lớp tại trường (Chính khóa)</label>
                   <input
                     type="text"
                     disabled={!canEdit}
                     value={stForm.schoolClass}
                     onChange={(e) => setStForm({ ...stForm, schoolClass: e.target.value })}
+                    placeholder="VD: 8A2, 10A1..."
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
                   />
                 </div>
@@ -678,6 +701,32 @@ export const EntityQuickDrawer: React.FC<EntityQuickDrawerProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* Official School Timetable (Inspect & Edit directly from Student Drawer) */}
+              <div className="pt-1">
+                <OfficialSchoolTimetablePanel
+                  student={student}
+                  schoolSchedules={workspace.schoolSchedules || []}
+                  centerSlots={studentSlots}
+                  canEdit={canEdit}
+                  compact
+                  onSaved={async () => {
+                    setSuccessMsg('Đã lưu Thời khóa biểu Chính khóa của học sinh.');
+                    await onSaved();
+                  }}
+                />
+              </div>
+
+              <StudentAvatarModal
+                student={student}
+                open={studentAvatarOpen}
+                onClose={() => setStudentAvatarOpen(false)}
+                allowSchoolClassEdit={canEdit}
+                onSaved={async () => {
+                  setSuccessMsg('Đã cập nhật ảnh đại diện 1:1 của học sinh.');
+                  await onSaved();
+                }}
+              />
 
               {/* Recent Scores */}
               <div className="rounded-xl border border-slate-200 p-3.5 space-y-2">

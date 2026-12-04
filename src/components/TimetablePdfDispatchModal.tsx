@@ -255,10 +255,10 @@ export const TimetablePdfDispatchModal: React.FC<TimetablePdfDispatchModalProps>
         const slots = workspace.timetable.filter((sl) => studentBelongsToClass(st, sl.centerClass));
         const tk = st.qrToken || buildDeterministicQrToken(st.id, st.code);
         const qrLink = buildStudentQrUrl(tk);
-        return `• ${st.fullName} (${st.code} · ${st.centerClass}): ${slots.length} ca/tuần\n  Link QR trực tiếp: ${qrLink} (PIN: ${st.accessPin || 'Liên hệ Cô Tâm'})`;
+        return `• ${st.fullName} (${st.code} · ${st.centerClass}): ${slots.length} ca/tuần\n  Link QR trực tiếp: ${qrLink} (PIN: ${st.accessPin || 'Liên hệ Cô Mẫn'})`;
       })
       .join('\n');
-    return `TRUNG TÂM NHÂN TRÍ gửi Quý Phụ huynh ${group.parentName} Thời khóa biểu cá nhân hóa tuần mới:\n${childLines}\nTrân trọng! (Hotline/Zalo: ${siteConfig?.hotlineZalo || '0947 376 444'})`;
+    return `TRUNG TÂM NHÂN TRÍ gửi Quý Phụ huynh ${group.parentName} Thời khóa biểu cá nhân hóa tuần mới:\n${childLines}\nTrân trọng! (Hotline/Zalo: ${siteConfig?.hotlineZalo || '0383 884 575 (Cô Mẫn)'})`;
   }
 
   function buildZaloMessageForTeacher(teacher: Teacher): string {

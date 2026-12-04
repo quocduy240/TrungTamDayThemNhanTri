@@ -50,6 +50,8 @@ import { CustomPrintTemplateStudio } from './CustomPrintTemplateStudio';
 import { InlineErrorAlert } from './ContextualReloginBanner';
 import { SchoolSelectField } from './SchoolSelectField';
 import { SafeDeleteConfirmModal } from './SafeDeleteConfirmModal';
+import { StudentAvatarModal, StudentAvatarThumb } from './StudentAvatarEditor';
+import { CenterClassManagerModal, CenterClassSelect } from './CenterClassManagerPanel';
 import type { CrossNavIntent, QuickDrawerTarget } from './EntityQuickDrawer';
 
 interface StudentsAttendanceModuleProps {
@@ -235,6 +237,8 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
     }
   }, [quickAction, isStaff]);
   const [qrCardStudent, setQrCardStudent] = useState<StudentRecord | null>(null);
+  const [avatarStudent, setAvatarStudent] = useState<StudentRecord | null>(null);
+  const [classManagerOpen, setClassManagerOpen] = useState(false);
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
   const [classQrPrintHtml, setClassQrPrintHtml] = useState<string | null>(null);
   const [buildingClassQr, setBuildingClassQr] = useState(false);
@@ -404,7 +408,7 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
     const csv =
       '\uFEFFHọ và tên,Lớp,Trường,Lớp TT,SĐT,Giáo viên\n' +
       'Nguyễn Minh Khôi,7A3,THCS Lý Thường Kiệt,Lớp 7A1,0918 *** 221,Cô Nghi\n' +
-      'Lê Hoàng Bảo Ngọc,6A4,THCS Nguyễn Trãi,Lớp 6A2,0939 *** 884,Cô Tâm\n';
+      'Lê Hoàng Bảo Ngọc,6A4,THCS Nguyễn Trãi,Lớp 6A2,0939 *** 884,Cô Mẫn\n';
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -691,7 +695,7 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
           schoolClass: `${gradeNum}A`,
           school: defaultSchool,
           parentName: `PH em ${quickStu.fullName.trim().split(/\s+/).slice(-1)[0]}`,
-          parentPhone: quickStu.parentPhone.trim() || '0947376444',
+          parentPhone: quickStu.parentPhone.trim() || '0383884575',
           hasBoarding: quickStu.hasBoarding,
           hasShuttle: quickStu.hasShuttle,
         }),
@@ -757,6 +761,16 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
               <QrCode className="w-4 h-4 text-amber-700" />
               <span>{buildingClassQr ? 'Đang tạo thẻ...' : `In Bộ Thẻ QR (${filteredStudents.length})`}</span>
             </button>
+            {canManageTemplates && (
+              <button
+                type="button"
+                onClick={() => setClassManagerOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-950 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 whitespace-nowrap cursor-pointer"
+              >
+                <Layers className="w-4 h-4 text-blue-900" />
+                <span>Cấu hình Lớp TT</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -931,12 +945,34 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
               />
             </div>
             <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Lớp tại Trung tâm</label>
-              <input
-                list="quick-stu-classes"
-                placeholder="VD: Lớp 7A1"
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                Lớp tại Trung tâm <span className="text-rose-600">*</span>
+              </label>
+              <CenterClassSelect
+                required
                 value={newStudent.centerClass}
-                onChange={(e) => setNewStudent({ ...newStudent, centerClass: e.target.value })}
+                centerClasses={workspace.centerClasses}
+                students={workspace.students}
+                timetable={workspace.timetable}
+                onChange={(nextClass, cfg) =>
+                  setNewStudent({
+                    ...newStudent,
+                    centerClass: nextClass,
+                    grade: cfg?.grade || newStudent.grade,
+                  })
+                }
+                onOpenManager={canManageTemplates ? () => setClassManagerOpen(true) : undefined}
+                className="!min-h-[38px]"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                Lớp tại trường (Chính khóa)
+              </label>
+              <input
+                placeholder="VD: 7A2, 10A1..."
+                value={newStudent.schoolClass}
+                onChange={(e) => setNewStudent({ ...newStudent, schoolClass: e.target.value })}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
               />
             </div>
@@ -1105,19 +1141,17 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
             placeholder="Họ và tên học sinh..."
             className="flex-1 min-w-[180px] min-h-[40px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-blue-900"
           />
-          <input
-            type="text"
-            list="quick-stu-classes"
-            value={quickStu.centerClass}
-            onChange={(e) => setQuickStu({ ...quickStu, centerClass: e.target.value })}
-            placeholder="Lớp TT (7A1...)"
-            className="w-full lg:w-32 min-h-[40px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold"
-          />
-          <datalist id="quick-stu-classes">
-            {classOptions.map((c) => (
-              <option key={c} value={c} />
-            ))}
-          </datalist>
+          <div className="w-full lg:w-44">
+            <CenterClassSelect
+              value={quickStu.centerClass}
+              centerClasses={workspace.centerClasses}
+              students={workspace.students}
+              timetable={workspace.timetable}
+              onChange={(nextClass) => setQuickStu({ ...quickStu, centerClass: nextClass })}
+              placeholder="Chọn lớp TT..."
+              className="!min-h-[40px] !text-xs !font-semibold"
+            />
+          </div>
           <input
             type="text"
             value={quickStu.parentPhone}
@@ -1172,14 +1206,17 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
 
           <div className="flex flex-wrap items-center gap-1.5">
             <div className="inline-flex items-center gap-1">
-              <input
-                type="text"
-                list="quick-stu-classes"
-                value={bulkMoveClass}
-                onChange={(e) => setBulkMoveClass(e.target.value)}
-                placeholder="Chuyển lớp..."
-                className="w-28 min-h-[34px] rounded-lg bg-white text-slate-900 px-2 py-1 text-xs font-semibold"
-              />
+              <div className="w-36">
+                <CenterClassSelect
+                  value={bulkMoveClass}
+                  centerClasses={workspace.centerClasses}
+                  students={workspace.students}
+                  timetable={workspace.timetable}
+                  onChange={(nextClass) => setBulkMoveClass(nextClass)}
+                  placeholder="Chuyển lớp TT..."
+                  className="!min-h-[34px] !py-1 !text-xs !font-semibold"
+                />
+              </div>
               {bulkMoveClass.trim() && (
                 <button
                   type="button"
@@ -1426,6 +1463,11 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
                     className="mt-1 w-4 h-4 rounded border-slate-300 text-blue-900 shrink-0"
                   />
                 )}
+                <StudentAvatarThumb
+                  student={st}
+                  size="sm"
+                  onClick={isStaff ? () => setAvatarStudent(st) : undefined}
+                />
                 <button
                   type="button"
                   onClick={() => onOpenDrawer?.({ type: 'STUDENT', id: st.id })}
@@ -1442,7 +1484,7 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
                   </div>
                   <p className="text-sm font-bold text-slate-950 mt-0.5 truncate">{st.fullName}</p>
                   <p className="text-xs text-slate-500 truncate">
-                    {st.schoolClass} · {st.school}
+                    Lớp trường: {st.schoolClass || '—'} · {st.school}
                   </p>
                 </button>
                 <button
@@ -1669,18 +1711,25 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
                   )}
                 </td>
                 <td className="py-3 px-4">
-                  <button
-                    type="button"
-                    onClick={() => onOpenDrawer?.({ type: 'STUDENT', id: st.id })}
-                    className="text-left group cursor-pointer"
-                  >
-                    <p className="font-semibold text-slate-950 group-hover:text-blue-900 transition">
-                      {st.fullName}
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      {st.schoolClass} · {st.school}
-                    </p>
-                  </button>
+                  <div className="flex items-center gap-2.5">
+                    <StudentAvatarThumb
+                      student={st}
+                      size="sm"
+                      onClick={isStaff ? () => setAvatarStudent(st) : undefined}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onOpenDrawer?.({ type: 'STUDENT', id: st.id })}
+                      className="text-left group cursor-pointer min-w-0"
+                    >
+                      <p className="font-semibold text-slate-950 group-hover:text-blue-900 transition">
+                        {st.fullName}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Lớp trường: {st.schoolClass || '—'} · {st.school}
+                      </p>
+                    </button>
+                  </div>
                 </td>
                 <td className="py-3 px-4">
                   <button
@@ -2211,6 +2260,32 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
           );
         }}
         onClose={() => setDeletingStudent(null)}
+      />
+
+      {/* Student 1:1 Avatar & School Class Modal */}
+      <StudentAvatarModal
+        student={avatarStudent}
+        open={Boolean(avatarStudent)}
+        onClose={() => setAvatarStudent(null)}
+        allowSchoolClassEdit={isStaff}
+        onSaved={async () => {
+          setFeedbackMsg('Đã cập nhật ảnh đại diện 1:1 và thông tin lớp tại trường của học sinh.');
+          await onRefresh();
+        }}
+      />
+
+      {/* Center Class Registry CRUD Modal */}
+      <CenterClassManagerModal
+        open={classManagerOpen}
+        onClose={() => setClassManagerOpen(false)}
+        centerClasses={workspace.centerClasses}
+        students={workspace.students}
+        teachers={workspace.teachers}
+        timetable={workspace.timetable}
+        rooms={workspace.rooms.map((r) => r.name)}
+        campuses={workspace.campuses}
+        onRefreshWorkspace={onRefresh}
+        onNotify={(msg) => setFeedbackMsg(msg)}
       />
     </div>
   );

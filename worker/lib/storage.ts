@@ -18,6 +18,12 @@ import { sanitizeSubjectCatalog } from '../../src/lib/subjectCatalog.ts';
 import { ensureDomainCollections } from '../../src/lib/domainMutations.ts';
 import { DEFAULT_AUTH_POLICY } from '../../src/lib/identityPolicy.ts';
 import {
+  isLegacyDefaultContact,
+  OFFICIAL_ZALO_URL,
+  upgradeLegacyContactText,
+} from '../../src/lib/brandWatermark.ts';
+import { mergeCenterClassCatalog } from '../../src/lib/schoolTimetableUtils.ts';
+import {
   WorkerStateConflictError,
   type D1Database,
   type D1PreparedStatement,
@@ -78,6 +84,7 @@ export async function ensureD1RelationalSchema(db: D1Database): Promise<void> {
     'CREATE TABLE IF NOT EXISTS school_schedules (id TEXT PRIMARY KEY, student_id TEXT NOT NULL, student_name TEXT NOT NULL, center_class TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, day_of_week INTEGER NOT NULL, start_time TEXT NOT NULL, end_time TEXT NOT NULL, exam_date TEXT, conflict_note TEXT, source_photo_url TEXT, created_at TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS timetable_change_acks (id TEXT PRIMARY KEY, event_id TEXT NOT NULL, user_id TEXT NOT NULL, user_name TEXT NOT NULL, user_role TEXT NOT NULL, student_id TEXT, acked_at TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS media_assets (id TEXT PRIMARY KEY, r2_key TEXT UNIQUE NOT NULL, url TEXT NOT NULL, category TEXT NOT NULL, mime_type TEXT NOT NULL, size_bytes INTEGER NOT NULL DEFAULT 0, uploaded_by TEXT, student_id TEXT, created_at TEXT NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS center_classes (id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, grade INTEGER NOT NULL, level TEXT NOT NULL, campus TEXT, default_room TEXT, homeroom_teacher TEXT, capacity INTEGER DEFAULT 18, active INTEGER DEFAULT 1, note TEXT, created_at TEXT, updated_at TEXT)',
     'CREATE INDEX IF NOT EXISTS idx_tt_lookup ON timetable_slots(day, period, shift, teacher_id, room)',
     'CREATE INDEX IF NOT EXISTS idx_scores_verify ON score_records(verified, exam_date DESC)',
     'CREATE INDEX IF NOT EXISTS idx_tt_teacher_day ON timetable_slots(teacher_id, day, period, shift)',
@@ -254,6 +261,81 @@ export function normalizeWorkerState(parsed: DatabaseState): DatabaseState {
       roomId,
     };
   });
+
+  parsed.centerClasses = mergeCenterClassCatalog(
+    parsed.centerClasses,
+    parsed.students,
+    parsed.timetable,
+  );
+
+  // Migrate legacy contact numbers (0947 376 444 / 0987 405 186 / 0918 656 265) to Cô Mẫn 0383 884 575
+  // without overriding any custom number configured later by Admin in Backend CMS.
+  if (parsed.siteConfigOverrides) {
+    if (isLegacyDefaultContact(parsed.siteConfigOverrides.hotlineZalo)) {
+      parsed.siteConfigOverrides.hotlineZalo = upgradeLegacyContactText(parsed.siteConfigOverrides.hotlineZalo);
+    }
+    if (isLegacyDefaultContact(parsed.siteConfigOverrides.zaloUrl)) {
+      parsed.siteConfigOverrides.zaloUrl = OFFICIAL_ZALO_URL;
+    }
+    if (isLegacyDefaultContact(parsed.siteConfigOverrides.momoPhone)) {
+      parsed.siteConfigOverrides.momoPhone = upgradeLegacyContactText(parsed.siteConfigOverrides.momoPhone);
+    }
+    if (isLegacyDefaultContact(parsed.siteConfigOverrides.announcementBanner)) {
+      parsed.siteConfigOverrides.announcementBanner = upgradeLegacyContactText(
+        parsed.siteConfigOverrides.announcementBanner,
+      );
+    }
+  }
+  if (Array.isArray(parsed.socialChannels)) {
+    parsed.socialChannels = parsed.socialChannels.map((ch) => ({
+      ...ch,
+      handle: isLegacyDefaultContact(ch.handle) ? upgradeLegacyContactText(ch.handle) : ch.handle,
+      url: isLegacyDefaultContact(ch.url) ? OFFICIAL_ZALO_URL : ch.url,
+    }));
+  }
+  if (Array.isArray(parsed.socialPosts)) {
+    parsed.socialPosts = parsed.socialPosts.map((p) => ({
+      ...p,
+      sourceUrl: isLegacyDefaultContact(p.sourceUrl) ? OFFICIAL_ZALO_URL : p.sourceUrl,
+      excerpt: isLegacyDefaultContact(p.excerpt) ? upgradeLegacyContactText(p.excerpt) : p.excerpt,
+    }));
+  }
+  if (Array.isArray(parsed.courses)) {
+    parsed.courses = parsed.courses.map((c) => ({
+      ...c,
+      highlights: (c.highlights || []).map((h) =>
+        isLegacyDefaultContact(h) ? upgradeLegacyContactText(h) : h,
+      ),
+    }));
+  }
+  if (Array.isArray(parsed.promoBanners)) {
+    parsed.promoBanners = parsed.promoBanners.map((b) => ({
+      ...b,
+      headline: isLegacyDefaultContact(b.headline) ? upgradeLegacyContactText(b.headline) : b.headline,
+      subheadline: isLegacyDefaultContact(b.subheadline)
+        ? upgradeLegacyContactText(b.subheadline)
+        : b.subheadline,
+    }));
+  }
+  if (Array.isArray(parsed.reusableBlocks)) {
+    parsed.reusableBlocks = parsed.reusableBlocks.map((b) => ({
+      ...b,
+      description: isLegacyDefaultContact(b.description)
+        ? upgradeLegacyContactText(b.description)
+        : b.description,
+      htmlContent: isLegacyDefaultContact(b.htmlContent)
+        ? upgradeLegacyContactText(b.htmlContent)
+        : b.htmlContent,
+    }));
+  }
+  if (Array.isArray(parsed.editorialArticles)) {
+    parsed.editorialArticles = parsed.editorialArticles.map((a) => ({
+      ...a,
+      contentHtml: isLegacyDefaultContact(a.contentHtml)
+        ? upgradeLegacyContactText(a.contentHtml)
+        : a.contentHtml,
+    }));
+  }
 
   return parsed;
 }
@@ -524,6 +606,30 @@ export async function syncRelationalD1Tables(
       ),
   );
   const acksSynced = await runBatchedSafe(ackStmts);
+
+  // 11. Center classes catalog
+  const classCatalog = mergeCenterClassCatalog(state.centerClasses, state.students, state.timetable);
+  const classStmts = classCatalog.map((cc) =>
+    db
+      .prepare(
+        'INSERT OR REPLACE INTO center_classes (id, name, grade, level, campus, default_room, homeroom_teacher, capacity, active, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .bind(
+        cc.id,
+        cc.name,
+        Number(cc.grade || 6),
+        ['CAP_1', 'CAP_2', 'CAP_3'].includes(cc.level) ? cc.level : 'CAP_2',
+        cc.campus || '',
+        cc.defaultRoom || '',
+        cc.homeroomTeacherName || cc.homeroomTeacherId || '',
+        Number(cc.capacity || 18),
+        cc.active === false ? 0 : 1,
+        cc.note || null,
+        cc.createdAt || new Date().toISOString(),
+        cc.updatedAt || new Date().toISOString(),
+      ),
+  );
+  await runBatchedSafe(classStmts);
 
   return {
     teachers: teachersSynced,

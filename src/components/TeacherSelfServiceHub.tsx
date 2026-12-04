@@ -74,7 +74,15 @@ import {
   renderTeacherSchedulePngDataUrl,
 } from '../lib/teacherSelfService';
 import { neutralizeSpreadsheetCell } from '../lib/securityGuards';
+import {
+  buildNtHeaderLogoHtml,
+  buildNtWatermarkLayerHtml,
+  buildNtWatermarkPrintCss,
+  OFFICIAL_HOTLINE_LABEL,
+  resolveBrandLogoUrl,
+} from '../lib/brandWatermark';
 import { BrandedPrintModal } from './BrandedPrintModal';
+import { PersonalTimetableActionBar } from './PersonalTimetableActionBar';
 import { TeacherPedagogicalPanel } from './TeacherPedagogicalPanel';
 import { TeacherLibraryPanel, TeacherProposalsPanel } from './TeacherLibraryAndProposalsPanel';
 import { CommunitySocialFeed } from './CommunitySocialFeed';
@@ -608,6 +616,7 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
       )
       .join('');
 
+    const logoUrl = resolveBrandLogoUrl();
     const html = `<!doctype html>
 <html lang="vi">
 <head>
@@ -615,17 +624,18 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Thời khóa biểu cá nhân — ${escapeHtml(activeTeacher.name)}</title>
   <style>
-    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:16px}
-    .card{max-width:860px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden}
-    .hdr{background:#1e3a8a;color:#fff;padding:20px 24px}
-    .hdr h1{margin:0;font-size:20px}
-    .hdr p{margin:6px 0 0;font-size:13px;opacity:.9}
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:16px;-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important}
+    .card{position:relative;z-index:1;max-width:860px;margin:0 auto;background:rgba(255,255,255,0.95);border:1px solid #e2e8f0;border-radius:16px;overflow:hidden}
+    .hdr{background:#1e3a8a;color:#fff;padding:18px 24px;display:flex;align-items:center;gap:14px}
+    .hdr h1{margin:0;font-size:19px}
+    .hdr p{margin:5px 0 0;font-size:13px;opacity:.9}
     .body{padding:20px 24px}
     table{width:100%;border-collapse:collapse;font-size:13px}
     th,td{padding:10px 12px;border-bottom:1px solid #e2e8f0;text-align:left}
     th{background:#f1f5f9;font-weight:700;color:#334155}
     .tag{display:inline-block;padding:2px 6px;border-radius:6px;background:#dbeafe;color:#1e3a8a;font-size:11px;font-weight:700}
     .ftr{padding:14px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b}
+    ${buildNtWatermarkPrintCss({ opacity: 0.06, logoSizePx: 290 })}
     @media (max-width:640px){
       table,thead,tbody,tr,td{display:block;width:100%}
       thead{display:none}
@@ -636,12 +646,16 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
   </style>
 </head>
 <body>
+  ${buildNtWatermarkLayerHtml(logoUrl, 'NHÂN TRÍ · DAYTHEMNHANTRI.COM')}
   <div class="card">
     <div class="hdr">
-      <h1>THỜI KHÓA BIỂU CÁ NHÂN — ${escapeHtml(activeTeacher.name.toUpperCase())}</h1>
-      <p>${escapeHtml(siteConfig?.centerName || 'Trung Tâm Dạy Thêm Học Thêm Nhân Trí')} · Cập nhật: ${escapeHtml(
-        formatVnDateTime(timetableUpdatedAt),
-      )} · ${activeSlots.length} ca/tuần</p>
+      ${buildNtHeaderLogoHtml(logoUrl, 48)}
+      <div>
+        <h1>THỜI KHÓA BIỂU CÁ NHÂN — ${escapeHtml(activeTeacher.name.toUpperCase())}</h1>
+        <p>${escapeHtml(siteConfig?.centerName || 'Trung Tâm Dạy Thêm Học Thêm Nhân Trí')} · Cập nhật: ${escapeHtml(
+          formatVnDateTime(timetableUpdatedAt),
+        )} · ${activeSlots.length} ca/tuần</p>
+      </div>
     </div>
     <div class="body">
       <table>
@@ -650,7 +664,7 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
       </table>
     </div>
     <div class="ftr">
-      Liên hệ Quản lý: ${escapeHtml(siteConfig?.hotlineZalo || '0947 376 444 (Cô Tâm)')} · ${escapeHtml(
+      Liên hệ Quản lý: ${escapeHtml(siteConfig?.hotlineZalo || OFFICIAL_HOTLINE_LABEL)} · ${escapeHtml(
         siteConfig?.contactEmail || 'trungtamnhantri.lxag@gmail.com',
       )}
     </div>
@@ -1317,14 +1331,24 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleOpenPdfPrint}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap min-h-[40px]"
-                >
-                  <FileText className="w-4 h-4" />
-                  <span>Tải / In PDF</span>
-                </button>
+                <PersonalTimetableActionBar
+                  ownerTitle={`Thời khóa biểu cá nhân — ${activeTeacher.name}`}
+                  ownerSubtitle={`${
+                    activeTeacher.teacherGroup === 'TUTOR_REVIEW'
+                      ? 'GV Kiểm trả bài / Phụ đạo'
+                      : 'GV Bộ môn'
+                  } · ${activeSlots.length} ca/tuần`}
+                  roleLabel={
+                    activeTeacher.teacherGroup === 'TUTOR_REVIEW'
+                      ? 'Giáo viên Kiểm trả bài'
+                      : 'Giáo viên Bộ môn'
+                  }
+                  fileBaseName={`TKB_GV_${activeTeacher.shortName.replace(/\s+/g, '_')}`}
+                  teacher={activeTeacher}
+                  centerSlots={activeSlots}
+                  siteConfig={siteConfig}
+                  onNotify={(msg) => setBanner({ type: 'success', text: msg })}
+                />
                 <button
                   type="button"
                   disabled={busyAction === 'excel'}
@@ -1332,7 +1356,7 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap min-h-[40px]"
                 >
                   <FileSpreadsheet className="w-4 h-4" />
-                  <span>Excel (Google Drive)</span>
+                  <span>Excel</span>
                 </button>
                 <button
                   type="button"
@@ -1340,7 +1364,7 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 text-xs font-semibold cursor-pointer whitespace-nowrap min-h-[40px]"
                 >
                   <FileCode2 className="w-4 h-4 text-indigo-700" />
-                  <span>HTML Đính kèm Email</span>
+                  <span>HTML</span>
                 </button>
                 <button
                   type="button"
@@ -1350,14 +1374,6 @@ export const TeacherSelfServiceHub: React.FC<TeacherSelfServiceHubProps> = ({
                 >
                   <ImageIcon className="w-4 h-4 text-blue-900" />
                   <span>Ảnh PNG</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleShareZalo}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-blue-50 text-blue-900 border border-blue-200 text-xs font-semibold cursor-pointer whitespace-nowrap min-h-[40px]"
-                >
-                  <Share2 className="w-4 h-4" />
-                  <span>Zalo</span>
                 </button>
                 <button
                   type="button"

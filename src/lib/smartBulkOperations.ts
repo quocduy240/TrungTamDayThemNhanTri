@@ -278,7 +278,7 @@ export function bulkUpsertStudents(
       : `Lớp ${rawCenterClass}`;
 
     const rawPhone = String(row.parentPhone || '').trim();
-    const normPhone = normalizePhoneVN(rawPhone) || rawPhone || '0947376444';
+    const normPhone = normalizePhoneVN(rawPhone) || rawPhone || '0383884575';
     const parentEmail = String(row.parentEmail || '').trim().toLowerCase();
     const parentEmails = parentEmail && parentEmail.includes('@') ? [parentEmail] : [];
     const requestedCode = String(row.code || '').trim().toUpperCase();

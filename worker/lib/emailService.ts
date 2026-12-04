@@ -39,7 +39,7 @@ export function buildCenterEmailTemplate(
   customNote?: string,
 ): EmailRenderOutput {
   const brand = db.siteConfigOverrides?.centerName || 'Trung Tâm Dạy Thêm Học Thêm Nhân Trí';
-  const hotline = db.siteConfigOverrides?.hotlineZalo || '0918 656 265';
+  const hotline = db.siteConfigOverrides?.hotlineZalo || '0383 884 575 (Cô Mẫn)';
   const scores = (db.scores || []).filter((s) => s.studentId === student.id).slice(0, 8);
   const tuition = (db.tuition || []).filter((t) => t.studentId === student.id).slice(0, 3);
   const attendance = (db.attendance || []).filter((a) => a.studentId === student.id).slice(0, 8);

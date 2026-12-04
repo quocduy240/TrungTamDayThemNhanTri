@@ -24,7 +24,11 @@ import {
   signInWithGmailPopup,
   signOutGmail,
 } from './lib/firebase';
-import { BrandLogo } from './components/BrandLogo';
+import { BRAND_LOGO_URL, BrandLogo } from './components/BrandLogo';
+import {
+  parseSharedTimetableFromLocation,
+  type SharedTimetableSnapshot,
+} from './lib/timetableExportShare';
 import {
   DEFAULT_SITE_CONFIG,
   sanitizeSiteConfig,
@@ -172,6 +176,11 @@ const PublicReceiptVerifyView = lazy(() =>
     default: m.PublicReceiptVerifyView,
   })),
 );
+const SharedTimetablePublicView = lazy(() =>
+  import('./components/SharedTimetablePublicView').then((m) => ({
+    default: m.SharedTimetablePublicView,
+  })),
+);
 
 export default function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
@@ -251,6 +260,9 @@ export default function App() {
     const raw = new URLSearchParams(window.location.search).get('report');
     return raw ? raw.trim() : null;
   });
+  const [sharedTimetable, setSharedTimetable] = useState<SharedTimetableSnapshot | null>(() =>
+    parseSharedTimetableFromLocation(),
+  );
   const [activeReceiptToken, setActiveReceiptToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const raw = new URLSearchParams(window.location.search).get('receipt');
@@ -1200,6 +1212,33 @@ export default function App() {
     }
   }
 
+  // Privacy-safe Shared Personal Timetable View (#shared_tkb=... or ?shared_tkb=...)
+  if (sharedTimetable) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-xs text-slate-500">
+            Đang tải Thời khóa biểu chia sẻ Nhân Trí...
+          </div>
+        }
+      >
+        <SharedTimetablePublicView
+          snapshot={sharedTimetable}
+          siteConfig={siteConfig}
+          onExit={() => {
+            setSharedTimetable(null);
+            if (typeof window !== 'undefined') {
+              const url = new URL(window.location.href);
+              url.searchParams.delete('shared_tkb');
+              if (url.hash.includes('shared_tkb=')) url.hash = '';
+              window.history.replaceState({}, '', url.toString());
+            }
+          }}
+        />
+      </Suspense>
+    );
+  }
+
   // Dynamic QR Student Card, Electronic Progress Report & E-Receipt Landing Views
   if (activeReportToken) {
     return (
@@ -1969,6 +2008,21 @@ export default function App() {
 
       {/* Unified Multi-State Toast Queue (Bottom-nav safe on mobile) */}
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
+
+      {/* Global Official Nhân Trí NT Logo Watermark for Direct Browser Printing (Ctrl+P) */}
+      <div
+        aria-hidden="true"
+        className="hidden print:flex fixed inset-0 pointer-events-none select-none z-0 flex-col items-center justify-center overflow-hidden"
+      >
+        <img
+          src={BRAND_LOGO_URL}
+          alt=""
+          className="w-80 h-80 object-contain opacity-[0.065] -rotate-12"
+        />
+        <span className="mt-2 text-lg font-extrabold tracking-[0.22em] text-blue-900 opacity-[0.055] -rotate-12 uppercase">
+          NHÂN TRÍ · DAYTHEMNHANTRI.COM
+        </span>
+      </div>
     </>
   );
 }

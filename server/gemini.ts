@@ -172,7 +172,7 @@ export async function askNhanTriAdvisor(
 ): Promise<string> {
   return (
     String(contextSummary || '').trim() ||
-    'Trung Tâm Dạy Thêm Nhân Trí (35 Lý Thường Kiệt, TP. Long Xuyên · Zalo Cô Tâm: 0947 376 444) đã tiếp nhận câu hỏi của bạn.'
+    'Trung Tâm Dạy Thêm Nhân Trí (35 Lý Thường Kiệt, TP. Long Xuyên · Zalo Cô Mẫn: 0383 884 575) đã tiếp nhận câu hỏi của bạn.'
   );
 }
 

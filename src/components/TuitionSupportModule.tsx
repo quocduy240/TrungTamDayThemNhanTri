@@ -37,6 +37,7 @@ import {
   findRenewalCandidates,
 } from '../lib/smartAutomationEngine';
 import { BrandedPrintModal } from './BrandedPrintModal';
+import { CenterClassSelect } from './CenterClassManagerPanel';
 import type { QuickDrawerTarget } from './EntityQuickDrawer';
 
 interface TuitionViewProps {
@@ -1988,12 +1989,15 @@ export const SupportSystemModule: React.FC<SupportSystemModuleProps> = ({
               </div>
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Lớp tại Trung tâm *</label>
-                <input
+                <CenterClassSelect
                   required
-                  type="text"
                   value={convertForm.centerClass}
-                  onChange={(e) => setConvertForm({ ...convertForm, centerClass: e.target.value })}
-                  className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                  centerClasses={workspace.centerClasses}
+                  students={workspace.students}
+                  timetable={workspace.timetable}
+                  gradeFilter={Number(convertForm.grade) || null}
+                  onChange={(nextClass) => setConvertForm({ ...convertForm, centerClass: nextClass })}
+                  className="!min-h-[38px] !text-xs"
                 />
               </div>
               <div>

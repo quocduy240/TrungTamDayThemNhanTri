@@ -316,6 +316,24 @@ export interface FamilyProfile {
 
 export type StudentAccessStatus = 'ACTIVE' | 'PENDING_VERIFY' | 'LOCKED';
 
+export type StudentAvatarMode = 'CUSTOM' | 'PRESET' | 'HIDDEN';
+
+export interface CenterClassConfig {
+  id: string;
+  name: string;
+  grade: number;
+  level: EducationLevel;
+  campus: CampusCode;
+  defaultRoom: string;
+  homeroomTeacherId?: string;
+  homeroomTeacherName?: string;
+  capacity: number;
+  active: boolean;
+  note?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface Student {
   id: string;
   ownerUid?: string;
@@ -326,14 +344,20 @@ export interface Student {
   fullName: string;
   grade: number;
   level: EducationLevel;
+  /** Lớp học tại Trung tâm Nhân Trí (do Admin/Quản lý đặt tên & xếp TKB) */
   centerClass: string;
   enrolledClasses?: string[];
+  /** Lớp chính khóa tại trường học (Học sinh, Phụ huynh hoặc Quản lý tự nhập) */
   schoolClass: string;
   school: string;
   homeroomTeacherId?: string;
   homeroomTeacher: string;
   roomId?: string;
   room: string;
+  /** Ảnh đại diện vuông 1:1 của học sinh (tải lên máy tính/Drive, ảnh mẫu, hoặc ẩn ảnh) */
+  avatarUrl?: string;
+  avatarMode?: StudentAvatarMode;
+  avatarPresetId?: string;
   parentName: string;
   parentPhone: string;
   parentSecondaryPhone?: string;
@@ -1160,7 +1184,11 @@ export interface SchoolScheduleItem {
   id: string;
   studentId: string;
   studentName: string;
-  dayOfWeek: number; // 2 (Mon) .. 8 (Sun)
+  dayOfWeek: number; // 2 (Mon) .. 7 (Sat)
+  /** Buổi học chính khóa tại trường (Sáng / Chiều) */
+  session?: 'SANG' | 'CHIEU';
+  /** Tiết học trong buổi (1..5) */
+  lessonPeriod?: 1 | 2 | 3 | 4 | 5;
   startTime: string; // HH:mm
   endTime: string; // HH:mm
   subject: string;
@@ -1172,6 +1200,7 @@ export interface SchoolScheduleItem {
   conflictWithSlotId?: string;
   conflictNote?: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface ExamAssignmentSubmission {
@@ -1218,6 +1247,7 @@ export interface DatabaseState {
   siteConfigOverrides?: Partial<SiteConfig>;
   campuses?: CampusInfo[];
   schools?: SchoolInfo[];
+  centerClasses?: CenterClassConfig[];
   rooms: Room[];
   teachers: Teacher[];
   teacherLeaves: TeacherLeave[];

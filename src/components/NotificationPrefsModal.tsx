@@ -268,7 +268,7 @@ export const NotificationPrefsModal: React.FC<NotificationPrefsModalProps> = ({
                       type="tel"
                       value={pref.zaloPhone || ''}
                       onChange={(e) => setPref({ ...pref, zaloPhone: e.target.value })}
-                      placeholder="Nhập SĐT Zalo nhận tin (VD: 0947376444)"
+                      placeholder="Nhập SĐT Zalo nhận tin (VD: 0383884575)"
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-[#1E3A8A]"
                     />
                   )}

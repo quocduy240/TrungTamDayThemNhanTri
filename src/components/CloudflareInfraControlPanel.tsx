@@ -14,6 +14,7 @@ import {
 import {
   fetchInfraStatus,
   purgeEdgeCache,
+  triggerCloudflareHydrateAll,
   triggerD1Sync,
   triggerR2Offload,
   type InfraStatusResponse,
@@ -54,7 +55,7 @@ export const CloudflareInfraControlPanel: React.FC<CloudflareInfraControlPanelPr
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
-  const [busyAction, setBusyAction] = useState<'sync' | 'purge' | 'offload' | 'toggle' | null>(null);
+  const [busyAction, setBusyAction] = useState<'hydrate' | 'sync' | 'purge' | 'offload' | 'toggle' | null>(null);
   const [purgingTag, setPurgingTag] = useState<string | null>(null);
 
   const loadStatus = useCallback(async () => {
@@ -76,13 +77,33 @@ export const CloudflareInfraControlPanel: React.FC<CloudflareInfraControlPanelPr
     void loadStatus();
   }, [loadStatus]);
 
+  const handleHydrateAll = async () => {
+    setBusyAction('hydrate');
+    setErrorMsg(null);
+    setActionMsg(null);
+    try {
+      const res = await triggerCloudflareHydrateAll();
+      setActionMsg(
+        `Đã nạp & đồng bộ toàn bộ dữ liệu chính thức lên Cloudflare D1 + KV + R2 (v${res.stateVersion} · tắt hoàn toàn Mockdata · chuyển ${res.r2OffloadedCount} ảnh sang R2 · ${res.elapsedMs}ms).`,
+      );
+      await onRefreshWorkspace?.();
+      await loadStatus();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Không thể nạp đồng bộ toàn bộ lên D1 + KV + R2.',
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handleSyncD1 = async () => {
     setBusyAction('sync');
     setErrorMsg(null);
     setActionMsg(null);
     try {
       const res = await triggerD1Sync();
-      setActionMsg(`Đã đồng bộ 11 bảng chuẩn hóa Cloudflare D1 trong ${res.elapsedMs}ms.`);
+      setActionMsg(`Đã đồng bộ toàn bộ bảng chuẩn hóa Cloudflare D1 trong ${res.elapsedMs}ms.`);
       await loadStatus();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Đồng bộ D1 chưa thành công.');
@@ -182,7 +203,7 @@ export const CloudflareInfraControlPanel: React.FC<CloudflareInfraControlPanelPr
             <span>Hạ tầng Cloudflare (D1 · KV · R2) &amp; Kiến trúc Xử lý Thuần Logic</span>
           </h2>
           <p className="text-xs text-slate-500">
-            Lõi nghiệp vụ chạy 100% mã TypeScript thuần (0đ phí token, &lt;10ms), tách bảng D1 chuẩn hóa, Cache KV theo miền và lưu ảnh minh chứng trực tiếp trên R2.
+            Chế độ Chính thức (0 Mockdata · Full CRUD Frontend &amp; Backend) · Tách bảng D1 chuẩn hóa, Cache KV theo miền và lưu ảnh trực tiếp trên Cloudflare R2.
           </p>
         </div>
         <button
@@ -314,6 +335,20 @@ export const CloudflareInfraControlPanel: React.FC<CloudflareInfraControlPanelPr
               <button
                 type="button"
                 disabled={!canManage || busyAction !== null}
+                onClick={() => void handleHydrateAll()}
+                className="min-h-[40px] px-3.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-lg inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                {busyAction === 'hydrate' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                )}
+                <span>Nạp toàn bộ D1 + KV + R2</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!canManage || busyAction !== null}
                 onClick={() => void handleSyncD1()}
                 className="min-h-[40px] px-3.5 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 disabled:opacity-50 rounded-lg inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
@@ -322,7 +357,7 @@ export const CloudflareInfraControlPanel: React.FC<CloudflareInfraControlPanelPr
                 ) : (
                   <Database className="w-3.5 h-3.5" />
                 )}
-                <span>Đồng bộ 11 bảng D1</span>
+                <span>Đồng bộ bảng D1</span>
               </button>
 
               <button

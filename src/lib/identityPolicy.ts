@@ -60,9 +60,13 @@ export function generateAccessPin(): string {
 }
 
 /**
- * Build a ready-to-paste Zalo message for Admin / Cô Tâm to send login credentials to parents.
+ * Build a ready-to-paste Zalo message for Admin to send login credentials to parents.
  */
-export function buildZaloAccessCardText(student: Student, domain = 'daythemnhantri.com'): string {
+export function buildZaloAccessCardText(
+  student: Student,
+  domain = 'daythemnhantri.com',
+  hotlineZalo = '0383 884 575 (Cô Mẫn)',
+): string {
   const phoneDisplay = normalizePhoneVN(student.parentPhone) || student.parentPhone;
   const lines = [
     `[THẺ ĐĂNG NHẬP — TRUNG TÂM DẠY THÊM NHÂN TRÍ]`,
@@ -80,7 +84,7 @@ export function buildZaloAccessCardText(student: Student, domain = 'daythemnhant
     `Hướng dẫn:`,
     `1) Phụ huynh vào mục "Phụ huynh" -> nhập SĐT + Mã PIN (hoặc đăng nhập Gmail đã đăng ký) để xem Học bạ, điểm danh & đóng học phí VietQR.`,
     `2) Học sinh vào mục "Vào lớp (GV & HS)" -> nhập Mã số học sinh (${student.code}) hoặc SĐT/Gmail phụ huynh để xem TKB & luyện đề GDPT 2018.`,
-    `Cần hỗ trợ vui lòng nhắn Zalo Cô Tâm: 0947 376 444.`,
+    `Cần hỗ trợ vui lòng nhắn Zalo / Hotline: ${hotlineZalo}.`,
   ].filter(Boolean);
   return lines.join('\n');
 }

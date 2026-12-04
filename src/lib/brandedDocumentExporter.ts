@@ -62,9 +62,9 @@ function wrapBrandedDocument(params: {
     params.siteConfig?.centerName || 'TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ',
   );
   const domain = escapeHtml(params.siteConfig?.domain || 'daythemnhantri.com');
-  const hotline = escapeHtml(params.siteConfig?.hotlineZalo || '0987 405 186');
+  const hotline = escapeHtml(params.siteConfig?.hotlineZalo || '0383 884 575 (Cô Mẫn)');
   const campus1 = escapeHtml(
-    params.siteConfig?.campus1 || 'CS1: 58/18 Lê Văn Việt, Phường Tăng Nhơn Phú A, TP. Thủ Đức',
+    params.siteConfig?.campus1 || 'Cơ sở 1: 35 Lý Thường Kiệt, TP. Long Xuyên, Tỉnh An Giang',
   );
   const printedAt = escapeHtml(formatTodayVn());
 
@@ -337,7 +337,7 @@ function wrapBrandedDocument(params: {
 <body>
   <div class="watermark-layer" aria-hidden="true">
     <img class="watermark-logo" src="${logoUrl}" alt="" />
-    <div class="watermark-text">NHÂN TRÍ · SINCE 2023</div>
+    <div class="watermark-text">NHÂN TRÍ · DAYTHEMNHANTRI.COM</div>
   </div>
   <div class="page-shell">
     <div class="content-layer">
@@ -639,7 +639,7 @@ export function buildTuitionReceiptDocumentHtml(params: {
   const { record, siteConfig } = params;
   const remaining = Math.max(0, record.totalAmount - record.paidAmount);
   const bankName = siteConfig?.bankName || 'MBBank (Quân Đội)';
-  const bankAccount = siteConfig?.bankAccount || '0987405186';
+  const bankAccount = siteConfig?.bankAccount || '0383884575';
   const bankOwner = siteConfig?.bankOwner || 'TRUNG TAM DAY THEM NHAN TRI';
   const transferContent = `HOCPHI ${record.studentName.toUpperCase()} ${record.monthLabel}`.replace(
     /\s+/g,
@@ -830,7 +830,7 @@ function buildMultiPageBrandedShell(params: {
     params.siteConfig?.centerName || 'TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ',
   );
   const domain = escapeHtml(params.siteConfig?.domain || 'daythemnhantri.com');
-  const hotline = escapeHtml(params.siteConfig?.hotlineZalo || '0947 376 444 (Cô Tâm)');
+  const hotline = escapeHtml(params.siteConfig?.hotlineZalo || '0383 884 575 (Cô Mẫn)');
   const campus1 = escapeHtml(
     params.siteConfig?.campus1 || 'Cơ sở 1: 35 Lý Thường Kiệt, TP. Long Xuyên, Tỉnh An Giang',
   );
@@ -985,7 +985,7 @@ function buildMultiPageBrandedShell(params: {
 <body>
   <div class="watermark-layer" aria-hidden="true">
     <img class="watermark-logo" src="${logoUrl}" alt="" />
-    <div class="watermark-text">NHÂN TRÍ · SINCE 2023</div>
+    <div class="watermark-text">NHÂN TRÍ · DAYTHEMNHANTRI.COM</div>
   </div>
   ${wrappedPages}
 </body>
@@ -1077,7 +1077,7 @@ export function buildBatchTimetablePdfHtml(params: {
               <div class="info-row"><span>GV Phụ trách:</span> <strong>${escapeHtml(student.homeroomTeacher)} (${escapeHtml(student.room)})</strong></div>
               <div class="info-row"><span>Tổng lịch tuần:</span> <strong>${slots.length} ca học</strong></div>
               <div class="info-row"><span>Bù Thể dục:</span> <strong>${escapeHtml(student.eveningMakeupSlot || 'Không trùng lịch')}</strong></div>
-              <div class="info-row"><span>Mã PIN tra cứu QR:</span> <strong style="font-variant-numeric:tabular-nums">${escapeHtml(student.accessPin || 'Liên hệ Cô Tâm')}</strong></div>
+              <div class="info-row"><span>Mã PIN tra cứu QR:</span> <strong style="font-variant-numeric:tabular-nums">${escapeHtml(student.accessPin || 'Liên hệ Cô Mẫn')}</strong></div>
             </div>
             ${
               qrDataUrl
@@ -1109,7 +1109,7 @@ export function buildBatchTimetablePdfHtml(params: {
             <div class="info-row"><span>Trường / Lớp chính khóa:</span> <strong>${escapeHtml(student.school)} · ${escapeHtml(student.schoolClass)}</strong></div>
             <div class="info-row"><span>GV Phụ trách / Phòng:</span> <strong>${escapeHtml(student.homeroomTeacher)} · ${escapeHtml(student.room)}</strong></div>
             <div class="info-row"><span>Lịch bù Thể dục:</span> <strong>${escapeHtml(student.eveningMakeupSlot || 'Không trùng lịch')}</strong></div>
-            <div class="info-row"><span>Mã PIN tra cứu QR:</span> <strong style="font-variant-numeric:tabular-nums">${escapeHtml(student.accessPin || 'Liên hệ Cô Tâm')}</strong></div>
+            <div class="info-row"><span>Mã PIN tra cứu QR:</span> <strong style="font-variant-numeric:tabular-nums">${escapeHtml(student.accessPin || 'Liên hệ Cô Mẫn')}</strong></div>
           </div>
           ${
             qrDataUrl
@@ -1195,7 +1195,7 @@ export function buildStudentQrCardsHtml(params: {
               <div class="qr-card-meta">Lớp: <strong>${escapeHtml(student.centerClass)}</strong> · ${escapeHtml(student.room)}</div>
               <div class="qr-card-meta">Trường: ${escapeHtml(student.school)}</div>
               <div class="qr-card-meta">PH: ${escapeHtml(student.parentName)}</div>
-              <div class="qr-card-pin">Mã PIN phụ huynh: <strong>${escapeHtml(student.accessPin || 'Hỏi Cô Tâm')}</strong></div>
+              <div class="qr-card-pin">Mã PIN phụ huynh: <strong>${escapeHtml(student.accessPin || 'Hỏi Cô Mẫn')}</strong></div>
             </div>
             <div class="qr-card-qrbox">
               <img src="${qrDataUrl}" alt="QR ${escapeHtml(student.code)}" />
@@ -1393,7 +1393,7 @@ export function buildCustomDirectoryPrintHtml(params: {
     siteConfig?.centerName || 'TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ',
   );
   const domain = escapeHtml(siteConfig?.domain || 'daythemnhantri.com');
-  const hotline = escapeHtml(siteConfig?.hotlineZalo || '0947 376 444 (Cô Tâm)');
+  const hotline = escapeHtml(siteConfig?.hotlineZalo || '0383 884 575 (Cô Mẫn)');
   const campus1 = escapeHtml(
     siteConfig?.campus1 || 'Cơ sở 1: 35 Lý Thường Kiệt, TP. Long Xuyên, Tỉnh An Giang',
   );
@@ -1663,7 +1663,7 @@ export function buildCustomDirectoryPrintHtml(params: {
     template.blocks.showWatermark
       ? `<div class="watermark-layer" aria-hidden="true">
           <img class="watermark-logo" src="${logoUrl}" alt="" />
-          <div class="watermark-text">NHÂN TRÍ · SINCE 2023</div>
+          <div class="watermark-text">NHÂN TRÍ · DAYTHEMNHANTRI.COM</div>
         </div>`
       : ''
   }

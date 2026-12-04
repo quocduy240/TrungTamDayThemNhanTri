@@ -7,6 +7,7 @@ import type {
   AuthPolicy,
   AuthUser,
   CampusInfo,
+  CenterClassConfig,
   ClassCheckInRecord,
   CommunityModerationConfig,
   CommunityPost,
@@ -396,6 +397,7 @@ export interface BootstrapPayload {
   siteConfigOverrides?: Partial<SiteConfig>;
   campuses?: CampusInfo[];
   schools?: SchoolInfo[];
+  centerClasses?: CenterClassConfig[];
   communityPosts?: CommunityPost[];
   teacherResources?: TeacherResourceContribution[];
   productionMode?: boolean;
@@ -405,6 +407,7 @@ export interface WorkspacePayload {
   user: AuthUser;
   campuses?: CampusInfo[];
   schools?: SchoolInfo[];
+  centerClasses?: CenterClassConfig[];
   rooms: Room[];
   teachers: Teacher[];
   teacherLeaves: TeacherLeave[];
@@ -1036,6 +1039,21 @@ export async function triggerR2Offload(): Promise<{
   reason?: string;
 }> {
   return apiRequest('/api/v1/infra/offload-r2', { method: 'POST' });
+}
+
+export async function triggerCloudflareHydrateAll(): Promise<{
+  ok: boolean;
+  productionMode: boolean;
+  allowDemoPreview: boolean;
+  stateVersion: number;
+  r2OffloadedCount: number;
+  r2SavedKB: number;
+  r2SnapshotKey: string;
+  purgedTags: string[];
+  d1Counts: InfraStatusResponse['d1Counts'];
+  elapsedMs: number;
+}> {
+  return apiRequest('/api/v1/infra/hydrate-all', { method: 'POST' });
 }
 
 // ============================================================

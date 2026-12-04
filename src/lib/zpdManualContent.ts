@@ -77,7 +77,7 @@ export const FRONTEND_ZPD_MANUALS: Record<FrontendManualPersona, ZpdManualChapte
       {
         step: '04',
         title: 'Đặt lịch tư vấn / Học thử',
-        summary: 'Gửi thông tin SĐT hoặc bấm Zalo Hotline 0987 405 186 để được xếp lớp kiểm tra đầu vào.',
+        summary: 'Gửi thông tin SĐT hoặc bấm Zalo Hotline 0383 884 575 (Cô Mẫn) để được xếp lớp kiểm tra đầu vào.',
         tip: 'Học vụ phản hồi nhanh và cấp tài khoản Phụ huynh + Mã HS NT26 ngay sau khi nhập học.',
         targetAnchor: '#contact',
       },

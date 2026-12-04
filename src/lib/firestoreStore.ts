@@ -27,23 +27,23 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   seoTitle: 'Trung Tâm Dạy Thêm Học Thêm Nhân Trí — daythemnhantri.com',
   seoDescription:
     'Hệ quản trị học vụ CMS, khóa học Cấp 1-2-3, thời khóa biểu động, học bạ online AI, thư viện đề GDPT 2018 và thanh toán học phí trực tuyến tại Long Xuyên.',
-  hotlineZalo: '0947 376 444 (Cô Tâm)',
-  zaloUrl: 'https://zalo.me/0947376444',
+  hotlineZalo: '0383 884 575 (Cô Mẫn)',
+  zaloUrl: 'https://zalo.me/0383884575',
   contactEmail: 'trungtamnhantri.lxag@gmail.com',
   facebookUrl:
     'https://www.facebook.com/people/Trung-t%C3%A2m-d%E1%BA%A1y-th%C3%AAm-Nh%C3%A2n-Tr%C3%AD/61586568261774/',
   campus1: 'Cơ sở 1: 35 Lý Thường Kiệt, TP. Long Xuyên, Tỉnh An Giang',
   campus2: 'Cơ sở 2: Trung Tâm Nhân Trí 2 — TP. Long Xuyên, Tỉnh An Giang',
   announcementBanner:
-    '🎉 Chiêu sinh thường xuyên năm học 2026–2027 (Tiểu học Lớp 1–5 · THCS Trọn gói Lớp 6–9 · Luyện thi vào Lớp 10 & THPT Toán - Văn - Anh - Lý - Hóa - Sinh) · Phụ đạo bù bài MIỄN PHÍ · Liên hệ Cô Tâm: 0947 376 444.',
+    'Chiêu sinh thường xuyên năm học 2026–2027 (Tiểu học Lớp 1–5 · THCS Trọn gói Lớp 6–9 · Luyện thi vào Lớp 10 & THPT Toán - Văn - Anh - Lý - Hóa - Sinh) · Phụ đạo bù bài MIỄN PHÍ · Zalo / Hotline Cô Mẫn: 0383 884 575.',
   showAnnouncement: true,
   defaultFrontendMode: 'NEW_CUSTOMER',
   heroTitleTeacherStudent: 'Cổng Học Tập & Giảng Dạy Nhân Trí',
   heroSubtitleTeacherStudent:
-    'Tra cứu thời khóa biểu Sáng · Chiều · Tối theo thời gian thực, luyện ngân hàng đề chuẩn GDPT 2018 và tải ảnh bài kiểm tra để AI phân tích điểm số ngay lập tức.',
+    'Tra cứu thời khóa biểu Sáng · Chiều · Tối theo thời gian thực, luyện ngân hàng đề chuẩn GDPT 2018 và tải ảnh bài kiểm tra để phân tích điểm số ngay lập tức.',
   heroTitleParent: 'Cổng Theo Dõi Học Tập Phụ Huynh',
   heroSubtitleParent:
-    'Tra cứu Học bạ Online của con, xem chuyên cần & lịch học bù Thể dục, đồng bộ Google Calendar, xuất báo cáo Zalo và thanh toán học phí qua mã VietQR/MoMo.',
+    'Tra cứu Học bạ Online của con, xem chuyên cần, TKB trung tâm & chính khóa ở trường, đồng bộ Google Calendar và thanh toán học phí qua mã VietQR/MoMo.',
   heroTitleCustomer: 'Trung Tâm Dạy Thêm Nhân Trí — Trao tri thức, Gửi yêu thương',
   heroSubtitleCustomer:
     'Hệ thống giáo dục chuẩn mực từ Lớp 1 đến Lớp 12 tại 35 Lý Thường Kiệt, TP. Long Xuyên: Dạy kèm Cấp 1 (phụ đạo bù bài miễn phí), Trọn gói Cấp 2 luyện thi Lớp 10 và Chuyên sâu 6 môn THPT & ĐGNL.',
@@ -54,7 +54,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   bankName: 'Vietcombank CN An Giang',
   bankAccount: '0151000889999',
   bankOwner: 'TRUNG TAM DAY THEM NHAN TRI',
-  momoPhone: '0947 376 444',
+  momoPhone: '0383 884 575',
   enableAiAdvisor: true,
   enableOnlineExams: true,
   enableOnlinePayment: true,

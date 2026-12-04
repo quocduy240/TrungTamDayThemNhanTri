@@ -372,8 +372,8 @@ export const TeacherProposalsPanel: React.FC<TeacherProposalsPanelProps> = ({
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
 
-  const hotline = siteConfig?.hotlineZalo || '0947 376 444 (Cô Tâm)';
-  const zaloUrl = siteConfig?.zaloUrl || 'https://zalo.me/0947376444';
+  const hotline = siteConfig?.hotlineZalo || '0383 884 575 (Cô Mẫn)';
+  const zaloUrl = siteConfig?.zaloUrl || 'https://zalo.me/0383884575';
   const adminEmail = siteConfig?.contactEmail || 'trungtamnhantri.lxag@gmail.com';
   const cleanTel = hotline.replace(/[^\d+]/g, '');
 
@@ -430,7 +430,7 @@ export const TeacherProposalsPanel: React.FC<TeacherProposalsPanelProps> = ({
         <div className="space-y-3 text-xs">
           <div className="bg-white/10 rounded-xl p-3.5 flex items-center justify-between gap-2">
             <div>
-              <div className="text-blue-200 text-[11px]">Hotline Quản lý (Cô Tâm)</div>
+              <div className="text-blue-200 text-[11px]">Hotline Quản lý (Cô Mẫn)</div>
               <div className="font-mono-num text-sm font-bold text-white mt-0.5">{hotline}</div>
             </div>
             {cleanTel && (

@@ -1296,5 +1296,69 @@ export async function handleEdgePlatformRoutes(
     return deps.json({ ok: true, ...result });
   }
 
+  // 26. Full Official Cloudflare D1 + KV + R2 Hydration (locks production mode, syncs D1 SQL + KV + R2 backup)
+  if (pathname === '/api/v1/infra/hydrate-all' && method === 'POST') {
+    if (!isAdminRole(user.role)) {
+      return deps.json({ error: 'Chỉ Admin/SuperAdmin mới được nạp toàn bộ dữ liệu chính thức lên D1 + KV + R2.' }, 403);
+    }
+    const started = Date.now();
+    const db = await deps.loadState(env, ctx);
+    db.productionMode = true;
+    db.productionActivatedAt = db.productionActivatedAt || new Date().toISOString();
+    if (db.authPolicy) {
+      db.authPolicy.allowDemoPreview = false;
+    }
+
+    const r2Offload = await offloadInlineBase64ImagesToR2(env, db, user.name);
+    await deps.saveState(env, db);
+    const d1Counts = env.DB ? await syncRelationalD1Tables(env.DB, db) : null;
+    const kvPurge = await purgeEdgeCacheTags(env, ALL_EDGE_CACHE_TAGS, ctx);
+
+    let r2BackupKey: string | null = null;
+    if (env.MEDIA_BUCKET) {
+      try {
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        r2BackupKey = `backups/official-hydrate-${stamp}.json`;
+        await env.MEDIA_BUCKET.put(
+          r2BackupKey,
+          JSON.stringify({
+            schemaVersion: 2,
+            hydratedAt: new Date().toISOString(),
+            hydratedBy: user.email || user.name,
+            productionMode: true,
+            data: db,
+          }),
+          {
+            httpMetadata: { contentType: 'application/json; charset=utf-8' },
+          },
+        );
+      } catch {
+        r2BackupKey = null;
+      }
+    }
+
+    await appendAuditLogD1(env.DB, {
+      actorName: user.name,
+      actorRole: user.role,
+      action: 'INFRA_HYDRATE_CLOUDFLARE_ALL',
+      targetType: 'CLOUDFLARE',
+      detail: `Hydrated D1 + KV + R2 (v${db.stateVersion || 1}, offload=${r2Offload.migratedCount}, backup=${r2BackupKey || 'none'})`,
+      ipAddress: getClientIp(request),
+    });
+
+    return deps.json({
+      ok: true,
+      productionMode: true,
+      stateVersion: db.stateVersion || 1,
+      d1Counts,
+      r2Offload,
+      r2BackupKey,
+      kvPurgedTags: kvPurge.purgedTags,
+      elapsedMs: Math.max(1, Date.now() - started),
+      message:
+        'Đã nạp và đồng bộ toàn bộ dữ liệu chính thức lên Cloudflare D1 + KV + R2 (đã khóa chế độ chính thức, tắt hoàn toàn dữ liệu mẫu).',
+    });
+  }
+
   return null;
 }

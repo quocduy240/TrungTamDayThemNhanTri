@@ -4,6 +4,7 @@ import type { NationalExam, SiteConfig } from '../types';
 import { apiRequest, type WorkspacePayload } from '../lib/api';
 import { isGradePublished, sanitizeLevelVisibility } from '../lib/gradeLevelConfig';
 import { buildExamDocumentHtml } from '../lib/brandedDocumentExporter';
+import { BRAND_LOGO_URL, BrandLogo } from './BrandLogo';
 import { BrandedPrintModal } from './BrandedPrintModal';
 import { ExamSmartWorkbench } from './ExamSmartWorkbench';
 
@@ -113,11 +114,14 @@ export const ExamLibraryModule: React.FC<ExamLibraryModuleProps> = ({
     return (
       <div className="space-y-6 max-w-4xl">
         <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold text-blue-900">
-              Khối {activeExam.grade} · {activeExam.subject} · {activeExam.curriculumStandard}
-            </p>
-            <h1 className="text-lg font-bold text-slate-950 mt-0.5">{activeExam.title}</h1>
+          <div className="flex items-center gap-3 min-w-0">
+            <BrandLogo size="sm" />
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-blue-900">
+                Khối {activeExam.grade} · {activeExam.subject} · {activeExam.curriculumStandard}
+              </p>
+              <h1 className="text-lg font-bold text-slate-950 mt-0.5">{activeExam.title}</h1>
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <span className="inline-flex items-center gap-1.5 font-mono-num text-sm font-bold text-slate-900 bg-slate-100 px-3 py-1.5 rounded-lg">
@@ -177,11 +181,21 @@ export const ExamLibraryModule: React.FC<ExamLibraryModuleProps> = ({
           </div>
         )}
 
-        <div className="space-y-4">
+        <div className="relative space-y-4">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none select-none fixed inset-0 z-0 flex flex-col items-center justify-center overflow-hidden"
+          >
+            <img
+              src={BRAND_LOGO_URL}
+              alt=""
+              className="w-72 h-72 sm:w-96 sm:h-96 object-contain opacity-[0.045] -rotate-12"
+            />
+          </div>
           {activeExam.questions.map((q, qIdx) => {
             const breakdownItem = result?.breakdown[qIdx];
             return (
-              <div key={q.id} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+              <div key={q.id} className="relative z-10 bg-white/92 border border-slate-200 rounded-xl p-5 space-y-3">
                 <p className="text-sm font-bold text-slate-950">
                   <span className="font-mono-num text-blue-900 mr-2">Câu {qIdx + 1}.</span>
                   {q.prompt}

@@ -54,6 +54,13 @@ import {
   type WorkspacePayload,
 } from '../lib/api';
 import {
+  annotateSchoolScheduleConflicts,
+  getPersonalSlotsForStudent,
+} from '../lib/schoolTimetableUtils';
+import { OfficialSchoolTimetablePanel } from './OfficialSchoolTimetablePanel';
+import { PersonalTimetableActionBar } from './PersonalTimetableActionBar';
+import { StudentAvatarThumb } from './StudentAvatarEditor';
+import {
   ALL_SHIFT_KEYS,
   classesShareStudents,
   DAYS,
@@ -153,7 +160,7 @@ const CLASS_OPTIONS = [
   'Lớp 12',
 ];
 
-type SubTab = 'GRID' | 'REVIEW_GRID' | 'SMART_ADVISOR' | 'SPECIAL_BLOCKS' | 'ROOMS' | 'TEACHERS' | 'LEAVES' | 'PERSONAL';
+type SubTab = 'GRID' | 'REVIEW_GRID' | 'SCHOOL_SCHEDULES' | 'SMART_ADVISOR' | 'SPECIAL_BLOCKS' | 'ROOMS' | 'TEACHERS' | 'LEAVES' | 'PERSONAL';
 
 interface SubstituteSuggestion {
   slot: TimetableSlot;
@@ -198,6 +205,8 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
   const isTeacher = workspace.user.role === 'TEACHER';
 
   const [activeTab, setActiveTab] = useState<SubTab>(canEdit ? 'GRID' : 'PERSONAL');
+  const [selectedSchoolStudentId, setSelectedSchoolStudentId] = useState<string>('');
+  const [schoolScheduleSearch, setSchoolScheduleSearch] = useState('');
   const [editingSpecialBlockId, setEditingSpecialBlockId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
@@ -1496,6 +1505,11 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
             id: 'ROOMS' as SubTab,
             label: `Phòng học (${workspace.rooms.length})`,
             icon: <Building2 className="w-3.5 h-3.5" />,
+          },
+          {
+            id: 'SCHOOL_SCHEDULES' as SubTab,
+            label: `TKB Chính khóa HS (${workspace.students.length})`,
+            icon: <BookOpenCheck className="w-3.5 h-3.5" />,
           },
         ]
       : []),
@@ -4675,6 +4689,145 @@ export const TimetableModule: React.FC<TimetableModuleProps> = ({
           </div>
         </div>
       )}
+
+      {/* Admin/Manager Student Official School Timetables & Conflict Inspector */}
+      {activeTab === 'SCHOOL_SCHEDULES' && canEdit && (() => {
+        const q = schoolScheduleSearch.trim().toLowerCase();
+        const studentRows = workspace.students
+          .filter((st) => {
+            if (!q) return true;
+            return (
+              st.fullName.toLowerCase().includes(q) ||
+              st.code.toLowerCase().includes(q) ||
+              st.centerClass.toLowerCase().includes(q) ||
+              (st.schoolClass || '').toLowerCase().includes(q)
+            );
+          })
+          .map((st) => {
+            const centerSlots = getPersonalSlotsForStudent(st, workspace.timetable);
+            const rawSchool = (workspace.schoolSchedules || []).filter(
+              (s) => s.studentId === st.id && s.kind !== 'EXAM',
+            );
+            const annotated = annotateSchoolScheduleConflicts(rawSchool, centerSlots);
+            const conflicts = annotated.filter((it) => Boolean(it.conflictNote)).length;
+            return { student: st, centerSlots, annotated, conflicts };
+          })
+          .sort((a, b) => b.conflicts - a.conflicts || b.annotated.length - a.annotated.length);
+
+        const activeRow =
+          studentRows.find((r) => r.student.id === selectedSchoolStudentId) || studentRows[0] || null;
+
+        return (
+          <section className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+            <div className="xl:col-span-4 rounded-2xl border border-slate-200 bg-white overflow-hidden flex flex-col">
+              <div className="p-4 border-b border-slate-200 space-y-2.5">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-950">
+                    TKB Chính khóa Học sinh ({studentRows.length})
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Chọn học sinh để đối chiếu lịch trường với lịch trung tâm và xử lý ca trùng giờ.
+                  </p>
+                </div>
+                <input
+                  type="text"
+                  value={schoolScheduleSearch}
+                  onChange={(e) => setSchoolScheduleSearch(e.target.value)}
+                  placeholder="Tìm tên HS, mã HS, lớp trường/TT..."
+                  className="w-full min-h-[40px] px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div className="divide-y divide-slate-100 max-h-[620px] overflow-y-auto">
+                {studentRows.length === 0 ? (
+                  <p className="p-5 text-xs text-slate-500 text-center">
+                    Chưa có học sinh nào trong danh sách.
+                  </p>
+                ) : (
+                  studentRows.map((row) => {
+                    const selected = activeRow?.student.id === row.student.id;
+                    return (
+                      <button
+                        key={row.student.id}
+                        type="button"
+                        onClick={() => setSelectedSchoolStudentId(row.student.id)}
+                        className={`w-full p-3.5 text-left flex items-center gap-3 transition cursor-pointer ${
+                          selected ? 'bg-teal-50/70' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <StudentAvatarThumb student={row.student} size="sm" />
+                        <div className="flex-1 min-w-0">
+                          <div className="text-xs font-bold text-slate-950 truncate">
+                            {row.student.fullName}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            Lớp trường: <strong className="text-[#0F766E]">{row.student.schoolClass || '—'}</strong> · TT:{' '}
+                            <strong className="text-[#1E3A8A]">{row.student.centerClass}</strong>
+                          </div>
+                          <div className="text-[11px] font-mono-num mt-0.5 flex items-center gap-2">
+                            <span className="text-slate-600">{row.annotated.length} tiết trường</span>
+                            {row.conflicts > 0 && (
+                              <span className="font-bold text-amber-800">· ⚠ {row.conflicts} trùng ca TT</span>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            <div className="xl:col-span-8 space-y-4">
+              {activeRow ? (
+                <>
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <StudentAvatarThumb student={activeRow.student} size="md" />
+                      <div className="min-w-0">
+                        <h3 className="text-base font-extrabold text-slate-950 truncate">
+                          {activeRow.student.fullName} ({activeRow.student.code})
+                        </h3>
+                        <p className="text-xs text-slate-600">
+                          Lớp tại trường:{' '}
+                          <strong className="text-[#0F766E]">{activeRow.student.schoolClass || 'Chưa nhập'}</strong> · Lớp TT:{' '}
+                          <strong className="text-[#1E3A8A]">{activeRow.student.centerClass}</strong> ({activeRow.centerSlots.length} ca)
+                        </p>
+                      </div>
+                    </div>
+                    <PersonalTimetableActionBar
+                      ownerTitle={`Thời khóa biểu · ${activeRow.student.fullName}`}
+                      ownerSubtitle={`Lớp trường: ${activeRow.student.schoolClass || '—'} · Lớp TT: ${activeRow.student.centerClass}`}
+                      roleLabel="Hồ sơ Học vụ Nhân Trí"
+                      fileBaseName={`TKB_${activeRow.student.code}_${activeRow.student.fullName.replace(/\s+/g, '_')}`}
+                      student={activeRow.student}
+                      centerSlots={activeRow.centerSlots}
+                      schoolItems={activeRow.annotated}
+                      defaultScope="BOTH"
+                      siteConfig={siteConfig}
+                      onNotify={(msg) => setStatusMessage(msg)}
+                    />
+                  </div>
+
+                  <OfficialSchoolTimetablePanel
+                    student={activeRow.student}
+                    schoolSchedules={workspace.schoolSchedules || []}
+                    centerSlots={activeRow.centerSlots}
+                    canEdit={canEdit}
+                    onSaved={async () => {
+                      await onRefresh();
+                    }}
+                    onNotify={(msg) => setStatusMessage(msg)}
+                  />
+                </>
+              ) : (
+                <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+                  Thêm học sinh để bắt đầu theo dõi Thời khóa biểu Chính khóa tại trường.
+                </div>
+              )}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Multi-Dimensional Smart Ingestion Studio (Timetable / Teachers) */}
       {smartImportEntity && (

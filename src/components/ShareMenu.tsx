@@ -5,6 +5,7 @@ interface ShareMenuProps {
   title: string;
   text?: string;
   url?: string;
+  zaloUrl?: string;
   label?: string;
   size?: 'sm' | 'md';
   align?: 'left' | 'right';
@@ -15,6 +16,7 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
   title,
   text,
   url,
+  zaloUrl,
   label = 'Chia sẻ',
   size = 'sm',
   align = 'right',
@@ -99,7 +101,8 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
   };
 
   const fbShareHref = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}&quote=${encodeURIComponent(shareText)}`;
-  const zaloShareHref = `https://zalo.me/0947376444`;
+  const zaloShareHref =
+    zaloUrl && /^https?:\/\//i.test(zaloUrl) ? zaloUrl : 'https://zalo.me/0383884575';
 
   const triggerClass =
     variant === 'dark'

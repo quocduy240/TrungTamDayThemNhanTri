@@ -48,7 +48,7 @@ export const FANPAGE_POSTS_FEED: FanpagePost[] = [
     tagLabel: 'Tuyển sinh Tiểu học',
     title: 'Tại sao Bố Mẹ và các em nên chọn học tại Nhân Trí?',
     summary:
-      'Cam kết phụ đạo bù bài MIỄN PHÍ khi học sinh chưa theo kịp bài hoặc lỡ buổi học cùng gia đình; lớp nhóm nhỏ tích hợp Toán – Tiếng Anh – Tiếng Việt cho lớp 4 & 5. Liên hệ Cô Tâm: 0947 376 444.',
+      'Cam kết phụ đạo bù bài MIỄN PHÍ khi học sinh chưa theo kịp bài hoặc lỡ buổi học cùng gia đình; lớp nhóm nhỏ tích hợp Toán – Tiếng Anh – Tiếng Việt cho lớp 4 & 5. Liên hệ Zalo Cô Mẫn: 0383 884 575.',
     url: OFFICIAL_FANPAGE_URL,
     thumbnailUrl: '/assets/aistudio/IMG_9566_d1cc9d74.webp',
   },
@@ -126,7 +126,7 @@ export const INITIAL_DB: DatabaseState = {
       highlights: [
         'Đầy đủ lộ trình Tiểu học Khối 1, 2, 3, 4, 5 — rèn chữ, đọc viết vững từ lớp 1–2 và tạo bước đệm chắc vào Cấp 2 ở lớp 3–5',
         'Hỗ trợ phụ đạo thêm MIỄN PHÍ nếu học sinh chưa theo kịp bài hoặc lỡ buổi học cùng gia đình',
-        'Báo cáo tiến độ và nề nếp học tập hằng tuần qua Zalo phụ huynh (Cô Tâm: 0947 376 444)',
+        'Báo cáo tiến độ và nề nếp học tập hằng tuần qua Zalo phụ huynh (Cô Mẫn: 0383 884 575)',
       ],
       highlightsEn: [
         'Complete Primary roadmap across Grades 1–5 with reading, writing, Math & English foundations',
@@ -487,8 +487,8 @@ export const INITIAL_DB: DatabaseState = {
       id: 'ch-zalo',
       platform: 'ZALO',
       label: 'Zalo OA Tư vấn & Học vụ',
-      handle: '0947 376 444 (Cô Tâm)',
-      url: 'https://zalo.me/0947376444',
+      handle: '0383 884 575 (Cô Mẫn)',
+      url: 'https://zalo.me/0383884575',
       autoSyncEnabled: false,
       active: true,
     },
@@ -567,7 +567,7 @@ export const INITIAL_DB: DatabaseState = {
       tagLabel: 'Thông báo Học vụ',
       title: 'Chính sách ưu đãi gia đình nhiều con & đóng nguyên năm 12 tháng năm học 2026–2027',
       excerpt: 'Cộng dồn ưu đãi gia đình gửi từ 2 bé trở lên cùng ưu đãi đóng nguyên năm 12 tháng trên học phí chính, hỗ trợ tư vấn xếp lịch bù Thể dục linh hoạt.',
-      sourceUrl: 'https://zalo.me/0947376444',
+      sourceUrl: 'https://zalo.me/0383884575',
       thumbnailUrl: '/assets/aistudio/IMG_9563_947260de.webp',
       publishedAt: '2026-11-18',
       viewCount: 1185,

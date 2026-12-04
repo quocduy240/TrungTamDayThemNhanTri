@@ -211,12 +211,12 @@ export const PublicProgressReportView: React.FC<{
                 <div className="flex items-center gap-3">
                   <span className="font-mono-num">Lượt phụ huynh xem: {report.parentViewCount}</span>
                   <a
-                    href="https://zalo.me/0947376444"
+                    href="https://zalo.me/0383884575"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="print:hidden inline-flex items-center min-h-[34px] px-3 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg"
                   >
-                    Nhắn Zalo trao đổi với Cô Tâm
+                    Nhắn Zalo Cô Mẫn (0383 884 575)
                   </a>
                 </div>
               </div>

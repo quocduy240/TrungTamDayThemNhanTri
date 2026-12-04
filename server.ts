@@ -56,7 +56,18 @@ import {
   verifyCalendarSubscriptionToken,
 } from './src/lib/calendarToken.ts';
 import { applyTeacherAvatarPatch } from './src/lib/teacherAvatarLibrary.ts';
+import { applyStudentAvatarPatch } from './src/lib/studentAvatarLibrary.ts';
+import {
+  annotateSchoolScheduleConflicts,
+  getPersonalSlotsForStudent,
+  getPersonalSlotsForTeacher,
+  gradeToEducationLevel,
+  inferGradeFromClassName,
+  mergeCenterClassCatalog,
+  SCHOOL_PERIOD_ROWS,
+} from './src/lib/schoolTimetableUtils.ts';
 import type {
+  CenterClassConfig,
   ClassExamAssignment,
   NationalExam,
   SchoolScheduleItem,
@@ -582,7 +593,8 @@ app.get('/api/v1/bootstrap', (_req, res) => {
         ov.philosophy ||
         'Soạn bài, trả bài, làm bài tập theo thời khóa biểu trong lớp · Tận tâm, tận lực, tận tình',
       campuses: campusLabels,
-      hotlineZalo: ov.hotlineZalo || '0947 376 444 (Cô Tâm)',
+      hotlineZalo: ov.hotlineZalo || '0383 884 575 (Cô Mẫn)',
+      zaloUrl: ov.zaloUrl || 'https://zalo.me/0383884575',
       email: ov.contactEmail || 'trungtamnhantri.lxag@gmail.com',
       facebookUrl: ov.facebookUrl || OFFICIAL_FANPAGE_URL,
       domain: ov.domain || 'daythemnhantri.com',
@@ -754,7 +766,7 @@ app.post('/api/v1/auth/parent-login', (req, res) => {
     });
     saveDb(db);
     res.status(401).json({
-      error: 'Số điện thoại hoặc Mã PIN / Mã học sinh chưa chính xác, hoặc hồ sơ đang tạm khóa. Liên hệ Cô Tâm: 0947 376 444.',
+      error: `Số điện thoại hoặc Mã PIN / Mã học sinh chưa chính xác, hoặc hồ sơ đang tạm khóa. Liên hệ ${db.siteConfigOverrides?.hotlineZalo || '0383 884 575 (Cô Mẫn)'}.`,
     });
     return;
   }
@@ -826,7 +838,7 @@ app.post('/api/v1/auth/student-login', (req, res) => {
       });
       saveDb(db);
       res.status(401).json({
-        error: 'Mã số học sinh chưa chính xác hoặc hồ sơ đang tạm khóa. Vui lòng hỏi Giáo viên hoặc Cô Tâm (0947 376 444).',
+        error: `Mã số học sinh chưa chính xác hoặc hồ sơ đang tạm khóa. Vui lòng hỏi Giáo viên hoặc liên hệ ${db.siteConfigOverrides?.hotlineZalo || '0383 884 575 (Cô Mẫn)'}.`,
       });
       return;
     }
@@ -1051,7 +1063,7 @@ app.post('/api/v1/auth/firebase-bridge', async (req, res) => {
 
   if (isD1RegisteredUserBlocked(db, verified.uid, email, SUPER_ADMIN_EMAIL)) {
     res.status(403).json({
-      error: `Tài khoản Gmail ${email} hiện đang bị tạm khóa bởi Quản trị viên. Vui lòng liên hệ Cô Tâm (0947 376 444).`,
+      error: `Tài khoản Gmail ${email} hiện đang bị tạm khóa bởi Quản trị viên. Vui lòng liên hệ ${db.siteConfigOverrides?.hotlineZalo || '0383 884 575 (Cô Mẫn)'}.`,
     });
     return;
   }
@@ -1169,7 +1181,7 @@ app.post('/api/v1/auth/firebase-bridge', async (req, res) => {
     }
     if (parentMatches.length === 0) {
       res.status(403).json({
-        error: `Gmail ${email} chưa được đăng ký trong hồ sơ Phụ huynh tại Nhân Trí. Vui lòng nhắn Zalo Cô Tâm (0947 376 444) để gắn Gmail vào hồ sơ con.`,
+        error: `Gmail ${email} chưa được đăng ký trong hồ sơ Phụ huynh tại Nhân Trí. Vui lòng nhắn Zalo ${db.siteConfigOverrides?.hotlineZalo || '0383 884 575 (Cô Mẫn)'} để gắn Gmail vào hồ sơ con.`,
       });
       return;
     }
@@ -1206,7 +1218,7 @@ app.post('/api/v1/auth/firebase-bridge', async (req, res) => {
   if (portalIntent === 'STUDENT') {
     if (studentMatch) {
       if (studentMatch.accessStatus === 'LOCKED') {
-        res.status(403).json({ error: 'Tài khoản học sinh này đang bị tạm khóa. Vui lòng liên hệ Cô Tâm (0947 376 444).' });
+        res.status(403).json({ error: `Tài khoản học sinh này đang bị tạm khóa. Vui lòng liên hệ ${db.siteConfigOverrides?.hotlineZalo || '0383 884 575 (Cô Mẫn)'}.` });
         return;
       }
       if (!canStudentUsePersonalGmail(studentMatch, policy)) {
@@ -1291,7 +1303,7 @@ app.post('/api/v1/auth/firebase-bridge', async (req, res) => {
     }
 
     res.status(403).json({
-      error: `Gmail ${email} chưa được liên kết với hồ sơ Học sinh hoặc Phụ huynh tại Nhân Trí. Vui lòng liên hệ Cô Tâm (0947 376 444).`,
+      error: `Gmail ${email} chưa được liên kết với hồ sơ Học sinh hoặc Phụ huynh tại Nhân Trí. Vui lòng liên hệ ${db.siteConfigOverrides?.hotlineZalo || '0383 884 575 (Cô Mẫn)'}.`,
     });
     return;
   }
@@ -1463,11 +1475,19 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
     : db.students.filter((s) => allowedStudentIds.has(s.id));
 
   // Strict Timetable Projection by role (zero exposure of unrelated schedules)
+  const linkedTeacherObj =
+    isTeacherUser && user.linkedTeacherId
+      ? db.teachers.find((t) => t.id === user.linkedTeacherId)
+      : undefined;
   const timetable = isManagerUser
     ? db.timetable
     : isTeacherUser
-      ? db.timetable.filter((sl) => !user.linkedTeacherId || sl.teacherId === user.linkedTeacherId)
-      : db.timetable.filter((sl) => students.some((st) => studentBelongsToClass(st, sl.centerClass)));
+      ? linkedTeacherObj
+        ? getPersonalSlotsForTeacher(linkedTeacherObj, db.timetable)
+        : db.timetable.filter((sl) => !user.linkedTeacherId || sl.teacherId === user.linkedTeacherId)
+      : db.timetable.filter((sl) =>
+          students.some((st) => getPersonalSlotsForStudent(st, [sl]).length > 0),
+        );
 
   const scores = isStaff
     ? db.scores
@@ -1530,6 +1550,7 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
   res.json({
     user,
     campuses: db.campuses || [],
+    centerClasses: mergeCenterClassCatalog(db.centerClasses, db.students, db.timetable),
     rooms: db.rooms,
     teachers,
     teacherLeaves,
@@ -1732,7 +1753,7 @@ app.post('/api/v1/enrollments', (req, res) => {
   const numericGrade = Math.min(12, Math.max(1, Number(grade) || 6));
   if (!isGradePublished(numericGrade, db.levelVisibility)) {
     res.status(400).json({
-      error: `Khối lớp ${numericGrade} hiện đang tạm đóng tuyển sinh công khai. Vui lòng liên hệ Zalo Cô Tâm (0947 376 444) để được hỗ trợ.`,
+      error: `Khối lớp ${numericGrade} hiện đang tạm đóng tuyển sinh công khai. Vui lòng liên hệ Zalo ${db.siteConfigOverrides?.hotlineZalo || '0383 884 575 (Cô Mẫn)'} để được hỗ trợ.`,
     });
     return;
   }
@@ -5095,7 +5116,7 @@ app.put('/api/v1/gdpt/score-entries/batch', requireAuth(['MANAGER', 'TEACHER']),
   });
 });
 
-app.post('/api/v1/media/upload', requireAuth(['MANAGER', 'TEACHER']), (req: AuthedRequest, res) => {
+app.post('/api/v1/media/upload', requireAuth(), (req: AuthedRequest, res) => {
   const clientIp = req.ip || 'local';
   if (isRateLimited(clientIp, 'media-upload', 30, 5 * 60_000)) {
     res.status(429).json({ error: 'Bạn tải ảnh quá nhanh. Vui lòng thử lại sau vài phút.' });
@@ -5105,6 +5126,11 @@ app.post('/api/v1/media/upload', requireAuth(['MANAGER', 'TEACHER']), (req: Auth
   const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType : undefined;
   if (!imageBase64) {
     res.status(400).json({ error: 'Vui lòng đính kèm tệp ảnh hợp lệ (JPEG/PNG/WebP).' });
+    return;
+  }
+  const isNonStaff = req.user!.role === 'STUDENT' || req.user!.role === 'PARENT';
+  if (isNonStaff && imageBase64.length > 420_000) {
+    res.status(413).json({ error: 'Ảnh đại diện học sinh phải được nén dưới 300 KB trước khi tải lên.' });
     return;
   }
   try {
@@ -5373,7 +5399,7 @@ app.post('/api/v1/qr/:token/unlock', (req, res) => {
   }
   const pin = String(req.body?.pin || '').trim();
   if (!pin || !studentMatchesSecret(student, pin)) {
-    res.status(401).json({ error: 'Mã PIN xác thực chưa chính xác. Vui lòng kiểm tra trên thẻ hoặc nhắn Zalo Cô Tâm (0947 376 444).' });
+    res.status(401).json({ error: `Mã PIN xác thực chưa chính xác. Vui lòng kiểm tra trên thẻ hoặc nhắn Zalo ${db.siteConfigOverrides?.hotlineZalo || '0383 884 575 (Cô Mẫn)'}.` });
     return;
   }
   res.json({
@@ -5653,6 +5679,7 @@ app.patch('/api/v1/students/:id', requireAuth(['MANAGER']), (req: AuthedRequest,
   if (b.status === 'ACTIVE' || b.status === 'PAUSED') {
     student.status = b.status;
   }
+  applyStudentAvatarPatch(student, b as Record<string, unknown>);
 
   const synced = cascadeSyncStudentUpdate(db, student);
   appendAuditLog(db, {
@@ -5664,6 +5691,335 @@ app.patch('/api/v1/students/:id', requireAuth(['MANAGER']), (req: AuthedRequest,
   });
   saveDb(db);
   res.json({ student, synced });
+});
+
+function canUserMutateStudentSelfOrSchool(
+  user: AuthedRequest['user'] & {},
+  student: DatabaseState['students'][number],
+  db: DatabaseState,
+): boolean {
+  if (user.role === 'SUPER_ADMIN' || user.role === 'ADMIN' || user.role === 'MANAGER') {
+    return true;
+  }
+  const directIds = new Set(getAllowedStudentIds(user));
+  if (directIds.has(student.id)) return true;
+  if (user.role === 'PARENT') {
+    const seed = db.students.filter((s) => directIds.has(s.id));
+    const phones = new Set(seed.map((s) => normalizePhoneVN(s.parentPhone)).filter((p) => p.length >= 8));
+    const emails = new Set<string>();
+    if (user.email && user.email.includes('@')) emails.add(user.email.toLowerCase());
+    seed.forEach((s) => (s.parentEmails || []).forEach((e) => emails.add(e.toLowerCase())));
+    if (student.accessStatus === 'LOCKED') return false;
+    if (phones.has(normalizePhoneVN(student.parentPhone))) return true;
+    if ((student.parentEmails || []).some((e) => emails.has(e.toLowerCase()))) return true;
+  }
+  return false;
+}
+
+// STUDENT SELF-PROFILE: Avatar 1:1 + Official School Class ("Lớp tại trường")
+app.patch('/api/v1/students/:id/self-profile', requireAuth(), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const student = db.students.find((s) => s.id === req.params.id);
+  if (!student) {
+    res.status(404).json({ error: 'Không tìm thấy hồ sơ học sinh.' });
+    return;
+  }
+  if (!canUserMutateStudentSelfOrSchool(user, student, db)) {
+    res.status(403).json({ error: 'Bạn chỉ có quyền cập nhật hồ sơ của chính mình hoặc con đã liên kết.' });
+    return;
+  }
+  const b = (req.body || {}) as Record<string, unknown>;
+  const changedFields: string[] = [];
+
+  if (applyStudentAvatarPatch(student, b)) {
+    changedFields.push('Ảnh đại diện 1:1');
+  }
+  if (typeof b.schoolClass === 'string') {
+    const nextClass = b.schoolClass.trim().slice(0, 40);
+    if (nextClass && nextClass !== student.schoolClass) {
+      student.schoolClass = nextClass;
+      changedFields.push(`Lớp tại trường (${nextClass})`);
+    }
+  }
+  if (typeof b.school === 'string' && b.school.trim()) {
+    const nextSchool = b.school.trim().slice(0, 140);
+    if (nextSchool !== student.school) {
+      student.school = nextSchool;
+      changedFields.push(`Trường học (${nextSchool})`);
+    }
+  }
+
+  appendAuditLog(db, {
+    actorEmail: user.email,
+    actorRole: user.role,
+    action: 'STUDENT_SELF_PROFILE_UPDATED',
+    targetLabel: `${student.fullName} (${student.code})`,
+    detail:
+      changedFields.length > 0
+        ? `Cập nhật: ${changedFields.join(', ')}.`
+        : 'Xác nhận giữ nguyên thông tin cá nhân học sinh.',
+  });
+  saveDb(db);
+  res.json({ student, changedFields });
+});
+
+// OFFICIAL SCHOOL TIMETABLE GRID (Period 1-5 Morning/Afternoon T2-T7 + Auto Conflict Check)
+app.put('/api/v1/students/:id/school-timetable', requireAuth(), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const student = db.students.find((s) => s.id === req.params.id);
+  if (!student) {
+    res.status(404).json({ error: 'Không tìm thấy hồ sơ học sinh.' });
+    return;
+  }
+  if (!canUserMutateStudentSelfOrSchool(user, student, db)) {
+    res.status(403).json({ error: 'Bạn không có quyền chỉnh sửa thời khóa biểu chính khóa của học sinh này.' });
+    return;
+  }
+
+  const b = (req.body || {}) as Record<string, unknown>;
+  const rawEntries = Array.isArray(b.entries) ? b.entries : [];
+  if (rawEntries.length > 60) {
+    res.status(400).json({ error: 'Tối đa 60 tiết chính khóa mỗi tuần (6 ngày × 10 tiết).' });
+    return;
+  }
+
+  if (typeof b.schoolClass === 'string' && b.schoolClass.trim()) {
+    student.schoolClass = b.schoolClass.trim().slice(0, 40);
+  }
+  if (typeof b.school === 'string' && b.school.trim()) {
+    student.school = b.school.trim().slice(0, 140);
+  }
+
+  const nowIso = new Date().toISOString();
+  const dedup = new Map<string, SchoolScheduleItem>();
+  for (const raw of rawEntries) {
+    const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    const subject = String(r.subject || '').trim().slice(0, 60);
+    if (!subject) continue;
+    const dayOfWeek = Math.min(7, Math.max(2, Number(r.dayOfWeek) || 2));
+    const session: 'SANG' | 'CHIEU' = String(r.session || '').toUpperCase() === 'CHIEU' ? 'CHIEU' : 'SANG';
+    const lessonPeriod = Math.min(5, Math.max(1, Number(r.lessonPeriod) || 1)) as 1 | 2 | 3 | 4 | 5;
+    const slotMeta = SCHOOL_PERIOD_ROWS.find((p) => p.session === session && p.lessonPeriod === lessonPeriod);
+    const startTime = String(r.startTime || slotMeta?.startTime || '07:00').trim().slice(0, 10);
+    const endTime = String(r.endTime || slotMeta?.endTime || '07:45').trim().slice(0, 10);
+    const cellKey = `${dayOfWeek}_${session}_${lessonPeriod}`;
+    dedup.set(cellKey, {
+      id: `sch_${student.id}_${cellKey}`,
+      studentId: student.id,
+      studentName: student.fullName,
+      dayOfWeek,
+      session,
+      lessonPeriod,
+      startTime,
+      endTime,
+      subject,
+      room: typeof r.room === 'string' ? r.room.trim().slice(0, 40) || undefined : undefined,
+      kind: 'CLASS',
+      note: typeof r.note === 'string' ? r.note.trim().slice(0, 140) || undefined : undefined,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+  }
+
+  const studentCenterSlots = getPersonalSlotsForStudent(student, db.timetable);
+  const annotated = annotateSchoolScheduleConflicts(Array.from(dedup.values()), studentCenterSlots);
+  const conflictCount = annotated.filter((it) => Boolean(it.conflictNote)).length;
+
+  const existingOthers = (db.schoolSchedules || []).filter(
+    (s) => s.studentId !== student.id || s.kind === 'EXAM',
+  );
+  db.schoolSchedules = [...annotated, ...existingOthers];
+
+  appendAuditLog(db, {
+    actorEmail: user.email,
+    actorRole: user.role,
+    action: 'SCHOOL_TIMETABLE_SAVED',
+    targetLabel: `${student.fullName} (${student.schoolClass || student.centerClass})`,
+    detail: `Lưu ${annotated.length} tiết TKB Chính khóa tại trường (${conflictCount} tiết trùng giờ TKB Trung tâm).`,
+  });
+  saveDb(db);
+  res.json({
+    items: annotated,
+    conflictCount,
+    student,
+  });
+});
+
+// CENTER CLASS REGISTRY CRUD (Admin / Manager configures named classes -> Dropdown in Student forms & Timetable)
+app.get('/api/v1/center-classes', requireAuth(), (_req: AuthedRequest, res) => {
+  const db = loadDb();
+  res.json({
+    centerClasses: mergeCenterClassCatalog(db.centerClasses, db.students, db.timetable),
+  });
+});
+
+app.post('/api/v1/center-classes', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const b = (req.body || {}) as Record<string, unknown>;
+  const name = String(b.name || '').trim().slice(0, 60);
+  if (name.length < 2) {
+    res.status(400).json({ error: 'Vui lòng nhập tên lớp tại trung tâm (tối thiểu 2 ký tự).' });
+    return;
+  }
+  const merged = mergeCenterClassCatalog(db.centerClasses, db.students, db.timetable);
+  if (merged.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
+    res.status(409).json({ error: `Lớp "${name}" đã tồn tại trong danh mục lớp trung tâm.` });
+    return;
+  }
+  const grade = Math.min(12, Math.max(1, Number(b.grade) || inferGradeFromClassName(name)));
+  const teacherObj =
+    typeof b.homeroomTeacherId === 'string'
+      ? db.teachers.find((t) => t.id === b.homeroomTeacherId)
+      : undefined;
+  const nowIso = new Date().toISOString();
+  const created: CenterClassConfig = {
+    id: `cls_${crypto.randomBytes(4).toString('hex')}`,
+    name,
+    grade,
+    level: gradeToEducationLevel(grade),
+    campus: String(b.campus || 'CS1').trim().slice(0, 20) || 'CS1',
+    defaultRoom: String(b.defaultRoom || 'Phòng 1').trim().slice(0, 40) || 'Phòng 1',
+    homeroomTeacherId: teacherObj?.id,
+    homeroomTeacherName:
+      teacherObj?.shortName ||
+      (typeof b.homeroomTeacherName === 'string' ? b.homeroomTeacherName.trim().slice(0, 80) : undefined),
+    capacity: Math.min(60, Math.max(2, Number(b.capacity) || 20)),
+    active: b.active !== false,
+    note: typeof b.note === 'string' ? b.note.trim().slice(0, 160) || undefined : undefined,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  db.centerClasses = [...merged, created];
+  appendAuditLog(db, {
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'CENTER_CLASS_CREATED',
+    targetLabel: created.name,
+    detail: `Tạo lớp trung tâm ${created.name} (Khối ${created.grade} · ${created.campus} · ${created.defaultRoom}).`,
+  });
+  saveDb(db);
+  res.status(201).json({ centerClass: created, centerClasses: db.centerClasses });
+});
+
+app.patch('/api/v1/center-classes/:id', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const merged = mergeCenterClassCatalog(db.centerClasses, db.students, db.timetable);
+  const idx = merged.findIndex((c) => c.id === req.params.id);
+  if (idx < 0) {
+    res.status(404).json({ error: 'Không tìm thấy lớp tại trung tâm.' });
+    return;
+  }
+  const target = { ...merged[idx] };
+  const oldName = target.name;
+  const b = (req.body || {}) as Record<string, unknown>;
+
+  if (typeof b.name === 'string' && b.name.trim().length >= 2) {
+    const nextName = b.name.trim().slice(0, 60);
+    if (
+      nextName.toLowerCase() !== oldName.toLowerCase() &&
+      merged.some((c, i) => i !== idx && c.name.toLowerCase() === nextName.toLowerCase())
+    ) {
+      res.status(409).json({ error: `Tên lớp "${nextName}" đã tồn tại.` });
+      return;
+    }
+    target.name = nextName;
+  }
+  if (b.grade !== undefined) {
+    const g = Math.min(12, Math.max(1, Number(b.grade) || target.grade));
+    target.grade = g;
+    target.level = gradeToEducationLevel(g);
+  }
+  if (typeof b.campus === 'string' && b.campus.trim()) {
+    target.campus = b.campus.trim().slice(0, 20);
+  }
+  if (typeof b.defaultRoom === 'string' && b.defaultRoom.trim()) {
+    target.defaultRoom = b.defaultRoom.trim().slice(0, 40);
+  }
+  if (typeof b.homeroomTeacherId === 'string') {
+    const t = db.teachers.find((x) => x.id === b.homeroomTeacherId);
+    target.homeroomTeacherId = t?.id;
+    target.homeroomTeacherName = t?.shortName || undefined;
+  }
+  if (b.capacity !== undefined) {
+    target.capacity = Math.min(60, Math.max(2, Number(b.capacity) || target.capacity));
+  }
+  if (typeof b.active === 'boolean') target.active = b.active;
+  if (typeof b.note === 'string') target.note = b.note.trim().slice(0, 160) || undefined;
+  target.updatedAt = new Date().toISOString();
+
+  merged[idx] = target;
+  db.centerClasses = merged;
+
+  // Cascade rename across Students, Timetable, Scores, Tuition, and Homework when class name changes
+  let cascadedStudents = 0;
+  let cascadedSlots = 0;
+  if (target.name !== oldName) {
+    db.students.forEach((st) => {
+      if (st.centerClass === oldName) {
+        st.centerClass = target.name;
+        cascadedStudents++;
+      }
+      if (Array.isArray(st.enrolledClasses)) {
+        st.enrolledClasses = st.enrolledClasses.map((c) => (c === oldName ? target.name : c));
+      }
+    });
+    db.timetable.forEach((sl) => {
+      if (sl.centerClass === oldName) {
+        sl.centerClass = target.name;
+        cascadedSlots++;
+      }
+    });
+    db.tuition.forEach((tu) => {
+      if (tu.centerClass === oldName) tu.centerClass = target.name;
+    });
+    (db.homeworkAssignments || []).forEach((hw) => {
+      if (hw.centerClass === oldName) hw.centerClass = target.name;
+    });
+  }
+
+  appendAuditLog(db, {
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'CENTER_CLASS_UPDATED',
+    targetLabel: target.name,
+    detail:
+      target.name !== oldName
+        ? `Đổi tên lớp "${oldName}" → "${target.name}" (đồng bộ ${cascadedStudents} HS & ${cascadedSlots} ca TKB).`
+        : `Cập nhật cấu hình lớp ${target.name} (${target.campus} · ${target.defaultRoom}).`,
+  });
+  saveDb(db);
+  res.json({ centerClass: target, centerClasses: db.centerClasses, cascadedStudents, cascadedSlots });
+});
+
+app.delete('/api/v1/center-classes/:id', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const merged = mergeCenterClassCatalog(db.centerClasses, db.students, db.timetable);
+  const target = merged.find((c) => c.id === req.params.id);
+  if (!target) {
+    res.status(404).json({ error: 'Không tìm thấy lớp tại trung tâm.' });
+    return;
+  }
+  const activeCount = db.students.filter(
+    (s) => s.centerClass.toLowerCase() === target.name.toLowerCase(),
+  ).length;
+  if (activeCount > 0) {
+    res.status(409).json({
+      error: `Lớp "${target.name}" hiện còn ${activeCount} học sinh. Hãy chuyển lớp hoặc tạm ẩn lớp thay vì xóa.`,
+    });
+    return;
+  }
+  db.centerClasses = merged.filter((c) => c.id !== req.params.id);
+  appendAuditLog(db, {
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'CENTER_CLASS_DELETED',
+    targetLabel: target.name,
+    detail: `Đã xóa lớp trống "${target.name}" khỏi danh mục lớp trung tâm.`,
+  });
+  saveDb(db);
+  res.json({ deletedId: req.params.id, centerClasses: db.centerClasses });
 });
 
 // ============================================================
@@ -8876,7 +9232,81 @@ app.post('/api/v1/infra/offload-r2', requireAuth(['ADMIN', 'MANAGER']), (_req, r
     if (next) sch.sourcePhotoUrl = next;
   }
   if (migratedCount > 0) saveDb(db);
-  res.json({ ok: true, migratedCount, savedBytes, r2Attached: false });
+  res.json({ ok: true, migratedCount, savedBytes, savedKB: Math.round(savedBytes / 1024), skippedCount: 0, r2Attached: false });
+});
+
+app.post('/api/v1/infra/hydrate-all', requireAuth(['ADMIN']), async (req: AuthedRequest, res) => {
+  const startedAt = Date.now();
+  const db = loadDb();
+  db.productionMode = true;
+  if (!db.productionActivatedAt) db.productionActivatedAt = new Date().toISOString();
+  db.authPolicy = { ...getPolicy(db), allowDemoPreview: false };
+
+  let migratedCount = 0;
+  let savedBytes = 0;
+  const migrateInline = (val?: string): string | null => {
+    if (!val || !val.startsWith('data:image/')) return null;
+    try {
+      const saved = saveLocalMediaImage(val, 'image/jpeg');
+      if (saved?.url) {
+        migratedCount += 1;
+        savedBytes += Math.max(0, val.length - saved.url.length);
+        return saved.url;
+      }
+    } catch {
+      // skip
+    }
+    return null;
+  };
+  for (const sc of db.scores || []) {
+    const next = migrateInline(sc.imageUrl);
+    if (next) sc.imageUrl = next;
+  }
+  for (const arch of db.examArchives || []) {
+    const next = migrateInline(arch.imageUrl);
+    if (next) arch.imageUrl = next;
+  }
+  for (const sch of db.schoolSchedules || []) {
+    const next = migrateInline(sch.sourcePhotoUrl);
+    if (next) sch.sourcePhotoUrl = next;
+  }
+
+  appendAuditLog(db, {
+    actorEmail: req.user!.email,
+    actorRole: req.user!.role,
+    action: 'POLICY_UPDATE',
+    targetLabel: 'Nạp & Đồng bộ Dữ liệu Chính thức (D1 + KV + R2)',
+    detail: `Khóa chế độ chính thức (0 Mockdata), chuyển ${migratedCount} ảnh sang lưu trữ media, cập nhật snapshot chính thức.`,
+  });
+
+  const nextVersion = saveDb(db);
+  const purged = await purgeEdgeCacheTags(getLocalEdgeEnv(), ALL_EDGE_CACHE_TAGS);
+  const localMedia = listLocalMediaImages();
+  res.json({
+    ok: true,
+    productionMode: true,
+    allowDemoPreview: false,
+    stateVersion: nextVersion,
+    r2OffloadedCount: migratedCount,
+    r2SavedKB: Math.round(savedBytes / 1024),
+    r2SnapshotKey: 'data/cloudflare-official-snapshot.json',
+    purgedTags: purged.purgedTags,
+    d1Counts: {
+      teachers: (db.teachers || []).length,
+      students: (db.students || []).length,
+      timetableSlots: (db.timetable || []).length,
+      scoreRecords: (db.scores || []).length,
+      attendanceRecords: (db.attendance || []).length,
+      tuitionPayments: (db.tuition || []).length,
+      enrollmentLeads: (db.tickets || []).length,
+      classExamAssignments: (db.classExamAssignments || []).length,
+      schoolSchedules: (db.schoolSchedules || []).length,
+      timetableChangeAcks: (db.timetableChangeAcks || []).length,
+      mediaAssets: localMedia.length,
+      auditLogs: (db.auditLogs || []).length,
+    },
+    elapsedMs: Date.now() - startedAt,
+  });
 });
 
 // Global JSON body syntax error & unexpected API error handler (never leaks HTML stack traces)

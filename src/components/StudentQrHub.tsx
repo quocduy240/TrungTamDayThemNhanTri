@@ -91,7 +91,7 @@ export const StudentQrCardModal: React.FC<StudentQrCardModalProps> = ({
   async function handleCopyLink() {
     try {
       await navigator.clipboard.writeText(
-        `Thẻ QR tra cứu học tập Nhân Trí — Em ${student!.fullName} (${student!.code}):\n${qrUrl}\nMã PIN Phụ huynh: ${student!.accessPin || 'Liên hệ Cô Tâm'}`,
+        `Thẻ QR tra cứu học tập Nhân Trí — Em ${student!.fullName} (${student!.code}):\n${qrUrl}\nMã PIN Phụ huynh: ${student!.accessPin || 'Liên hệ Cô Mẫn (0383 884 575)'}`,
       );
       setCopied(true);
       setTimeout(() => setCopied(false), 2500);
@@ -815,7 +815,7 @@ export const DynamicQrLandingView: React.FC<DynamicQrLandingViewProps> = ({
     : 0;
   const vietQrImg = useMemo(() => {
     if (!latestTuition || remainingTuition <= 0) return '';
-    const acct = siteConfig.bankAccount || '0947376444';
+    const acct = siteConfig.bankAccount || '0383884575';
     const owner = siteConfig.bankOwner || 'TRUNG TAM DAY THEM NHAN TRI';
     const info = `HOCPHI ${latestTuition.studentName} ${latestTuition.monthLabel}`;
     return `https://img.vietqr.io/image/MB-${encodeURIComponent(acct)}-compact2.png?amount=${remainingTuition}&addInfo=${encodeURIComponent(info)}&accountName=${encodeURIComponent(owner)}`;
@@ -884,7 +884,7 @@ export const DynamicQrLandingView: React.FC<DynamicQrLandingViewProps> = ({
             <form onSubmit={handleUnlockWithPin} className="space-y-3">
               <label className="block text-xs">
                 <span className="font-semibold text-slate-700">
-                  Nhập Mã PIN Phụ huynh (in trên Thẻ QR hoặc do Cô Tâm cấp)
+                  Nhập Mã PIN Phụ huynh (in trên Thẻ QR hoặc do Cô Mẫn cấp)
                 </span>
                 <input
                   type="password"
@@ -914,7 +914,7 @@ export const DynamicQrLandingView: React.FC<DynamicQrLandingViewProps> = ({
             </form>
 
             <div className="text-[11px] text-slate-500 text-center">
-              Quên mã PIN? Nhắn Zalo Cô Tâm ({siteConfig.hotlineZalo}) để được hỗ trợ ngay.
+              Quên mã PIN? Nhắn Zalo {siteConfig.hotlineZalo} để được hỗ trợ ngay.
             </div>
           </div>
         )}

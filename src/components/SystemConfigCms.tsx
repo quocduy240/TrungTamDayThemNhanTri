@@ -795,12 +795,38 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Hotline / Zalo tư vấn</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Hotline / SĐT liên hệ hiển thị toàn trang
+                </label>
                 <input
                   type="text"
                   value={form.hotlineZalo}
-                  onChange={(e) => setForm({ ...form, hotlineZalo: e.target.value })}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    const digits = nextVal.replace(/\D/g, '');
+                    setForm((prev) => ({
+                      ...prev,
+                      hotlineZalo: nextVal,
+                      zaloUrl:
+                        digits.length >= 9 && (!prev.zaloUrl || prev.zaloUrl.startsWith('https://zalo.me/'))
+                          ? `https://zalo.me/${digits}`
+                          : prev.zaloUrl,
+                    }));
+                  }}
+                  placeholder="VD: 0383 884 575 (Cô Mẫn)"
                   className="w-full h-9 px-3 text-sm border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Liên kết Zalo tư vấn trực tiếp (tự cập nhật toàn bộ nút Zalo)
+                </label>
+                <input
+                  type="url"
+                  value={form.zaloUrl || ''}
+                  onChange={(e) => setForm({ ...form, zaloUrl: e.target.value })}
+                  placeholder="https://zalo.me/0383884575"
+                  className="w-full h-9 px-3 text-sm border border-slate-300 rounded-lg font-mono-num"
                 />
               </div>
               <div>

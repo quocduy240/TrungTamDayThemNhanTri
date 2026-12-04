@@ -200,7 +200,7 @@ export function runDeterministicAdvisor(
     }
 
     lines.push(
-      `Phụ huynh có thể bấm nút "Đăng ký ngay" ở từng gói học hoặc nhắn Zalo ${cfg?.hotlineZalo || '0918.246.810'} để giữ chỗ và nhận lịch xếp lớp phù hợp nhất.`,
+      `Phụ huynh có thể bấm nút "Đăng ký ngay" ở từng gói học hoặc nhắn Zalo ${cfg?.hotlineZalo || '0383 884 575 (Cô Mẫn)'} để giữ chỗ và nhận lịch xếp lớp phù hợp nhất.`,
     );
     return {
       reply: lines.join('\n'),
@@ -305,7 +305,7 @@ export function runDeterministicAdvisor(
       `Thông tin liên hệ chính thức của ${cfg?.centerName || 'Trung Tâm Dạy Thêm Học Thêm Nhân Trí'}:`,
       `• Cơ sở 1: ${cfg?.campus1 || 'Đang cập nhật'}`,
       cfg?.campus2 ? `• Cơ sở 2: ${cfg.campus2}` : '',
-      `• Hotline / Zalo tư vấn trực tiếp: ${cfg?.hotlineZalo || '0918.246.810'}`,
+      `• Hotline / Zalo tư vấn trực tiếp: ${cfg?.hotlineZalo || '0383 884 575 (Cô Mẫn)'}`,
       cfg?.contactEmail ? `• Email học vụ: ${cfg.contactEmail}` : '',
     ].filter(Boolean);
     facts.push(cfg?.hotlineZalo || 'Hotline', cfg?.campus1 || 'CS1');
@@ -344,7 +344,7 @@ export function runDeterministicAdvisor(
   const overview = [
     `Chào bạn! ${cfg?.centerName || 'Trung Tâm Nhân Trí'} chuyên bồi dưỡng Toán, Ngữ văn, Tiếng Anh và các môn tổ hợp GDPT 2018 cho học sinh từ Lớp 1 đến Lớp 12.`,
     activeCourseLines,
-    `• Cơ sở 1: ${cfg?.campus1 || 'Long Xuyên'} · Hotline/Zalo: ${cfg?.hotlineZalo || '0918.246.810'}.`,
+    `• Cơ sở 1: ${cfg?.campus1 || 'Long Xuyên'} · Hotline/Zalo: ${cfg?.hotlineZalo || '0383 884 575 (Cô Mẫn)'}.`,
     `Bạn có thể hỏi cụ thể hơn về "học phí lớp 9", "lịch học Toán lớp 12", "bán trú đưa rước" hoặc "địa chỉ cơ sở" để nhận thông tin chính xác ngay lập tức.`,
   ]
     .filter(Boolean)

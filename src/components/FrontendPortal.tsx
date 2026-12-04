@@ -104,9 +104,10 @@ const BrandedPrintModal = lazy(() =>
 const ExamSmartWorkbench = lazy(() =>
   import('./ExamSmartWorkbench').then((m) => ({ default: m.ExamSmartWorkbench })),
 );
-const ParentTimetableView = lazy(() =>
-  import('./ParentTimetableView').then((m) => ({ default: m.ParentTimetableView })),
+const UnifiedStudentScheduleHub = lazy(() =>
+  import('./UnifiedStudentScheduleHub').then((m) => ({ default: m.UnifiedStudentScheduleHub })),
 );
+import { resolveContactLinks } from '../lib/brandWatermark';
 const QuickClassLookupModal = lazy(() =>
   import('./QuickClassHub').then((m) => ({ default: m.QuickClassLookupModal })),
 );
@@ -637,7 +638,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
       calcAnnual
         ? `• Tổng đóng nguyên năm 12 tháng: ${formatVnd(estimatedFee.totalAmount)} (Tiết kiệm ${formatVnd(estimatedFee.discountAmount)})`
         : null,
-      `Nhờ Cô Tâm tư vấn lịch học phù hợp cho bé giúp gia đình ạ!`,
+      `Nhờ Trung tâm Nhân Trí (${siteConfig.hotlineZalo || '0383 884 575 (Cô Mẫn)'}) tư vấn lịch học phù hợp cho bé giúp gia đình ạ!`,
     ]
       .filter(Boolean)
       .join('\n');
@@ -827,7 +828,8 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   }
 
   const activeModeMeta = MODE_OPTIONS.find((m) => m.id === frontendMode) || MODE_OPTIONS[0];
-  const hotlineDigits = siteConfig.hotlineZalo.replace(/\D/g, '') || '0947376444';
+  const contactLinks = resolveContactLinks(siteConfig);
+  const hotlineDigits = contactLinks.hotlineDigits;
   const fanpageUrl =
     siteConfig.facebookUrl ||
     bootstrap.center.facebookUrl ||
@@ -1413,6 +1415,28 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                         setCameraIntakeOpen(true);
                       }}
                     />
+                    <Suspense
+                      fallback={
+                        <div className="p-4 text-xs text-slate-500 bg-white border border-slate-200 rounded-xl">
+                          Đang tải Thời khóa biểu cá nhân &amp; TKB Chính khóa trường...
+                        </div>
+                      }
+                    >
+                      <UnifiedStudentScheduleHub
+                        student={workspace.students[0]}
+                        allTimetableSlots={liveTimetable}
+                        specialBlocks={
+                          workspace.timetableSpecialBlocks || bootstrap.timetableSpecialBlocks || []
+                        }
+                        schoolSchedules={workspace.schoolSchedules || []}
+                        scores={workspace.scores || []}
+                        siteConfig={siteConfig}
+                        viewerRole="STUDENT"
+                        canEditProfile
+                        canEditSchoolTimetable
+                        onProfileOrScheduleSaved={onRefreshWorkspace}
+                      />
+                    </Suspense>
                     <LiveSyncTimetableHub
                       currentUser={currentUser}
                       timetableChanges={workspace.timetableChanges || []}
@@ -2436,19 +2460,21 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                               </div>
                             }
                           >
-                            <ParentTimetableView
-                              slots={focusedTimetable}
+                            <UnifiedStudentScheduleHub
+                              student={focusedStudent}
+                              allTimetableSlots={liveTimetable}
                               specialBlocks={
                                 workspace?.timetableSpecialBlocks ||
                                 bootstrap.timetableSpecialBlocks ||
                                 []
                               }
-                              student={focusedStudent}
+                              schoolSchedules={workspace?.schoolSchedules || []}
                               scores={focusedScores}
-                              title={`Thời khóa biểu của ${focusedStudent.fullName}`}
-                              subtitle={`${focusedStudent.centerClass} · ${focusedTimetable.length} buổi/tuần · Mặc định bảng đồ họa theo môn học`}
                               siteConfig={siteConfig}
-                              emptyMessage={`Chưa có lịch học được phân công cho lớp ${focusedStudent.centerClass}.`}
+                              viewerRole="PARENT"
+                              canEditProfile={Boolean(currentUser)}
+                              canEditSchoolTimetable={Boolean(currentUser)}
+                              onProfileOrScheduleSaved={onRefreshWorkspace}
                             />
                           </Suspense>
                         </div>
@@ -2719,6 +2745,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                       <ShareMenu
                         title={siteConfig.centerName}
                         text={siteConfig.heroSubtitleCustomer}
+                        zaloUrl={contactLinks.zaloUrl}
                         label="Chia sẻ"
                         size="sm"
                         align="right"
@@ -3278,7 +3305,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                       className="inline-flex items-center justify-center gap-1.5 py-2.5 px-4 bg-blue-700 hover:bg-blue-600 text-white text-sm font-semibold rounded-lg cursor-pointer whitespace-nowrap"
                     >
                       {estimateCopied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                      <span>{estimateCopied ? 'Đã chép dự toán' : 'Chép gửi Zalo Cô Tâm'}</span>
+                      <span>{estimateCopied ? 'Đã chép dự toán' : 'Chép gửi Zalo tư vấn'}</span>
                     </button>
                     <a
                       href={sanitizeSafeUrl(siteConfig.zaloUrl, false) || `https://zalo.me/${hotlineDigits}`}
@@ -3504,6 +3531,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             <ShareMenu
               title={siteConfig.centerName}
               text={siteConfig.heroSubtitleCustomer}
+              zaloUrl={contactLinks.zaloUrl}
               label="Chia sẻ trang"
               size="sm"
               align="right"

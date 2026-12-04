@@ -46,8 +46,26 @@ CREATE TABLE IF NOT EXISTS students (
   pe_conflict_shift TEXT,
   evening_makeup_slot TEXT,
   enrolled_subjects_json TEXT NOT NULL,
+  avatar_url TEXT,
+  avatar_mode TEXT DEFAULT 'PRESET',
+  avatar_preset_id TEXT,
   status TEXT DEFAULT 'ACTIVE',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS center_classes (
+  id TEXT PRIMARY KEY,
+  name TEXT UNIQUE NOT NULL,
+  grade INTEGER NOT NULL,
+  level TEXT NOT NULL CHECK (level IN ('CAP_1', 'CAP_2', 'CAP_3')),
+  campus TEXT,
+  default_room TEXT,
+  homeroom_teacher TEXT,
+  capacity INTEGER DEFAULT 18,
+  active INTEGER DEFAULT 1,
+  note TEXT,
+  created_at TEXT,
+  updated_at TEXT
 );
 
 -- =====================================================================

@@ -270,7 +270,7 @@ export const LevelVisibilityControl: React.FC<LevelVisibilityControlProps> = ({
         <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg flex items-start gap-2.5 text-xs text-amber-950">
           <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
           <p>
-            <strong>Lưu ý:</strong> Cả 3 cấp học hiện đang ở trạng thái <strong>Tạm ẩn (Unpublic)</strong>. Trang chủ công khai sẽ hiển thị thông báo đang cập nhật chương trình và nút liên hệ Zalo Cô Tâm cho đến khi bạn mở lại ít nhất 1 cấp.
+            <strong>Lưu ý:</strong> Cả 3 cấp học hiện đang ở trạng thái <strong>Tạm ẩn (Unpublic)</strong>. Trang chủ công khai sẽ hiển thị thông báo đang cập nhật chương trình và nút liên hệ Zalo Cô Mẫn (0383 884 575) cho đến khi bạn mở lại ít nhất 1 cấp.
           </p>
         </div>
       )}
