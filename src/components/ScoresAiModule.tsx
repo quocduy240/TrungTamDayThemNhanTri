@@ -26,6 +26,7 @@ import { Gdpt2018BackendScorebookPanel } from './Gdpt2018ScorebookPanel';
 import { isGdptConfigRecord } from '../lib/gdpt2018ScoreEngine';
 import { UniversalSmartImportModal } from './UniversalSmartImportModal';
 import { TeacherBulkScorePanel } from './TeacherBulkScorePanel';
+import { SchoolScoresBackendHub } from './SchoolScoresBackendHub';
 import { formatExamTypeLabel, SCORE_EXAM_TYPE_OPTIONS } from '../lib/scoreSmartEngine';
 import type { QuickDrawerTarget } from './EntityQuickDrawer';
 import type { ScoreExamType } from '../types';
@@ -283,6 +284,20 @@ export const ScoresAiModule: React.FC<ScoresAiModuleProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+      )}
+
+      {/* Circular 22 School Gradebook Sync, 3-Column Reconciliation, Excel Class Grid & 1-Touch .xlsx Import */}
+      {canBulkImport && (
+        <SchoolScoresBackendHub
+          workspace={workspace}
+          selectedStudentId={selectedStudentId}
+          onSelectStudentId={(id) => {
+            setSelectedStudentId(id);
+            setManualForm((prev) => ({ ...prev, studentId: id }));
+          }}
+          onRefresh={onRefresh}
+          onNotify={(msg) => setSuccessMsg(msg)}
+        />
       )}
 
       {/* Subject Teacher Bulk Score Entry (Manual Class Grid + Smartphone Photo AI -> CSV + Structured Archive Tree) */}

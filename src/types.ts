@@ -1350,6 +1350,138 @@ export interface DailyStudyChecklistItem {
 
 export type QuickReviewMark = 'THUOC_BAI' | 'CAN_KEM_THEM' | 'VANG';
 
+export type SchoolSubjectCode =
+  | 'TOAN'
+  | 'VAN'
+  | 'ANH'
+  | 'KHTN'
+  | 'SU_DIA'
+  | 'TIN'
+  | 'CONG_NGHE'
+  | 'GDCD'
+  | 'GDTC'
+  | 'NGHE_THUAT'
+  | 'DIA_PHUONG'
+  | 'TRAI_NGHIEM';
+
+export type SchoolEvalType = 'NUMERIC' | 'QUALITATIVE';
+export type SchoolScoreSemester = 'HK1' | 'HK2';
+export type SchoolScoreSourcePriority = 'SCHOOL_OCR' | 'TEACHER_MANUAL' | 'EXCEL_IMPORT';
+
+export interface SchoolScoreRecord {
+  id: string;
+  studentId: string;
+  studentCode: string;
+  studentName: string;
+  centerClass: string;
+  academicYear: string; // e.g. '2026-2027'
+  semester: SchoolScoreSemester;
+  schoolClass: string; // e.g. '6A10', '9A5'
+  subjectCode: SchoolSubjectCode;
+  evalType: SchoolEvalType;
+  /** Numeric scores formatted as strings or numbers, or qualitative marks ('Đ' | 'CĐ'), max 6 */
+  dgtx: string[];
+  gkVal: string | null;
+  ckVal: string | null;
+  /** Official Circular 22 TBM (null if CK missing); provisionalTbm holds early trend */
+  tbmVal: string | null;
+  provisionalTbm?: string | null;
+  tbmIsProvisional: boolean;
+  sourcePriority: SchoolScoreSourcePriority;
+  hasConflict: boolean;
+  conflictSummary?: string;
+  evidenceR2Key?: string;
+  evidenceImageUrl?: string;
+  ocrConfidence?: number;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface CenterPracticeScoreRecord {
+  id: string;
+  studentId: string;
+  studentCode: string;
+  subjectCode: SchoolSubjectCode;
+  examLibraryId?: string;
+  examTitle?: string;
+  score: number;
+  aiMistakeTags: string[];
+  teacherNote?: string;
+  testedAt: string;
+}
+
+export interface SchoolScorePayloadSnapshot {
+  dgtx: string[];
+  gkVal: string | null;
+  ckVal: string | null;
+  tbmVal: string | null;
+}
+
+export interface SchoolScoreAuditLog {
+  id: string;
+  schoolScoreId: string;
+  studentId: string;
+  studentCode: string;
+  studentName: string;
+  subjectCode: SchoolSubjectCode;
+  semester: SchoolScoreSemester;
+  oldSource: SchoolScoreSourcePriority;
+  oldPayload: SchoolScorePayloadSnapshot;
+  newSource: SchoolScoreSourcePriority;
+  newPayload: SchoolScorePayloadSnapshot;
+  diffFields: string[];
+  evidenceImageUrl?: string;
+  resolvedBy?: string;
+  resolvedAt?: string;
+  createdAt: string;
+}
+
+export type InterventionTriggerReason = 'BELOW_5' | 'DROP_1_5';
+export type InterventionAlertStatus = 'OPEN' | 'ASSIGNED_TO_TRA_BAI' | 'COMPLETED';
+
+export interface InterventionAlertRecord {
+  id: string;
+  studentId: string;
+  studentCode: string;
+  studentName: string;
+  centerClass: string;
+  schoolClass: string;
+  subjectCode: SchoolSubjectCode;
+  triggerReason: InterventionTriggerReason;
+  triggerScore: number;
+  previousScore?: number;
+  suggestedExamId?: string;
+  suggestedExamTitle?: string;
+  suggestedPrepId?: string;
+  suggestedPrepTitle?: string;
+  checklistItemId?: string;
+  status: InterventionAlertStatus;
+  assignedTeacherId?: string;
+  assignedTeacherName?: string;
+  note?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface PendingGradebookUploadRecord {
+  id: string;
+  studentId: string;
+  studentCode: string;
+  studentName: string;
+  academicYear: string;
+  semester: SchoolScoreSemester;
+  evidenceR2Key: string;
+  evidenceImageUrl: string;
+  confidenceOverall: number;
+  detectedStudentName?: string;
+  detectedClass?: string;
+  reason: 'LOW_CONFIDENCE' | 'VISION_UNAVAILABLE' | 'NAME_MISMATCH';
+  status: 'NEEDS_MANUAL_REVIEW' | 'RESOLVED';
+  createdAt: string;
+  resolvedBy?: string;
+  resolvedAt?: string;
+}
+
 export interface DatabaseState {
   courses: CoursePackage[];
   siteConfigOverrides?: Partial<SiteConfig>;
@@ -1372,6 +1504,11 @@ export interface DatabaseState {
   scores: ScoreRecord[];
   examArchives?: ExamArchiveItem[];
   scoreAuditLogs?: ScoreSubmissionAuditLog[];
+  schoolScores?: SchoolScoreRecord[];
+  centerPracticeScores?: CenterPracticeScoreRecord[];
+  schoolScoreAuditLogs?: SchoolScoreAuditLog[];
+  interventionAlerts?: InterventionAlertRecord[];
+  pendingGradebookUploads?: PendingGradebookUploadRecord[];
   attendance: AttendanceRecord[];
   tuition: TuitionRecord[];
   expenses: ExpenseRecord[];

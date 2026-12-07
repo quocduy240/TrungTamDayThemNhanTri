@@ -8,6 +8,7 @@ import type {
   AuthUser,
   CampusInfo,
   CenterClassConfig,
+  CenterPracticeScoreRecord,
   ClassCheckInRecord,
   CommunityModerationConfig,
   CommunityPost,
@@ -22,11 +23,14 @@ import type {
   FeedbackTicket,
   GmailAccessBackupSnapshot,
   HomeworkAssignment,
+  InterventionAlertRecord,
+  InterventionAlertStatus,
   MakeupClassRequest,
   MakeupRequestStatus,
   MediaUploadResult,
   NationalExam,
   NotificationSystemConfig,
+  PendingGradebookUploadRecord,
   PrintTemplate,
   ProgressReport,
   PromoBanner,
@@ -36,6 +40,10 @@ import type {
   ReviewGroup,
   Room,
   SchoolInfo,
+  SchoolScoreAuditLog,
+  SchoolScoreRecord,
+  SchoolScoreSemester,
+  SchoolSubjectCode,
   ScoreRecord,
   ScoreSubmissionAuditLog,
   SiteConfig,
@@ -60,6 +68,7 @@ import type {
   UserRole,
   VisionAnalysisMode,
 } from '../types';
+import type { ParsedExcelSheetInput } from './schoolGradebookEngine';
 
 // Session token held strictly in memory (never localStorage/sessionStorage)
 let memoryAuthToken: string | null = null;
@@ -465,6 +474,11 @@ export interface WorkspacePayload {
   trialLeads?: TrialLeadRecord[];
   makeupRequests?: MakeupClassRequest[];
   studyChecklists?: DailyStudyChecklistItem[];
+  schoolScores?: SchoolScoreRecord[];
+  centerPracticeScores?: CenterPracticeScoreRecord[];
+  schoolScoreAuditLogs?: SchoolScoreAuditLog[];
+  interventionAlerts?: InterventionAlertRecord[];
+  pendingGradebookUploads?: PendingGradebookUploadRecord[];
   stateVersion?: number;
 }
 
@@ -1323,6 +1337,113 @@ export async function submitTeacherQuickReviewBatch(payload: {
   return apiRequest('/api/v1/teacher/quick-review-batch', {
     method: 'POST',
     body: JSON.stringify(payload),
+  });
+}
+
+// ============================================================
+// CIRCULAR 22 SCHOOL GRADEBOOK SYNC, RECONCILIATION & EXCEL IMPORT
+// ============================================================
+
+export interface UploadSchoolReportResponse {
+  status: 'SYNCED' | 'NAME_MISMATCH' | 'NEEDS_MANUAL_REVIEW';
+  updatedCount?: number;
+  conflictCount?: number;
+  interventionsCreated?: InterventionAlertRecord[];
+  conflicts?: Array<{ subjectCode: SchoolSubjectCode; summary: string }>;
+  evidenceImageUrl?: string;
+  evidenceR2Key?: string;
+  pendingUpload?: PendingGradebookUploadRecord;
+  message?: string;
+}
+
+export async function uploadSchoolReportImage(payload: {
+  studentId: string;
+  academicYear?: string;
+  semester?: SchoolScoreSemester;
+  imageBase64?: string;
+  mimeType?: string;
+  ocrText?: string;
+  existingEvidenceUrl?: string;
+  existingEvidenceKey?: string;
+  confirmNameMismatch?: boolean;
+}): Promise<UploadSchoolReportResponse> {
+  return apiRequest('/api/scores/upload-school-report', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function saveSchoolGradebookBatch(payload: {
+  entries: Array<{
+    studentId: string;
+    academicYear?: string;
+    semester: SchoolScoreSemester;
+    subjectCode: SchoolSubjectCode;
+    dgtx: Array<string | number | null>;
+    gkVal: string | number | null;
+    ckVal: string | number | null;
+  }>;
+}): Promise<{
+  savedCount: number;
+  interventionsCreated: InterventionAlertRecord[];
+  records: SchoolScoreRecord[];
+}> {
+  return apiRequest('/api/v1/scores/school-gradebook/batch', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function reconcileSchoolScoreRecord(
+  scoreId: string,
+  payload: {
+    action: 'CONFIRM_SCHOOL_OCR' | 'MANUAL_OVERRIDE';
+    dgtx?: Array<string | number | null>;
+    gkVal?: string | number | null;
+    ckVal?: string | number | null;
+    assignToTraBai?: boolean;
+  },
+): Promise<{
+  ok: boolean;
+  record: SchoolScoreRecord;
+  intervention?: InterventionAlertRecord | null;
+}> {
+  return apiRequest(`/api/v1/scores/school-gradebook/${encodeURIComponent(scoreId)}/reconcile`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function importExcelGradebookSheets(payload: {
+  sheets: ParsedExcelSheetInput[];
+  academicYear?: string;
+  semester?: SchoolScoreSemester;
+}): Promise<{
+  importedRows: number;
+  studentsMatched: number;
+  studentsCreated: number;
+  interventionsTriggered: number;
+  sheetsProcessed: string[];
+  summary: string;
+}> {
+  return apiRequest('/api/v1/scores/import-excel', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateInterventionAlertStatus(
+  alertId: string,
+  patch: {
+    status?: InterventionAlertStatus;
+    assignedTeacherId?: string;
+    assignedTeacherName?: string;
+    note?: string;
+  },
+): Promise<{ ok: boolean; alert: InterventionAlertRecord }> {
+  return apiRequest(`/api/v1/scores/interventions/${encodeURIComponent(alertId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
   });
 }
 

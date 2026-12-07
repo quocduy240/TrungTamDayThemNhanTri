@@ -69,6 +69,17 @@ import {
   updateTrialLeadInState,
 } from './src/lib/upgradeWorkflowEngine.ts';
 import {
+  DEFAULT_ACADEMIC_YEAR,
+  ensureInitialSchoolScoresForStudent,
+  importExcelGradebookSheetsInState,
+  reconcileSchoolReportInState,
+  resolveSchoolScoreConflictInState,
+  updateInterventionAlertInState,
+  upsertManualSchoolScoreInState,
+  type ParsedExcelSheetInput,
+} from './src/lib/schoolGradebookEngine.ts';
+import { extractSchoolReportWithGeminiVision } from './server/schoolReportVision.ts';
+import {
   annotateSchoolScheduleConflicts,
   getPersonalSlotsForStudent,
   getPersonalSlotsForTeacher,
@@ -1695,6 +1706,31 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
         ? (db.studyChecklists || [])
         : (db.studyChecklists || []).filter((c) => allowedStudentIds.has(c.studentId));
     })(),
+    schoolScores: (() => {
+      const existing = db.schoolScores || [];
+      if (isStaff) return existing;
+      const scoped = existing.filter((s) => allowedStudentIds.has(s.studentId));
+      if (scoped.length > 0) return scoped;
+      return students.slice(0, 4).flatMap((st) => ensureInitialSchoolScoresForStudent(db, st));
+    })(),
+    centerPracticeScores: isStaff
+      ? (db.centerPracticeScores || [])
+      : (db.centerPracticeScores || []).filter((c) => allowedStudentIds.has(c.studentId)),
+    schoolScoreAuditLogs: isStaff
+      ? (db.schoolScoreAuditLogs || []).slice(0, 250)
+      : (db.schoolScoreAuditLogs || [])
+          .filter((l) => allowedStudentIds.has(l.studentId))
+          .slice(0, 60),
+    interventionAlerts: isStaff
+      ? (db.interventionAlerts || []).slice(0, 200)
+      : (db.interventionAlerts || [])
+          .filter((a) => allowedStudentIds.has(a.studentId))
+          .slice(0, 40),
+    pendingGradebookUploads: isStaff
+      ? (db.pendingGradebookUploads || []).slice(0, 100)
+      : (db.pendingGradebookUploads || [])
+          .filter((p) => allowedStudentIds.has(p.studentId))
+          .slice(0, 20),
     schools: sanitizeSchoolCatalog(db.schools),
     examArchives: isStaff
       ? (db.examArchives || []).slice(0, 250)
@@ -10129,6 +10165,247 @@ app.post('/api/v1/teacher/quick-review-batch', requireAuth(['TEACHER', 'MANAGER'
   );
   if (!result.ok) {
     res.status(400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json(result);
+});
+
+// ============================================================
+// CIRCULAR 22 SCHOOL GRADEBOOK SYNC, GEMINI VISION OCR,
+// RECONCILIATION, EXCEL IMPORT & CLOSED-LOOP INTERVENTION
+// ============================================================
+
+async function handleUploadSchoolReport(req: AuthedRequest, res: express.Response) {
+  const clientIp = String(req.ip || req.socket.remoteAddress || 'local');
+  if (isRateLimited(clientIp, 'school-report-ocr', 15, 5 * 60_000)) {
+    res.status(429).json({ error: 'Bạn tải ảnh bảng điểm quá nhanh. Vui lòng thử lại sau ít phút.' });
+    return;
+  }
+  const db = loadDb();
+  const user = req.user!;
+  const body = (req.body || {}) as Record<string, unknown>;
+  const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user.role);
+
+  const requestedStudentKey = String(body.studentId || body.studentCode || user.linkedStudentId || '').trim();
+  const targetStudent = db.students.find(
+    (s) => s.id === requestedStudentKey || s.code === requestedStudentKey,
+  );
+  if (!targetStudent) {
+    res.status(404).json({ error: 'Không tìm thấy hồ sơ học sinh để đồng bộ bảng điểm.' });
+    return;
+  }
+  if (!isStaff && !canUserAccessStudent(user, targetStudent.id)) {
+    res.status(403).json({ error: 'Bạn không có quyền tải bảng điểm cho học sinh này.' });
+    return;
+  }
+
+  const academicYear = String(body.academicYear || DEFAULT_ACADEMIC_YEAR).trim().slice(0, 20);
+  const semester = String(body.semester || 'HK1').toUpperCase() === 'HK2' ? 'HK2' : 'HK1';
+  const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64 : '';
+  const mimeType = typeof body.mimeType === 'string' ? body.mimeType : 'image/jpeg';
+  const ocrText = typeof body.ocrText === 'string' ? body.ocrText : undefined;
+  const confirmNameMismatch = Boolean(body.confirmNameMismatch);
+
+  let evidenceR2Key = String(body.existingEvidenceKey || '').trim();
+  let evidenceImageUrl = String(body.existingEvidenceUrl || '').trim();
+
+  if (imageBase64 && !evidenceImageUrl) {
+    try {
+      const savedMedia = saveLocalMediaImage(imageBase64, mimeType);
+      const safeCode = targetStudent.code.replace(/[^A-Za-z0-9_-]/g, '');
+      evidenceR2Key = `private/gradebooks/${safeCode}/${academicYear}_${semester}_${Date.now()}.jpg`;
+      evidenceImageUrl = savedMedia.url;
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Ảnh bảng điểm không hợp lệ hoặc vượt quá dung lượng.',
+      });
+      return;
+    }
+  }
+
+  const rawApiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const effectiveApiKey = rawApiKey && rawApiKey !== 'MY_GEMINI_API_KEY' ? rawApiKey : '';
+
+  const visionRes = await extractSchoolReportWithGeminiVision({
+    imageBase64: imageBase64 || undefined,
+    mimeType,
+    ocrText,
+    apiKey: effectiveApiKey,
+  });
+
+  if (!visionRes.ok) {
+    if (evidenceImageUrl && visionRes.reason !== 'INVALID_IMAGE') {
+      if (!Array.isArray(db.pendingGradebookUploads)) db.pendingGradebookUploads = [];
+      const pendingUpload = {
+        id: `pgbu-${Date.now()}`,
+        studentId: targetStudent.id,
+        studentCode: targetStudent.code,
+        studentName: targetStudent.fullName,
+        academicYear,
+        semester: semester as 'HK1' | 'HK2',
+        evidenceR2Key: evidenceR2Key || `private/gradebooks/${targetStudent.code}/${Date.now()}.jpg`,
+        evidenceImageUrl,
+        confidenceOverall: 0,
+        reason: 'VISION_UNAVAILABLE' as const,
+        status: 'NEEDS_MANUAL_REVIEW' as const,
+        createdAt: new Date().toISOString(),
+      };
+      db.pendingGradebookUploads.unshift(pendingUpload);
+      saveDb(db);
+      res.status(202).json({
+        status: 'NEEDS_MANUAL_REVIEW',
+        message: visionRes.error,
+        evidenceImageUrl,
+        evidenceR2Key: pendingUpload.evidenceR2Key,
+        pendingUpload,
+      });
+      return;
+    }
+    res.status(400).json({ error: visionRes.error });
+    return;
+  }
+
+  const resolvedSemester =
+    visionRes.extracted.detected_semester === 'HK2' && !body.semester ? 'HK2' : semester;
+
+  const outcome = reconcileSchoolReportInState(db, {
+    student: targetStudent,
+    academicYear,
+    semester: resolvedSemester,
+    extracted: visionRes.extracted,
+    evidenceR2Key: evidenceR2Key || `private/gradebooks/${targetStudent.code}/${Date.now()}.jpg`,
+    evidenceImageUrl,
+    actorName: user.name,
+    confirmNameMismatch,
+  });
+
+  saveDb(db);
+  res.json({
+    ...outcome,
+    provider: visionRes.provider,
+    extracted: visionRes.extracted,
+    evidenceImageUrl,
+    evidenceR2Key,
+  });
+}
+
+app.post('/api/scores/upload-school-report', requireAuth(), (req: AuthedRequest, res) => {
+  void handleUploadSchoolReport(req, res);
+});
+app.post('/api/v1/scores/upload-school-report', requireAuth(), (req: AuthedRequest, res) => {
+  void handleUploadSchoolReport(req, res);
+});
+
+app.post('/api/v1/scores/school-gradebook/batch', requireAuth(['TEACHER', 'MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const body = (req.body || {}) as {
+    entries?: Array<{
+      studentId: string;
+      academicYear?: string;
+      semester: 'HK1' | 'HK2';
+      subjectCode: string;
+      dgtx?: Array<string | number | null>;
+      gkVal?: string | number | null;
+      ckVal?: string | number | null;
+    }>;
+  };
+  const entries = Array.isArray(body.entries) ? body.entries.slice(0, 150) : [];
+  if (entries.length === 0) {
+    res.status(400).json({ error: 'Chưa có dòng điểm nào để lưu.' });
+    return;
+  }
+
+  const savedRecords = [];
+  const interventionsCreated = [];
+  for (const item of entries) {
+    const out = upsertManualSchoolScoreInState(db, {
+      studentId: String(item.studentId || ''),
+      academicYear: item.academicYear,
+      semester: item.semester === 'HK2' ? 'HK2' : 'HK1',
+      subjectCode: String(item.subjectCode || '') as never,
+      dgtx: Array.isArray(item.dgtx) ? item.dgtx : [],
+      gkVal: item.gkVal ?? null,
+      ckVal: item.ckVal ?? null,
+      sourcePriority: 'TEACHER_MANUAL',
+      actorName: user.name,
+    });
+    if (out.ok) {
+      savedRecords.push(out.record);
+      if (out.intervention) interventionsCreated.push(out.intervention);
+    }
+  }
+
+  saveDb(db);
+  res.json({
+    savedCount: savedRecords.length,
+    interventionsCreated,
+    records: savedRecords,
+  });
+});
+
+app.patch('/api/v1/scores/school-gradebook/:id/reconcile', requireAuth(['TEACHER', 'MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const body = (req.body || {}) as {
+    action?: 'CONFIRM_SCHOOL_OCR' | 'MANUAL_OVERRIDE';
+    dgtx?: Array<string | number | null>;
+    gkVal?: string | number | null;
+    ckVal?: string | number | null;
+    assignToTraBai?: boolean;
+  };
+  const result = resolveSchoolScoreConflictInState(db, String(req.params.id || ''), {
+    action: body.action === 'MANUAL_OVERRIDE' ? 'MANUAL_OVERRIDE' : 'CONFIRM_SCHOOL_OCR',
+    dgtx: body.dgtx,
+    gkVal: body.gkVal,
+    ckVal: body.ckVal,
+    assignToTraBai: Boolean(body.assignToTraBai),
+    actorName: user.name,
+    actorId: user.id,
+  });
+  if (!result.ok) {
+    res.status(404).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json(result);
+});
+
+app.post('/api/v1/scores/import-excel', requireAuth(['TEACHER', 'MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const body = (req.body || {}) as {
+    sheets?: ParsedExcelSheetInput[];
+    academicYear?: string;
+    semester?: 'HK1' | 'HK2';
+  };
+  const sheets = Array.isArray(body.sheets) ? body.sheets.slice(0, 30) : [];
+  if (sheets.length === 0) {
+    res.status(400).json({ error: 'Không tìm thấy dữ liệu sheet trong file Excel.' });
+    return;
+  }
+  const result = importExcelGradebookSheetsInState(db, sheets, {
+    academicYear: body.academicYear,
+    semester: body.semester === 'HK2' ? 'HK2' : 'HK1',
+    actorName: user.name,
+  });
+  saveDb(db);
+  res.json(result);
+});
+
+app.patch('/api/v1/scores/interventions/:id', requireAuth(['TEACHER', 'MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const body = (req.body || {}) as {
+    status?: 'OPEN' | 'ASSIGNED_TO_TRA_BAI' | 'COMPLETED';
+    assignedTeacherId?: string;
+    assignedTeacherName?: string;
+    note?: string;
+  };
+  const result = updateInterventionAlertInState(db, String(req.params.id || ''), body, user.name);
+  if (!result.ok) {
+    res.status(404).json({ error: result.error });
     return;
   }
   saveDb(db);

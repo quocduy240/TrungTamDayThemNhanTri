@@ -104,6 +104,7 @@ import {
   StudentDailyChecklistCard,
   TeacherQuickGroupReviewPanel,
 } from './RolePortalWidgets';
+import { SchoolGradebookAppView } from './SchoolGradebookAppView';
 import {
   StudentAssignedExamsAndSyncCard,
   UnifiedStudent360Timeline,
@@ -1477,6 +1478,28 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                       pedagogicalNotes={workspace.pedagogicalNotes || []}
                       onRefresh={onRefreshWorkspace}
                     />
+                    <SchoolGradebookAppView
+                      student={workspace.students[0]}
+                      schoolScores={workspace.schoolScores || []}
+                      centerPracticeScores={workspace.centerPracticeScores || []}
+                      legacyScores={workspace.scores || []}
+                      auditLogs={workspace.schoolScoreAuditLogs || []}
+                      interventionAlerts={workspace.interventionAlerts || []}
+                      pendingUploads={workspace.pendingGradebookUploads || []}
+                      exams={liveExams}
+                      teacherResources={workspace.teacherResources || []}
+                      viewerRole="STUDENT"
+                      onRefresh={onRefreshWorkspace}
+                      onStartExam={(exam) => {
+                        setActiveAssignmentId(null);
+                        setActiveExam(exam);
+                        setExamAnswers({});
+                        setExamResult(null);
+                        document
+                          .getElementById('luyen-de-gdpt')
+                          ?.scrollIntoView({ behavior: 'smooth' });
+                      }}
+                    />
                     <StudentAssignedExamsAndSyncCard
                       student={workspace.students[0]}
                       assignments={workspace.classExamAssignments || []}
@@ -2426,6 +2449,23 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                       makeupRequests={workspace.makeupRequests || []}
                       studyChecklists={workspace.studyChecklists || []}
                       tuition={workspace.tuition || []}
+                      onRefresh={onRefreshWorkspace}
+                    />
+                  )}
+
+                  {/* Circular 22 Official School Gradebook ("KQ Học Tập") + Smartphone Photo Sync & Progress Chart */}
+                  {focusedStudent && (
+                    <SchoolGradebookAppView
+                      student={focusedStudent}
+                      schoolScores={workspace.schoolScores || []}
+                      centerPracticeScores={workspace.centerPracticeScores || []}
+                      legacyScores={workspace.scores || []}
+                      auditLogs={workspace.schoolScoreAuditLogs || []}
+                      interventionAlerts={workspace.interventionAlerts || []}
+                      pendingUploads={workspace.pendingGradebookUploads || []}
+                      exams={liveExams}
+                      teacherResources={workspace.teacherResources || []}
+                      viewerRole="PARENT"
                       onRefresh={onRefreshWorkspace}
                     />
                   )}
