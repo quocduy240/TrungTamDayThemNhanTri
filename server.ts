@@ -58,6 +58,17 @@ import {
 import { applyTeacherAvatarPatch } from './src/lib/teacherAvatarLibrary.ts';
 import { applyStudentAvatarPatch } from './src/lib/studentAvatarLibrary.ts';
 import {
+  applyTeacherQuickGroupReviewInState,
+  createMakeupRequestInState,
+  createTrialLeadInState,
+  ensureDefaultChecklistsForStudent,
+  getTodayIsoDate,
+  normalizeRoomInput,
+  toggleStudyChecklistInState,
+  updateMakeupRequestInState,
+  updateTrialLeadInState,
+} from './src/lib/upgradeWorkflowEngine.ts';
+import {
   annotateSchoolScheduleConflicts,
   getPersonalSlotsForStudent,
   getPersonalSlotsForTeacher,
@@ -1669,6 +1680,21 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
     timetableUpdatedAt: db.timetableUpdatedAt || new Date().toISOString(),
     timetableVersion: db.timetableVersion || 1,
     stateVersion: db.stateVersion || 1,
+    trialLeads: isManagerUser ? (db.trialLeads || []) : [],
+    makeupRequests: isStaff
+      ? (db.makeupRequests || [])
+      : (db.makeupRequests || []).filter((m) => allowedStudentIds.has(m.studentId)),
+    studyChecklists: (() => {
+      const todayIso = getTodayIsoDate();
+      if (!isStaff && students.length > 0) {
+        for (const st of students.slice(0, 4)) {
+          ensureDefaultChecklistsForStudent(db, st.id, todayIso);
+        }
+      }
+      return isStaff
+        ? (db.studyChecklists || [])
+        : (db.studyChecklists || []).filter((c) => allowedStudentIds.has(c.studentId));
+    })(),
     schools: sanitizeSchoolCatalog(db.schools),
     examArchives: isStaff
       ? (db.examArchives || []).slice(0, 250)
@@ -2344,7 +2370,7 @@ app.post('/api/v1/teachers', requireAuth(['MANAGER']), (req: AuthedRequest, res)
     experienceYears: Math.max(0, Math.min(60, Number(b.experienceYears) || 3)),
     phone: normalizePhoneVN(String(b.phone || '')) || String(b.phone || '').trim().slice(0, 40),
     email: typeof b.email === 'string' && b.email.includes('@') ? b.email.trim().toLowerCase().slice(0, 160) : undefined,
-    roomDefault: String(b.roomDefault || db.rooms[0]?.name || 'Phòng 1').trim().slice(0, 60),
+    roomDefault: normalizeRoomInput(String(b.roomDefault || db.rooms[0]?.name || 'Phòng 1')).slice(0, 60),
     status: b.status === 'ON_LEAVE' ? 'ON_LEAVE' : 'ACTIVE',
     availability: Array.isArray(b.availability) && b.availability.length > 0 ? b.availability.map(String) : [...ALL_SHIFT_KEYS],
   };
@@ -2414,7 +2440,7 @@ app.patch('/api/v1/teachers/:id', requireAuth(['MANAGER']), (req: AuthedRequest,
     const cleaned = b.email.trim().toLowerCase();
     teacher.email = cleaned && cleaned.includes('@') ? cleaned.slice(0, 160) : undefined;
   }
-  if (typeof b.roomDefault === 'string' && b.roomDefault.trim()) teacher.roomDefault = b.roomDefault.trim().slice(0, 60);
+  if (typeof b.roomDefault === 'string' && b.roomDefault.trim()) teacher.roomDefault = normalizeRoomInput(b.roomDefault).slice(0, 60);
   if (b.status === 'ACTIVE' || b.status === 'ON_LEAVE') teacher.status = b.status;
   if (Array.isArray(b.availability)) {
     teacher.availability = b.availability.map(String).filter((k: string) => ALL_SHIFT_KEYS.includes(k));
@@ -9976,6 +10002,137 @@ app.post('/api/library/resources', requireAuth(EXAM_STUDIO_STAFF_ROLES), (req: A
   }
   saveDb(db);
   res.status(201).json({ item: result.item });
+});
+
+// ============================================================
+// PHASE 2-4 DETERMINISTIC WORKFLOW ROUTES (LEADS / MAKEUP / CHECKLIST / QUICK REVIEW)
+// ============================================================
+
+app.post('/api/v1/leads', (req, res) => {
+  const clientIp = String(req.ip || req.socket.remoteAddress || 'local');
+  if (isRateLimited(clientIp, 'public-lead', 12, 10 * 60_000)) {
+    res.status(429).json({
+      error: 'Bạn gửi yêu cầu quá nhanh. Vui lòng thử lại sau ít phút hoặc nhắn Zalo 0383.884.575.',
+    });
+    return;
+  }
+  const db = loadDb();
+  const result = createTrialLeadInState(db, (req.body || {}) as Record<string, unknown>);
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.status(201).json({ lead: result.lead });
+});
+
+app.get('/api/v1/leads', requireAuth(['MANAGER']), (_req, res) => {
+  const db = loadDb();
+  res.json({ leads: db.trialLeads || [] });
+});
+
+app.patch('/api/v1/leads/:id', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = updateTrialLeadInState(
+    db,
+    String(req.params.id || ''),
+    (req.body || {}) as Record<string, unknown>,
+    req.user!.name,
+  );
+  if (!result.ok) {
+    res.status(404).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json({ lead: result.lead });
+});
+
+app.post('/api/v1/makeup-requests', requireAuth(), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const body = (req.body || {}) as Record<string, unknown>;
+  const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user.role);
+  const requestedStudentId = String(body.studentId || '').trim();
+  const targetStudent = db.students.find(
+    (s) => s.id === requestedStudentId || s.code === requestedStudentId,
+  );
+  if (!targetStudent) {
+    res.status(404).json({ error: 'Không tìm thấy hồ sơ học sinh.' });
+    return;
+  }
+  if (!isStaff && !canUserAccessStudent(user, targetStudent.id)) {
+    res.status(403).json({ error: 'Bạn không có quyền đăng ký học bù cho học sinh này.' });
+    return;
+  }
+  const result = createMakeupRequestInState(
+    db,
+    { ...body, studentId: targetStudent.id },
+    { id: user.id, name: user.name, role: user.role },
+  );
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.status(201).json({ request: result.request });
+});
+
+app.patch('/api/v1/makeup-requests/:id', requireAuth(['TEACHER', 'MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const result = updateMakeupRequestInState(
+    db,
+    String(req.params.id || ''),
+    (req.body || {}) as Record<string, unknown>,
+    req.user!.name,
+  );
+  if (!result.ok) {
+    res.status(404).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json({ request: result.request });
+});
+
+app.post('/api/v1/study-checklists/toggle', requireAuth(), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const body = (req.body || {}) as Record<string, unknown>;
+  const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user.role);
+  const studentId = String(body.studentId || '').trim();
+  if (!isStaff && studentId) {
+    const targetStudent = db.students.find((s) => s.id === studentId);
+    if (!targetStudent || !canUserAccessStudent(user, targetStudent.id)) {
+      res.status(403).json({ error: 'Bạn không có quyền cập nhật mục học tập này.' });
+      return;
+    }
+  }
+  const result = toggleStudyChecklistInState(
+    db,
+    body,
+    { id: user.id, name: user.name, role: user.role },
+  );
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json({ item: result.item });
+});
+
+app.post('/api/v1/teacher/quick-review-batch', requireAuth(['TEACHER', 'MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const result = applyTeacherQuickGroupReviewInState(
+    db,
+    (req.body || {}) as Record<string, unknown>,
+    { id: user.id, name: user.name, role: user.role },
+  );
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json(result);
 });
 
 // Global JSON body syntax error & unexpected API error handler (never leaks HTML stack traces)

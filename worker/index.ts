@@ -62,6 +62,18 @@ import {
 import { applyTeacherAvatarPatch } from '../src/lib/teacherAvatarLibrary.ts';
 import { applyStudentAvatarPatch } from '../src/lib/studentAvatarLibrary.ts';
 import {
+  applyTeacherQuickGroupReviewInState,
+  createMakeupRequestInState,
+  createTrialLeadInState,
+  ensureDefaultChecklistsForStudent,
+  getTodayIsoDate,
+  normalizeRoomInput,
+  toggleStudyChecklistInState,
+  updateMakeupRequestInState,
+  updateTrialLeadInState,
+} from '../src/lib/upgradeWorkflowEngine.ts';
+import { canUserAccessStudent } from '../src/lib/unifiedSyncEngine.ts';
+import {
   annotateSchoolScheduleConflicts,
   getPersonalSlotsForStudent,
   getPersonalSlotsForTeacher,
@@ -1727,6 +1739,21 @@ export async function handleApiRequest(
       timetableUpdatedAt: db.timetableUpdatedAt || new Date().toISOString(),
       timetableVersion: db.timetableVersion || 1,
       stateVersion: db.stateVersion || 1,
+      trialLeads: isManagerUser ? (db.trialLeads || []) : [],
+      makeupRequests: isStaff
+        ? (db.makeupRequests || [])
+        : (db.makeupRequests || []).filter((m) => allowedIds.has(m.studentId)),
+      studyChecklists: (() => {
+        const todayIso = getTodayIsoDate();
+        if (!isStaff && scopedStudents.length > 0) {
+          for (const st of scopedStudents.slice(0, 4)) {
+            ensureDefaultChecklistsForStudent(db, st.id, todayIso);
+          }
+        }
+        return isStaff
+          ? (db.studyChecklists || [])
+          : (db.studyChecklists || []).filter((c) => allowedIds.has(c.studentId));
+      })(),
       schools: sanitizeSchoolCatalog(db.schools),
       examArchives: isStaff
         ? (db.examArchives || []).slice(0, 250)
@@ -2470,7 +2497,7 @@ export async function handleApiRequest(
       experienceYears: Math.max(0, Math.min(60, Number(b.experienceYears) || 3)),
       phone: normalizePhoneVN(String(b.phone || '')) || String(b.phone || '').trim().slice(0, 40),
       email: typeof b.email === 'string' && b.email.includes('@') ? b.email.trim().toLowerCase().slice(0, 160) : undefined,
-      roomDefault: String(b.roomDefault || db.rooms[0]?.name || 'Phòng 1').trim().slice(0, 60),
+      roomDefault: normalizeRoomInput(String(b.roomDefault || db.rooms[0]?.name || 'Phòng 1')).slice(0, 60),
       status: b.status === 'ON_LEAVE' ? 'ON_LEAVE' : 'ACTIVE',
       availability: Array.isArray(b.availability) && b.availability.length > 0 ? b.availability.map(String) : [...ALL_SHIFT_KEYS],
     };
@@ -2712,7 +2739,7 @@ export async function handleApiRequest(
       const cleaned = b.email.trim().toLowerCase();
       teacher.email = cleaned && cleaned.includes('@') ? cleaned.slice(0, 160) : undefined;
     }
-    if (typeof b.roomDefault === 'string' && b.roomDefault.trim()) teacher.roomDefault = b.roomDefault.trim().slice(0, 60);
+    if (typeof b.roomDefault === 'string' && b.roomDefault.trim()) teacher.roomDefault = normalizeRoomInput(b.roomDefault).slice(0, 60);
     if (b.status === 'ACTIVE' || b.status === 'ON_LEAVE') teacher.status = b.status;
     if (Array.isArray(b.availability)) {
       teacher.availability = b.availability.map(String).filter((k) => ALL_SHIFT_KEYS.includes(k));
@@ -8211,6 +8238,119 @@ export async function handleApiRequest(
     if (result.error) return json({ error: result.error }, result.status || 400);
     await saveState(env, db);
     return json({ item: result.item }, 201);
+  }
+
+  // PHASE 2-4 DETERMINISTIC WORKFLOW ROUTES (LEADS / MAKEUP / CHECKLIST / QUICK REVIEW)
+  if (method === 'POST' && pathname === '/api/v1/leads') {
+    const db = await loadState(env);
+    const body = await readJson<Record<string, unknown>>();
+    const result = createTrialLeadInState(db, body || {});
+    if (!result.ok) return json({ error: result.error }, 400);
+    await saveState(env, db);
+    return json({ lead: result.lead }, 201);
+  }
+
+  if (method === 'GET' && pathname === '/api/v1/leads') {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    return json({ leads: db.trialLeads || [] });
+  }
+
+  const leadPatchMatch = pathname.match(/^\/api\/v1\/leads\/([^/]+)$/);
+  if (method === 'PATCH' && leadPatchMatch) {
+    const denied = requireRole(['MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const body = await readJson<Record<string, unknown>>();
+    const result = updateTrialLeadInState(
+      db,
+      decodeURIComponent(leadPatchMatch[1]),
+      body || {},
+      user!.name,
+    );
+    if (!result.ok) return json({ error: result.error }, 404);
+    await saveState(env, db);
+    return json({ lead: result.lead });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/makeup-requests') {
+    const denied = requireRole();
+    if (denied) return denied;
+    const db = await loadState(env);
+    const body = await readJson<Record<string, unknown>>();
+    const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user!.role);
+    const requestedStudentId = String(body?.studentId || '').trim();
+    const targetStudent = db.students.find(
+      (s) => s.id === requestedStudentId || s.code === requestedStudentId,
+    );
+    if (!targetStudent) return json({ error: 'Không tìm thấy hồ sơ học sinh.' }, 404);
+    if (!isStaff && !canUserAccessStudent(user!, targetStudent.id)) {
+      return json({ error: 'Bạn không có quyền đăng ký học bù cho học sinh này.' }, 403);
+    }
+    const result = createMakeupRequestInState(
+      db,
+      { ...(body || {}), studentId: targetStudent.id },
+      { id: user!.id, name: user!.name, role: user!.role },
+    );
+    if (!result.ok) return json({ error: result.error }, 400);
+    await saveState(env, db);
+    return json({ request: result.request }, 201);
+  }
+
+  const makeupPatchMatch = pathname.match(/^\/api\/v1\/makeup-requests\/([^/]+)$/);
+  if (method === 'PATCH' && makeupPatchMatch) {
+    const denied = requireRole(['TEACHER', 'MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const body = await readJson<Record<string, unknown>>();
+    const result = updateMakeupRequestInState(
+      db,
+      decodeURIComponent(makeupPatchMatch[1]),
+      body || {},
+      user!.name,
+    );
+    if (!result.ok) return json({ error: result.error }, 404);
+    await saveState(env, db);
+    return json({ request: result.request });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/study-checklists/toggle') {
+    const denied = requireRole();
+    if (denied) return denied;
+    const db = await loadState(env);
+    const body = await readJson<Record<string, unknown>>();
+    const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user!.role);
+    const studentId = String(body?.studentId || '').trim();
+    if (!isStaff && studentId) {
+      const targetStudent = db.students.find((s) => s.id === studentId);
+      if (!targetStudent || !canUserAccessStudent(user!, targetStudent.id)) {
+        return json({ error: 'Bạn không có quyền cập nhật mục học tập này.' }, 403);
+      }
+    }
+    const result = toggleStudyChecklistInState(
+      db,
+      body || {},
+      { id: user!.id, name: user!.name, role: user!.role },
+    );
+    if (!result.ok) return json({ error: result.error }, 400);
+    await saveState(env, db);
+    return json({ item: result.item });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/teacher/quick-review-batch') {
+    const denied = requireRole(['TEACHER', 'MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const body = await readJson<Record<string, unknown>>();
+    const result = applyTeacherQuickGroupReviewInState(
+      db,
+      body || {},
+      { id: user!.id, name: user!.name, role: user!.role },
+    );
+    if (!result.ok) return json({ error: result.error }, 400);
+    await saveState(env, db);
+    return json(result);
   }
 
   return json({ error: 'Không tìm thấy endpoint API.' }, 404);

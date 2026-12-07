@@ -63,6 +63,7 @@ import {
 } from './lib/gradeLevelConfig';
 import { buildWorkspaceIndexes } from './lib/workspaceIntegrity';
 import { FrontendPortal } from './components/FrontendPortal';
+import { CmsAuthGuardView } from './components/CmsAuthGuardView';
 import { ProspectRegistrationPanel } from './components/ProspectRegistrationPanel';
 import { LevelVisibilityControl } from './components/LevelVisibilityControl';
 import { OfflineIndicator } from './components/PWAInstallPrompt';
@@ -77,6 +78,7 @@ import type {
 } from './components/EntityQuickDrawer';
 import type { CmsTab, QuickEntryAction } from './components/CmsNavigationShell';
 import { computeQuickClassSnapshot, formatCountdownSeconds } from './lib/quickClassEngine';
+import { formatRoomDisplay } from './lib/upgradeWorkflowEngine';
 import {
   CmsModuleSkeleton,
   CmsShellSkeleton,
@@ -196,6 +198,34 @@ const SharedTimetablePublicView = lazy(() =>
     default: m.SharedTimetablePublicView,
   })),
 );
+const LeadsManagementModule = lazy(() =>
+  import('./components/LeadsManagementModule').then((m) => ({
+    default: m.LeadsManagementModule,
+  })),
+);
+
+function parseCmsTabParam(raw: string | null): CmsTab {
+  if (!raw) return 'overview';
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'academics') return 'timetable';
+  if (normalized === 'content') return 'social';
+  const validTabs: CmsTab[] = [
+    'overview',
+    'leads',
+    'operations',
+    'teacher-portal',
+    'system',
+    'social',
+    'timetable',
+    'teachers',
+    'students',
+    'scores',
+    'exams',
+    'tuition',
+    'support',
+  ];
+  return validTabs.includes(normalized as CmsTab) ? (normalized as CmsTab) : 'overview';
+}
 
 export default function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
@@ -203,10 +233,12 @@ export default function App() {
   const [workspace, setWorkspace] = useState<WorkspacePayload | null>(null);
   const [siteConfig, setSiteConfig] = useState<SiteConfig>(DEFAULT_SITE_CONFIG);
 
-  // Detect explicit /admin or /?view=frontend route intent
+  // Detect explicit /admin, /?view=cms, or /?view=frontend route intent
   const routeIntentRef = useRef<{ isAdminPath: boolean; forceFrontend: boolean }>({
     isAdminPath:
-      typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/admin',
+      typeof window !== 'undefined' &&
+      (window.location.pathname.replace(/\/+$/, '') === '/admin' ||
+        new URLSearchParams(window.location.search).get('view') === 'cms'),
     forceFrontend:
       typeof window !== 'undefined' &&
       new URLSearchParams(window.location.search).get('view') === 'frontend',
@@ -220,25 +252,12 @@ export default function App() {
     return 'NEW_CUSTOMER';
   });
 
-  const [viewShell, setViewShell] = useState<'FRONTEND' | 'CMS'>('FRONTEND');
+  const [viewShell, setViewShell] = useState<'FRONTEND' | 'CMS'>(() =>
+    routeIntentRef.current.isAdminPath && !routeIntentRef.current.forceFrontend ? 'CMS' : 'FRONTEND',
+  );
   const [activeTab, setActiveTab] = useState<CmsTab>(() => {
     if (typeof window === 'undefined') return 'overview';
-    const raw = new URLSearchParams(window.location.search).get('tab');
-    const validTabs: CmsTab[] = [
-      'overview',
-      'operations',
-      'teacher-portal',
-      'system',
-      'social',
-      'timetable',
-      'teachers',
-      'students',
-      'scores',
-      'exams',
-      'tuition',
-      'support',
-    ];
-    return raw && validTabs.includes(raw as CmsTab) ? (raw as CmsTab) : 'overview';
+    return parseCmsTabParam(new URLSearchParams(window.location.search).get('tab'));
   });
   const [lang, setLang] = useState<Language>('vi');
 
@@ -246,9 +265,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState('');
-  const [showRoleModal, setShowRoleModal] = useState(
-    () => routeIntentRef.current.isAdminPath && !routeIntentRef.current.forceFrontend,
-  );
+  const [showRoleModal, setShowRoleModal] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<'LOGIN' | 'REGISTER'>('LOGIN');
   const [prefillProspect, setPrefillProspect] = useState<{
     nonce: number;
@@ -361,7 +378,7 @@ export default function App() {
       return;
     }
     const url = new URL(window.location.href);
-    if (viewShell === 'CMS' && currentUser) {
+    if (viewShell === 'CMS') {
       url.searchParams.set('view', 'cms');
       url.searchParams.set('tab', activeTab);
       url.searchParams.delete('mode');
@@ -381,7 +398,7 @@ export default function App() {
     if (nextHref !== currentHref) {
       window.history.replaceState({}, '', nextHref);
     }
-  }, [viewShell, activeTab, frontendMode, currentUser, activeQrToken, activeReportToken, activeReceiptToken]);
+  }, [viewShell, activeTab, frontendMode, activeQrToken, activeReportToken, activeReceiptToken]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -391,20 +408,21 @@ export default function App() {
       if (modeParam === 'PARENT' || modeParam === 'TEACHER_STUDENT' || modeParam === 'NEW_CUSTOMER') {
         setFrontendMode(modeParam);
       }
-      const tabParam = params.get('tab') as CmsTab | null;
+      const tabParam = params.get('tab');
       if (tabParam) {
-        setActiveTab(tabParam);
+        setActiveTab(parseCmsTabParam(tabParam));
       }
       const viewParam = params.get('view');
+      const isAdminPath = window.location.pathname.replace(/\/+$/, '') === '/admin';
       if (viewParam === 'frontend') {
         setViewShell('FRONTEND');
-      } else if (viewParam === 'cms' && currentUser) {
+      } else if (viewParam === 'cms' || isAdminPath) {
         setViewShell('CMS');
       }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [currentUser]);
+  }, []);
 
   const handleJumpToAttendance = useCallback((centerClass: string, shiftLabel: string) => {
     setAttendancePreset({ centerClass, shiftLabel });
@@ -698,7 +716,9 @@ export default function App() {
               ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(resolvedUser.role)
             ) {
               setShowRoleModal(false);
-              setActiveTab(resolvedUser.role === 'TEACHER' ? 'teacher-portal' : 'overview');
+              setActiveTab((prev) =>
+                resolvedUser.role === 'TEACHER' && prev === 'overview' ? 'teacher-portal' : prev,
+              );
               setViewShell('CMS');
             } else if (routeIntentRef.current.forceFrontend) {
               setViewShell('FRONTEND');
@@ -775,10 +795,12 @@ export default function App() {
         resolvedUser.role === 'ADMIN' ||
         resolvedUser.role === 'MANAGER'
       ) {
-        setActiveTab('overview');
+        if (viewShell !== 'CMS') setActiveTab('overview');
         setViewShell('CMS');
       } else if (resolvedUser.role === 'TEACHER') {
-        setActiveTab('teacher-portal');
+        if (viewShell !== 'CMS' || activeTab === 'overview') {
+          setActiveTab('teacher-portal');
+        }
         setFrontendMode('TEACHER_STUDENT');
         setViewShell('CMS');
       } else if (resolvedUser.role === 'PARENT') {
@@ -1016,7 +1038,7 @@ export default function App() {
       setShowRoleModal(false);
       setAdminLoginPasscode('');
       setNeedsAdminClaimSetup(false);
-      setActiveTab('overview');
+      if (viewShell !== 'CMS') setActiveTab('overview');
       setViewShell('CMS');
       showToast('Đã đăng nhập Quản trị viên (Chế độ chính thức).');
     } catch (err: unknown) {
@@ -1344,9 +1366,13 @@ export default function App() {
     );
   }
 
+  const isStaffUser = Boolean(
+    currentUser && ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(currentUser.role),
+  );
+
   return (
     <>
-      {viewShell === 'FRONTEND' || !workspace || !currentUser ? (
+      {viewShell === 'FRONTEND' ? (
         <FrontendPortal
           bootstrap={bootstrap}
           workspace={workspace}
@@ -1377,7 +1403,7 @@ export default function App() {
           prefillProspect={prefillProspect}
           onConsumePrefillProspect={() => setPrefillProspect(null)}
           onOpenCms={(tab) => {
-            if (tab) setActiveTab(tab as CmsTab);
+            if (tab) setActiveTab(parseCmsTabParam(tab));
             setViewShell('CMS');
             if (!workspace && currentUser) {
               void refreshWorkspace();
@@ -1387,6 +1413,26 @@ export default function App() {
           onJumpToAttendance={handleJumpToAttendance}
           authBusy={authBusy}
         />
+      ) : !isStaffUser ? (
+        <CmsAuthGuardView
+          siteConfig={siteConfig}
+          currentUser={currentUser}
+          intendedTab={activeTab}
+          adminPasscodeConfigured={Boolean(bootstrap.security?.adminPasscodeConfigured)}
+          needsAdminClaimSetup={needsAdminClaimSetup}
+          authBusy={authBusy}
+          authError={authError}
+          onSignInGmail={() => handleSignInGmail('AUTO')}
+          onAdminPasscodeLogin={handleAdminPasscodeLogin}
+          onClaimFirstAdminPasscode={handleClaimFirstAdminPasscode}
+          onLogout={handleLogout}
+          onReturnHome={() => {
+            setAuthError('');
+            setViewShell('FRONTEND');
+          }}
+        />
+      ) : !workspace || !currentUser ? (
+        <CmsShellSkeleton />
       ) : (
         <Suspense fallback={<CmsShellSkeleton />}>
           <CmsNavigationShell
@@ -1437,9 +1483,16 @@ export default function App() {
                 {activeTab === 'overview' && (
                   <CmsOverview
                     workspace={workspace}
-                    onNavigate={(t) => setActiveTab(t as CmsTab)}
+                    onNavigate={(t) => setActiveTab(parseCmsTabParam(t))}
                     onJumpToAttendance={handleJumpToAttendance}
                     onOpenNotificationPrefs={() => setShowNotifPrefsModal(true)}
+                    onRefresh={refreshWorkspace}
+                  />
+                )}
+                {activeTab === 'leads' && showSocialCmsNav && (
+                  <LeadsManagementModule
+                    workspace={workspace}
+                    siteConfig={siteConfig}
                     onRefresh={refreshWorkspace}
                   />
                 )}
@@ -1952,8 +2005,10 @@ export default function App() {
                   {upcomingAlert.subject} · {upcomingAlert.centerClass}
                 </p>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Phòng <strong className="font-mono-num text-blue-950">{upcomingAlert.room}</strong> ·{' '}
-                  {upcomingAlert.teacherName} ({upcomingAlert.timeRange})
+                  <strong className="font-mono-num text-blue-950">
+                    {formatRoomDisplay(upcomingAlert.room)}
+                  </strong>{' '}
+                  · {upcomingAlert.teacherName} ({upcomingAlert.timeRange})
                 </p>
               </div>
             </div>

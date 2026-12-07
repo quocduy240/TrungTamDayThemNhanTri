@@ -1,0 +1,872 @@
+import React, { useState, useMemo } from 'react';
+import {
+  CheckCircle2,
+  Sparkles,
+  PhoneCall,
+  CalendarCheck,
+  Copy,
+  Check,
+  GraduationCap,
+  MapPin,
+  Clock,
+  ShieldCheck,
+  ArrowRight,
+  Users,
+  BookOpen,
+  X,
+  MessageCircle,
+  TrendingUp,
+} from 'lucide-react';
+
+const SCHOOLS_BY_LEVEL = {
+  cap1: ['TH Nguyễn Du', 'TH Lê Lợi', 'TH Châu Văn Liêm', 'Trường Tiểu học khác'],
+  cap2: ['THCS Lý Thường Kiệt', 'THCS Nguyễn Trãi', 'THCS Bình Khánh', 'THCS Thực hành Sư phạm (THSP)', 'Trường THCS khác'],
+  cap3: ['THPT Chuyên Thoại Ngọc Hầu', 'THPT Long Xuyên', 'THPT Nguyễn Hiền', 'THPT Thực hành Sư phạm (THSP)', 'Trường THPT khác'],
+};
+
+const GOALS = [
+  { id: 'foundation', label: 'Lấy lại nền tảng', desc: 'Kèm sát 1-1, lấp lỗ hổng kiến thức cơ bản' },
+  { id: 'advanced', label: 'Giữ vững điểm 8+ / 9+', desc: 'Nâng cao tư duy, luyện đề chuẩn GDPT 2018' },
+  { id: 'exam', label: 'Ôn thi Tuyển sinh 10 / ĐGNL', desc: 'Chiến lược 3 giai đoạn sát đề Sở GD&ĐT' },
+];
+
+const CAP3_SUBJECTS = [
+  { id: 'toan', name: 'Toán THPT', teacher: 'Cô Mẫn' },
+  { id: 'van', name: 'Ngữ Văn', teacher: 'Cô Nhung' },
+  { id: 'anh', name: 'Tiếng Anh', teacher: 'Cô Lan / Cô Trang' },
+  { id: 'ly', name: 'Vật Lý', teacher: 'Thầy Đặng / Cô Thoa' },
+  { id: 'hoa', name: 'Hóa Học', teacher: 'Cô Yên / Thầy Nam' },
+  { id: 'sinh', name: 'Sinh Học & ĐGNL', teacher: 'Tổ ĐGNL (V-ACT, V-SAT)' },
+];
+
+const AI_SHOWCASE_SAMPLES = [
+  {
+    id: 'hs1',
+    student: 'Minh Anh · Lớp 8A2',
+    school: 'THCS Lý Thường Kiệt',
+    subject: 'Toán & KHTN',
+    beforeScore: '5.8',
+    afterScore: '8.4',
+    weeks: 'Sau 6 tuần',
+    aiNote: 'AI phát hiện nhầm dấu khi biến đổi phương trình chứa ẩn ở mẫu. Giáo viên trả bài đã kèm lại 3 dạng bài tương tự ngay tại lớp.',
+    zaloMsg: 'Chào chị Hương, hôm nay Minh Anh hoàn thành tốt ca Trả bài 1-1 (đạt 8.5/10 bài kiểm tra nhanh). Lỗi sai cũ phần Hình học đã được cô kèm sửa trực tiếp.',
+  },
+  {
+    id: 'hs2',
+    student: 'Gia Huy · Lớp 11A1',
+    school: 'THPT Thoại Ngọc Hầu',
+    subject: 'Toán – Lý – Anh',
+    beforeScore: '6.5',
+    afterScore: '8.9',
+    weeks: 'Sau 8 tuần',
+    aiNote: 'Hệ thống đối chiếu bài thi thử ĐGNL V-ACT chỉ ra phần đọc hiểu biểu đồ cần tăng tốc. Đã xếp thêm 1 buổi luyện đề ca tối 19h00.',
+    zaloMsg: 'Chào anh Tuấn, Gia Huy vừa hoàn thành đề thi thử Toán THPT đạt 8.8 điểm, tăng 1.3 điểm so với đầu tháng. Lịch học tuần tới giữ nguyên ca tối 2-4-6.',
+  },
+];
+
+const formatVND = (amount) =>
+  new Intl.NumberFormat('vi-VN').format(Math.round(amount)) + ' đ';
+
+export default function App() {
+  const [activeSampleIdx, setActiveSampleIdx] = useState(0);
+  const [level, setLevel] = useState('cap2');
+  const [school, setSchool] = useState(SCHOOLS_BY_LEVEL.cap2[0]);
+  const [goal, setGoal] = useState('advanced');
+  const [selectedSubjects, setSelectedSubjects] = useState(['toan', 'anh']);
+  const [boarding, setBoarding] = useState(true);
+  const [shuttle, setShuttle] = useState(false);
+  const [annualPay, setAnnualPay] = useState(true);
+  const [siblingDiscount, setSiblingDiscount] = useState(0);
+
+  const [copied, setCopied] = useState(false);
+  const [bookingModalOpen, setBookingModalOpen] = useState(false);
+  const [bookingSubmitted, setBookingSubmitted] = useState(false);
+  const [parentName, setParentName] = useState('');
+  const [parentPhone, setParentPhone] = useState('');
+  const [toastMsg, setToastMsg] = useState('');
+
+  const showToast = (msg) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(''), 3000);
+  };
+
+  const handleLevelChange = (newLevel) => {
+    setLevel(newLevel);
+    setSchool(SCHOOLS_BY_LEVEL[newLevel][0]);
+    if (newLevel === 'cap3') {
+      setBoarding(false);
+    }
+  };
+
+  const toggleSubject = (id) => {
+    setSelectedSubjects((prev) => {
+      if (prev.includes(id)) {
+        return prev.length > 1 ? prev.filter((item) => item !== id) : prev;
+      }
+      return [...prev, id];
+    });
+  };
+
+  const calculation = useMemo(() => {
+    const months = annualPay ? 12 : 1;
+    let baseMonthly = 0;
+    let isConsultOnly = false;
+
+    if (level === 'cap1') {
+      isConsultOnly = true;
+    } else if (level === 'cap2') {
+      baseMonthly = 1850000;
+    } else if (level === 'cap3') {
+      baseMonthly = selectedSubjects.length * 650000;
+    }
+
+    const totalBase = baseMonthly * months;
+    const annualDiscountRate = annualPay ? 0.1 : 0;
+    const totalDiscountRate = Math.min(annualDiscountRate + siblingDiscount / 100, 0.25);
+    const discountAmount = isConsultOnly ? 0 : totalBase * totalDiscountRate;
+
+    const boardingMonthly = boarding && level !== 'cap3' ? 950000 : 0;
+    const shuttleMonthly = shuttle ? 450000 : 0;
+    const addOnTotal = (boardingMonthly + shuttleMonthly) * months;
+
+    const finalTotal = totalBase - discountAmount + addOnTotal;
+    const monthlyEquivalent = finalTotal / months;
+
+    return {
+      months,
+      isConsultOnly,
+      baseMonthly,
+      totalBase,
+      discountAmount,
+      totalDiscountRate,
+      boardingMonthly,
+      shuttleMonthly,
+      addOnTotal,
+      finalTotal,
+      monthlyEquivalent,
+    };
+  }, [level, selectedSubjects, boarding, shuttle, annualPay, siblingDiscount]);
+
+  const zaloMessage = useMemo(() => {
+    const levelText =
+      level === 'cap1'
+        ? 'Cấp 1 (Tiểu học Lớp 1–5)'
+        : level === 'cap2'
+        ? 'Cấp 2 (THCS Trọn gói Lớp 6–9)'
+        : `Cấp 3 (${selectedSubjects
+            .map((id) => CAP3_SUBJECTS.find((s) => s.id === id)?.name)
+            .join(', ')})`;
+
+    const goalText = GOALS.find((g) => g.id === goal)?.label || '';
+    const extras = [
+      boarding && level !== 'cap3' ? 'Bán trú cơm nước' : null,
+      shuttle ? 'Đưa rước học sinh' : null,
+      annualPay ? 'Đóng nguyên năm (-10%)' : 'Đóng theo tháng',
+      siblingDiscount > 0 ? `Ưu đãi nhiều con (-${siblingDiscount}%)` : null,
+    ]
+      .filter(Boolean)
+      .join(', ');
+
+    const priceLine = calculation.isConsultOnly
+      ? 'Nhờ Cô Mẫn tư vấn bảng phí Tiểu học phù hợp.'
+      : `Dự toán trên web: ${formatVND(calculation.finalTotal)} (${
+          annualPay ? '12 tháng, TB ' + formatVND(calculation.monthlyEquivalent) + '/tháng' : '1 tháng'
+        }).`;
+
+    return `Chào Cô Mẫn, phụ huynh cần tư vấn xếp lớp tại Nhân Trí:\n- Cấp học: ${levelText}\n- Trường đang học: ${school}\n- Mục tiêu: ${goalText}\n- Tùy chọn: ${extras}\n- ${priceLine}`;
+  }, [level, school, goal, selectedSubjects, boarding, shuttle, annualPay, siblingDiscount, calculation]);
+
+  const handleCopyZalo = () => {
+    const copyFallback = () => {
+      const textarea = document.createElement('textarea');
+      textarea.value = zaloMessage;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+      } catch (_) {}
+      document.body.removeChild(textarea);
+    };
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(zaloMessage).catch(copyFallback);
+    } else {
+      copyFallback();
+    }
+    setCopied(true);
+    showToast('Đã chép nội dung tư vấn — sẵn sàng dán vào Zalo Cô Mẫn!');
+    setTimeout(() => setCopied(false), 2500);
+  };
+
+  const handleBookingSubmit = (e) => {
+    e.preventDefault();
+    if (!parentName.trim() || !parentPhone.trim()) {
+      showToast('Vui lòng nhập tên phụ huynh và số Zalo/điện thoại.');
+      return;
+    }
+    setBookingSubmitted(true);
+    showToast('Đã ghi nhận lịch kiểm tra đầu vào miễn phí!');
+  };
+
+  const activeSample = AI_SHOWCASE_SAMPLES[activeSampleIdx];
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 font-sans antialiased selection:bg-blue-100 selection:text-blue-900">
+      {/* Toast Notification */}
+      {toastMsg && (
+        <div className="fixed bottom-20 md:bottom-6 right-4 z-50 flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-medium text-white shadow-xl">
+          <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+          <span>{toastMsg}</span>
+        </div>
+      )}
+
+      {/* Clean Single-Line Header (No Ticker, No Seasonal Toy) */}
+      <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-900 text-white font-bold text-lg shadow-sm">
+              NT
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-slate-900 tracking-tight text-base sm:text-lg">
+                  Trung Tâm Nhân Trí
+                </span>
+                <span className="hidden sm:inline-block rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-800">
+                  Since 2023
+                </span>
+              </div>
+              <p className="text-xs text-slate-500">35 Lý Thường Kiệt &amp; 80B Lê Lợi, Long Xuyên</p>
+            </div>
+          </div>
+
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+            <a href="#ai-proof" className="hover:text-blue-900 transition-colors">
+              Học bạ AI 1-1
+            </a>
+            <a href="#estimator" className="hover:text-blue-900 transition-colors">
+              Dự toán học phí 30s
+            </a>
+            <button
+              type="button"
+              onClick={() => showToast('Cổng Học bạ Online dành cho học viên đang theo học tại trung tâm.')}
+              className="text-slate-600 hover:text-blue-900 transition-colors"
+            >
+              Mở Học bạ Online
+            </button>
+          </nav>
+
+          <div className="flex items-center gap-2.5">
+            <a
+              href="tel:0383884575"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+            >
+              <PhoneCall className="h-3.5 w-3.5 text-blue-800" />
+              0383 884 575 (Cô Mẫn)
+            </a>
+            <button
+              type="button"
+              onClick={() => {
+                setBookingSubmitted(false);
+                setBookingModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-900 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white shadow-sm hover:bg-blue-800 transition-colors"
+            >
+              Học thử miễn phí
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* TIER 1: High-Clarity Hero (3-Second Rule + Live AI Proof) */}
+      <section className="relative overflow-hidden bg-gradient-to-b from-white via-blue-50/40 to-slate-50 pt-10 pb-14 sm:pt-14 sm:pb-20">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6">
+          <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-center">
+            {/* Left Column: Value Proposition & Primary CTA */}
+            <div className="lg:col-span-7">
+              <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3.5 py-1.5 text-xs font-semibold text-blue-900 mb-5">
+                <Sparkles className="h-3.5 w-3.5 text-blue-700" />
+                <span>Chiêu sinh 2026–2027 · Tiểu học · THCS · THPT</span>
+              </div>
+
+              <h1 className="text-3xl sm:text-4xl lg:text-[44px] font-extrabold tracking-tight text-slate-900 leading-[1.15] mb-4">
+                Kèm sát từng em theo đúng lớp trường tại{' '}
+                <span className="text-blue-900">Long Xuyên</span>
+              </h1>
+
+              <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-2xl mb-7">
+                Sĩ số nhỏ <strong className="text-slate-900">6–7 em/nhóm</strong>, có Giáo viên{' '}
+                <strong className="text-slate-900">Trả bài 1-1 mỗi ngày</strong> và gửi báo cáo Học bạ Online AI qua Zalo phụ huynh. Bám sát chuẩn GDPT 2018.
+              </p>
+
+              {/* Single Primary CTA + Clear Secondary Action */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3.5 mb-8">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBookingSubmitted(false);
+                    setBookingModalOpen(true);
+                  }}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-900 px-6 py-3.5 text-sm sm:text-base font-bold text-white shadow-lg shadow-blue-900/20 hover:bg-blue-800 transition-all"
+                >
+                  <CalendarCheck className="h-5 w-5" />
+                  Đặt lịch kiểm tra đầu vào miễn phí
+                </button>
+                <a
+                  href="#estimator"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3.5 text-sm sm:text-base font-semibold text-slate-800 hover:bg-slate-50 transition-colors"
+                >
+                  Dự toán học phí 30 giây
+                  <ArrowRight className="h-4 w-4 text-slate-500" />
+                </a>
+              </div>
+
+              {/* Grounded Trust Pillars */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 border-t border-slate-200 pt-5 text-xs sm:text-sm text-slate-600">
+                <div className="flex items-start gap-2">
+                  <MapPin className="h-4 w-4 text-blue-800 shrink-0 mt-0.5" />
+                  <span>2 cơ sở: 35 Lý Thường Kiệt &amp; 80B Lê Lợi</span>
+                </div>
+                <div className="flex items-start gap-2">
+                  <Users className="h-4 w-4 text-blue-800 shrink-0 mt-0.5" />
+                  <span>Phân nhóm đúng lớp trường (LTK, Nguyễn Trãi, THSP...)</span>
+                </div>
+                <div className="flex items-start gap-2">
+                  <Clock className="h-4 w-4 text-blue-800 shrink-0 mt-0.5" />
+                  <span>Tự động xếp ca bù 17h30–19h00 khi trùng Thể dục</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Column: Interactive Proof (Học bạ AI & Zalo Report Demo) */}
+            <div id="ai-proof" className="lg:col-span-5">
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xl shadow-slate-200/60">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3.5 mb-4">
+                  <div>
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-teal-700">
+                      Minh họa thực tế
+                    </span>
+                    <h2 className="text-base font-bold text-slate-900">
+                      Học bạ Online AI &amp; Báo cáo Zalo
+                    </h2>
+                  </div>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
+                    <TrendingUp className="h-3.5 w-3.5" />
+                    Minh bạch mỗi ngày
+                  </span>
+                </div>
+
+                {/* Sample Switcher */}
+                <div className="grid grid-cols-2 gap-2 mb-4 rounded-xl bg-slate-100 p-1">
+                  {AI_SHOWCASE_SAMPLES.map((sample, idx) => (
+                    <button
+                      key={sample.id}
+                      type="button"
+                      onClick={() => setActiveSampleIdx(idx)}
+                      className={`rounded-lg px-3 py-2 text-left text-xs transition-all ${
+                        activeSampleIdx === idx
+                          ? 'bg-white font-bold text-blue-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900 font-medium'
+                      }`}
+                    >
+                      <div className="truncate">{sample.student}</div>
+                      <div className="text-[11px] text-slate-500 truncate">{sample.school}</div>
+                    </button>
+                  ))}
+                </div>
+
+                {/* Score Progression Banner */}
+                <div className="flex items-center justify-between rounded-xl bg-blue-950 px-4 py-3.5 text-white mb-4">
+                  <div>
+                    <div className="text-xs text-blue-200">{activeSample.subject}</div>
+                    <div className="text-xs font-medium text-blue-100 mt-0.5">{activeSample.weeks}</div>
+                  </div>
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-lg font-medium text-blue-300 line-through">
+                      {activeSample.beforeScore}
+                    </span>
+                    <ArrowRight className="h-4 w-4 text-emerald-400" />
+                    <span className="text-2xl font-extrabold text-emerald-400">
+                      {activeSample.afterScore}
+                    </span>
+                  </div>
+                </div>
+
+                {/* AI Diagnostic + Zalo Snippet */}
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
+                    <div className="text-xs font-bold text-amber-900 mb-1">
+                      Phân tích lỗi sai tự động từ bài kiểm tra
+                    </div>
+                    <p className="text-xs text-amber-950 leading-relaxed">{activeSample.aiNote}</p>
+                  </div>
+
+                  <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-3.5">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-blue-900 mb-1">
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      Tin nhắn Zalo gửi Phụ huynh cuối buổi
+                    </div>
+                    <p className="text-xs text-slate-700 leading-relaxed italic">
+                      &ldquo;{activeSample.zaloMsg}&rdquo;
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* TIER 2: Upgraded 30-Second Tuition & Personalized Path Estimator */}
+      <section id="estimator" className="py-14 sm:py-18 bg-white border-t border-slate-200">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6">
+          <div className="max-w-2xl mb-8">
+            <span className="text-xs font-bold uppercase tracking-wider text-blue-800">
+              Minh bạch học phí · Cá nhân hóa theo trường
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1.5 mb-2">
+              Dự toán học phí &amp; gợi ý lộ trình trong 30 giây
+            </h2>
+            <p className="text-sm sm:text-base text-slate-600">
+              Chọn cấp học, trường đang học và dịch vụ đi kèm để xem chi phí dự kiến và tạo sẵn tin nhắn gửi Cô Mẫn.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+            {/* Left Controls (7 cols) */}
+            <div className="lg:col-span-7 space-y-6 rounded-2xl border border-slate-200 bg-slate-50/70 p-5 sm:p-6">
+              {/* Step 1: Grade Level (Includes Cấp 1!) */}
+              <div>
+                <label className="block text-sm font-bold text-slate-900 mb-2.5">
+                  1. Chọn cấp học của con
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {[
+                    { id: 'cap1', title: 'Cấp 1 (Lớp 1–5)', sub: 'Kèm & Bán trú Tiểu học' },
+                    { id: 'cap2', title: 'Cấp 2 (Lớp 6–9)', sub: '1.850.000 đ / tháng' },
+                    { id: 'cap3', title: 'Cấp 3 (Lớp 10–12)', sub: '650.000 đ / môn / tháng' },
+                  ].map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleLevelChange(item.id)}
+                      className={`rounded-xl border p-3.5 text-left transition-all ${
+                        level === item.id
+                          ? 'border-blue-900 bg-blue-900 text-white shadow-md'
+                          : 'border-slate-200 bg-white text-slate-800 hover:border-blue-300'
+                      }`}
+                    >
+                      <div className="text-sm font-bold">{item.title}</div>
+                      <div
+                        className={`text-xs mt-0.5 ${
+                          level === item.id ? 'text-blue-100' : 'text-slate-500'
+                        }`}
+                      >
+                        {item.sub}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Step 2: School & Learning Goal */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="school-select" className="block text-sm font-bold text-slate-900 mb-2">
+                    2. Trường đang học tại Long Xuyên
+                  </label>
+                  <select
+                    id="school-select"
+                    value={school}
+                    onChange={(e) => setSchool(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-800 focus:border-blue-800 focus:outline-none"
+                  >
+                    {SCHOOLS_BY_LEVEL[level].map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="goal-select" className="block text-sm font-bold text-slate-900 mb-2">
+                    3. Mục tiêu học tập
+                  </label>
+                  <select
+                    id="goal-select"
+                    value={goal}
+                    onChange={(e) => setGoal(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-800 focus:border-blue-800 focus:outline-none"
+                  >
+                    {GOALS.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Cap 3 Subject Multi-Select */}
+              {level === 'cap3' && (
+                <div>
+                  <label className="block text-sm font-bold text-slate-900 mb-2.5">
+                    Chọn môn chuyên sâu ({selectedSubjects.length} môn đã chọn)
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {CAP3_SUBJECTS.map((subj) => {
+                      const active = selectedSubjects.includes(subj.id);
+                      return (
+                        <button
+                          key={subj.id}
+                          type="button"
+                          onClick={() => toggleSubject(subj.id)}
+                          className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-left text-xs transition-all ${
+                            active
+                              ? 'border-blue-800 bg-blue-50 text-blue-950 font-semibold'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                          }`}
+                        >
+                          <div>
+                            <div className="text-sm font-semibold">{subj.name}</div>
+                            <div className="text-[11px] text-slate-500">{subj.teacher}</div>
+                          </div>
+                          <div
+                            className={`h-5 w-5 rounded-full flex items-center justify-center ${
+                              active ? 'bg-blue-900 text-white' : 'border border-slate-300'
+                            }`}
+                          >
+                            {active && <Check className="h-3.5 w-3.5" />}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Step 4: Add-on Services & Discounts */}
+              <div className="space-y-3 border-t border-slate-200 pt-4">
+                <span className="block text-sm font-bold text-slate-900">
+                  4. Dịch vụ &amp; Ưu đãi cộng dồn
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {level !== 'cap3' && (
+                    <label className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3 cursor-pointer hover:border-blue-300">
+                      <div>
+                        <div className="text-sm font-semibold text-slate-800">Bán trú cơm nước</div>
+                        <div className="text-xs text-slate-500">+950.000 đ / tháng</div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={boarding}
+                        onChange={(e) => setBoarding(e.target.checked)}
+                        className="h-4 w-4 accent-blue-900"
+                      />
+                    </label>
+                  )}
+
+                  <label className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3 cursor-pointer hover:border-blue-300">
+                    <div>
+                      <div className="text-sm font-semibold text-slate-800">Đưa rước học sinh</div>
+                      <div className="text-xs text-slate-500">+450.000 đ / tháng</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={shuttle}
+                      onChange={(e) => setShuttle(e.target.checked)}
+                      className="h-4 w-4 accent-blue-900"
+                    />
+                  </label>
+                </div>
+
+                <label className="flex items-center justify-between rounded-xl border border-teal-200 bg-teal-50/60 p-3.5 cursor-pointer">
+                  <div>
+                    <div className="text-sm font-bold text-teal-950">
+                      Đóng trước nguyên năm 12 tháng
+                    </div>
+                    <div className="text-xs text-teal-800">
+                      Giảm ngay 10% trên tổng học phí chính khóa
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={annualPay}
+                    onChange={(e) => setAnnualPay(e.target.checked)}
+                    className="h-4 w-4 accent-teal-800"
+                  />
+                </label>
+
+                <div>
+                  <span className="block text-xs font-semibold text-slate-600 mb-2">
+                    Ưu đãi gia đình gửi nhiều con (cộng dồn trên học phí chính):
+                  </span>
+                  <div className="grid grid-cols-4 gap-2">
+                    {[
+                      { val: 0, label: '1 con' },
+                      { val: 5, label: '2 con (-5%)' },
+                      { val: 10, label: '3 con (-10%)' },
+                      { val: 15, label: '4+ con (-15%)' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.val}
+                        type="button"
+                        onClick={() => setSiblingDiscount(opt.val)}
+                        className={`rounded-lg border py-2 px-2 text-xs font-semibold transition-all ${
+                          siblingDiscount === opt.val
+                            ? 'border-blue-900 bg-blue-900 text-white'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Summary & Instant Conversion Card (5 cols) */}
+            <div className="lg:col-span-5 flex flex-col justify-between rounded-2xl bg-slate-900 p-6 text-white shadow-xl">
+              <div>
+                <div className="flex items-center justify-between border-b border-slate-800 pb-4 mb-5">
+                  <div>
+                    <span className="text-xs font-semibold uppercase tracking-wider text-blue-300">
+                      Bảng dự toán chi tiết
+                    </span>
+                    <h3 className="text-lg font-bold text-white mt-0.5">
+                      {level === 'cap1'
+                        ? 'Tiểu học · Kèm & Bán trú'
+                        : level === 'cap2'
+                        ? 'THCS · Trọn gói Lớp 6–9'
+                        : `THPT · ${selectedSubjects.length} môn chuyên sâu`}
+                    </h3>
+                  </div>
+                  <GraduationCap className="h-7 w-7 text-blue-400 shrink-0" />
+                </div>
+
+                {/* Recommended Group Info */}
+                <div className="rounded-xl bg-slate-800/80 p-3.5 mb-5 text-xs space-y-1.5">
+                  <div className="flex items-center gap-2 text-blue-200 font-semibold">
+                    <BookOpen className="h-3.5 w-3.5" />
+                    Lộ trình đề xuất cho học sinh {school}
+                  </div>
+                  <p className="text-slate-300 leading-relaxed">
+                    Xếp nhóm đúng tiến độ trường {school} · {GOALS.find((g) => g.id === goal)?.desc}.
+                  </p>
+                </div>
+
+                {/* Line Items */}
+                {calculation.isConsultOnly ? (
+                  <div className="rounded-xl border border-slate-700 bg-slate-800/50 p-4 text-sm text-slate-200 mb-6">
+                    Học phí Cấp 1 (Tiểu học) được tính linh hoạt theo số buổi/tuần và nhu cầu bán trú.
+                    Vui lòng gửi thông tin để Cô Mẫn báo biểu phí chi tiết qua Zalo.
+                  </div>
+                ) : (
+                  <div className="space-y-3 text-sm mb-6">
+                    <div className="flex justify-between text-slate-300">
+                      <span>Học phí chính ({calculation.months} tháng)</span>
+                      <span className="font-mono font-medium text-white">
+                        {formatVND(calculation.totalBase)}
+                      </span>
+                    </div>
+
+                    {calculation.boardingMonthly > 0 && (
+                      <div className="flex justify-between text-slate-300">
+                        <span>Bán trú cơm nước ({calculation.months} tháng)</span>
+                        <span className="font-mono text-white">
+                          +{formatVND(calculation.boardingMonthly * calculation.months)}
+                        </span>
+                      </div>
+                    )}
+
+                    {calculation.shuttleMonthly > 0 && (
+                      <div className="flex justify-between text-slate-300">
+                        <span>Đưa rước học sinh ({calculation.months} tháng)</span>
+                        <span className="font-mono text-white">
+                          +{formatVND(calculation.shuttleMonthly * calculation.months)}
+                        </span>
+                      </div>
+                    )}
+
+                    {calculation.discountAmount > 0 && (
+                      <div className="flex justify-between text-emerald-400 font-medium">
+                        <span>
+                          Tổng ưu đãi (-{Math.round(calculation.totalDiscountRate * 100)}% học phí chính)
+                        </span>
+                        <span className="font-mono">-{formatVND(calculation.discountAmount)}</span>
+                      </div>
+                    )}
+
+                    <div className="border-t border-slate-800 pt-3.5 mt-3.5">
+                      <div className="flex items-baseline justify-between">
+                        <span className="text-slate-300 font-medium">
+                          Tổng thanh toán ({calculation.months} tháng)
+                        </span>
+                        <span className="text-2xl font-extrabold text-white font-mono">
+                          {formatVND(calculation.finalTotal)}
+                        </span>
+                      </div>
+                      {annualPay && (
+                        <div className="flex justify-between text-xs text-blue-300 mt-1.5">
+                          <span>Quy đổi trung bình mỗi tháng:</span>
+                          <span className="font-mono font-semibold">
+                            {formatVND(calculation.monthlyEquivalent)} / tháng
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Action Buttons */}
+              <div className="space-y-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBookingSubmitted(false);
+                    setBookingModalOpen(true);
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3.5 text-sm font-bold text-white hover:bg-blue-500 transition-colors"
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  Đăng ký giữ chỗ &amp; học thử miễn phí
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCopyZalo}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-5 py-3 text-sm font-semibold text-slate-100 hover:bg-slate-700 transition-colors"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="h-4 w-4 text-emerald-400" />
+                      Đã chép thông tin gửi Zalo Cô Mẫn
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-4 w-4 text-blue-300" />
+                      Chép thông tin gửi Zalo (0383 884 575)
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Mobile Sticky Bottom Bar (2 Clean Actions) */}
+      <div className="fixed bottom-0 inset-x-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md p-3 md:hidden">
+        <div className="grid grid-cols-2 gap-2.5">
+          <a
+            href="#estimator"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white py-2.5 text-xs font-bold text-slate-800"
+          >
+            Tính học phí 30s
+          </a>
+          <button
+            type="button"
+            onClick={() => {
+              setBookingSubmitted(false);
+              setBookingModalOpen(true);
+            }}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-900 py-2.5 text-xs font-bold text-white"
+          >
+            Học thử miễn phí
+          </button>
+        </div>
+      </div>
+
+      {/* In-Page Booking Modal */}
+      {bookingModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between mb-4">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  Đặt lịch kiểm tra đầu vào miễn phí
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Cô Mẫn sẽ liên hệ qua Zalo trong 15 phút để xếp lịch phù hợp.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBookingModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Đóng"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {bookingSubmitted ? (
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-center space-y-2">
+                <CheckCircle2 className="h-8 w-8 text-emerald-600 mx-auto" />
+                <div className="text-sm font-bold text-emerald-950">
+                  Đã tiếp nhận yêu cầu của {parentName}!
+                </div>
+                <p className="text-xs text-emerald-800">
+                  Trung tâm Nhân Trí sẽ nhắn Zalo tới số <strong>{parentPhone}</strong> để hẹn lịch kiểm tra đầu vào cho học sinh trường {school}.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setBookingModalOpen(false)}
+                  className="mt-2 inline-flex rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                >
+                  Đóng cửa sổ
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleBookingSubmit} className="space-y-4">
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600">
+                  <div>
+                    <strong>Trường:</strong> {school}
+                  </div>
+                  <div>
+                    <strong>Mục tiêu:</strong> {GOALS.find((g) => g.id === goal)?.label}
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Họ tên Phụ huynh
+                  </label>
+                  <input
+                    type="text"
+                    value={parentName}
+                    onChange={(e) => setParentName(e.target.value)}
+                    placeholder="Ví dụ: Chị Hương / Anh Tuấn"
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-blue-800 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Số điện thoại / Zalo liên hệ
+                  </label>
+                  <input
+                    type="tel"
+                    value={parentPhone}
+                    onChange={(e) => setParentPhone(e.target.value)}
+                    placeholder="Ví dụ: 09xx xxx xxx"
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-blue-800 focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full rounded-xl bg-blue-900 py-3 text-sm font-bold text-white hover:bg-blue-800 transition-colors"
+                >
+                  Xác nhận đặt lịch miễn phí
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

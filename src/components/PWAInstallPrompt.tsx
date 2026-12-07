@@ -144,16 +144,43 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
 export const OfflineIndicator: React.FC = () => {
   const isOnline = useOnlineStatus();
-  if (isOnline) return null;
+  const [confirmedOffline, setConfirmedOffline] = React.useState(false);
+  const [dismissed, setDismissed] = React.useState(false);
+
+  React.useEffect(() => {
+    if (isOnline) {
+      setConfirmedOffline(false);
+      setDismissed(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (typeof navigator === 'undefined' || navigator.onLine === false) {
+        setConfirmedOffline(true);
+      }
+    }, 3500);
+    return () => window.clearTimeout(timer);
+  }, [isOnline]);
+
+  if (isOnline || !confirmedOffline || dismissed) return null;
 
   return (
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-20 lg:bottom-4 left-1/2 -translate-x-1/2 z-[65] max-w-[calc(100vw-1.5rem)] px-3.5 py-2 rounded-xl bg-amber-950 text-amber-50 border border-amber-700/60 shadow-lg flex items-center gap-2 text-xs font-semibold"
+      className="fixed top-16 right-3 sm:right-4 z-[65] max-w-[calc(100vw-1.5rem)] sm:max-w-md px-3 py-2 rounded-xl bg-amber-950/95 text-amber-50 border border-amber-700/60 shadow-lg flex items-center gap-2 text-xs font-medium backdrop-blur-xs"
     >
       <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-      <span>Đang mất kết nối mạng — Một số thao tác lưu dữ liệu sẽ đồng bộ lại khi có Internet.</span>
+      <span className="leading-snug">
+        Mất kết nối mạng — Dữ liệu sẽ tự đồng bộ lại khi có Internet.
+      </span>
+      <button
+        type="button"
+        onClick={() => setDismissed(true)}
+        aria-label="Đóng thông báo mất mạng"
+        className="ml-1 p-1 rounded-md text-amber-200 hover:text-white hover:bg-amber-900/80 transition-colors cursor-pointer shrink-0"
+      >
+        <X className="w-3.5 h-3.5" />
+      </button>
     </div>
   );
 };

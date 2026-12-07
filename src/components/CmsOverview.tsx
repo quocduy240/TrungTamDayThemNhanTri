@@ -71,7 +71,35 @@ export const CmsOverview: React.FC<CmsOverviewProps> = ({
     const totalDebt = workspace.tuition.reduce((a, b) => a + Math.max(0, b.totalAmount - b.paidAmount), 0);
     const overdueCount = workspace.tuition.filter((t) => t.status === 'OVERDUE').length;
     const peMakeupCount = workspace.students.filter((s) => Boolean(s.peConflictDay)).length;
-    return { activeStudents, avgScore, totalCollected, totalDebt, overdueCount, peMakeupCount };
+    const newLeadsCount = (workspace.trialLeads || []).filter((l) => l.status === 'NEW').length;
+    const activeMakeupsCount = (workspace.makeupRequests || []).filter(
+      (m) => m.status === 'PENDING' || m.status === 'CONFIRMED',
+    ).length;
+    const recentAtt = workspace.attendance.slice(0, 40);
+    const presentCount = recentAtt.filter(
+      (a) => a.status === 'PRESENT' || a.status === 'MAKEUP_EVENING',
+    ).length;
+    const attendanceRatePercent =
+      recentAtt.length > 0 ? Math.round((presentCount / recentAtt.length) * 100) : 100;
+    const nearFullGroupsCount = (workspace.reviewGroups || []).filter(
+      (g) => g.studentIds.length >= 6,
+    ).length;
+    const pendingCommunityCount = (workspace.communityPosts || []).filter(
+      (p) => p.status === 'PENDING',
+    ).length;
+    return {
+      activeStudents,
+      avgScore,
+      totalCollected,
+      totalDebt,
+      overdueCount,
+      peMakeupCount,
+      newLeadsCount,
+      activeMakeupsCount,
+      attendanceRatePercent,
+      nearFullGroupsCount,
+      pendingCommunityCount,
+    };
   }, [workspace, numericScores]);
 
   const canSeeFinance = canManageFinance(workspace.user.role);
@@ -209,71 +237,74 @@ export const CmsOverview: React.FC<CmsOverviewProps> = ({
             )}
           </div>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <a
-              href="#retention-radar-panel"
-              className="p-3.5 rounded-lg border border-slate-200 hover:border-blue-900 hover:bg-blue-50/40 transition-colors block"
-            >
-              <p className="text-[11px] font-medium text-slate-500">Học sinh cần hỏi thăm</p>
-              <p
-                className={`font-mono-num text-xl font-bold mt-1 ${
-                  retentionRisks.length > 0 ? 'text-red-700' : 'text-emerald-700'
-                }`}
-              >
-                {retentionRisks.filter((r) => !caredStudentIds[r.studentId]).length} em
-              </p>
-              <p className="text-[11px] text-blue-900 font-semibold mt-1">Chăm sóc Zalo 1 chạm →</p>
-            </a>
-
-            {canSeeFinance ? (
-              <button
-                type="button"
-                onClick={() => onNavigate('tuition')}
-                className="text-left p-3.5 rounded-lg border border-slate-200 hover:border-blue-900 hover:bg-blue-50/40 transition-colors cursor-pointer"
-              >
-                <p className="text-[11px] font-medium text-slate-500">Phiếu học phí cần nhắc</p>
-                <p
-                  className={`font-mono-num text-xl font-bold mt-1 ${
-                    stats.overdueCount > 0 ? 'text-amber-700' : 'text-emerald-700'
-                  }`}
-                >
-                  {workspace.tuition.filter((t) => t.status !== 'PAID').length} phiếu
-                </p>
-                <p className="text-[11px] text-blue-900 font-semibold mt-1">Gửi lô VietQR →</p>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => onNavigate('teacher-portal')}
-                className="text-left p-3.5 rounded-lg border border-slate-200 hover:border-blue-900 hover:bg-blue-50/40 transition-colors cursor-pointer"
-              >
-                <p className="text-[11px] font-medium text-slate-500">Đóng ca 30 giây</p>
-                <p className="font-mono-num text-xl font-bold text-blue-950 mt-1">1 chạm</p>
-                <p className="text-[11px] text-blue-900 font-semibold mt-1">Điểm danh &amp; Nhận xét →</p>
-              </button>
-            )}
-
             <button
               type="button"
-              onClick={() => onNavigate('teacher-portal')}
+              onClick={() => onNavigate('leads')}
               className="text-left p-3.5 rounded-lg border border-slate-200 hover:border-blue-900 hover:bg-blue-50/40 transition-colors cursor-pointer"
             >
-              <p className="text-[11px] font-medium text-slate-500">Cần GV Trả bài kèm thêm</p>
-              <p className="font-mono-num text-xl font-bold text-slate-950 mt-1">
-                {openRemedialNotes.length} ghi chú
+              <p className="text-[11px] font-medium text-slate-500">Lead học thử mới chưa gọi</p>
+              <p
+                className={`font-mono-num text-xl font-bold mt-1 ${
+                  stats.newLeadsCount > 0 ? 'text-rose-700' : 'text-emerald-700'
+                }`}
+              >
+                {stats.newLeadsCount} hồ sơ
               </p>
-              <p className="text-[11px] text-blue-900 font-semibold mt-1">Mở danh sách kèm →</p>
+              <p className="text-[11px] text-blue-900 font-semibold mt-1">Gọi Zalo &amp; Hẹn test →</p>
             </button>
 
             <button
               type="button"
-              onClick={() => onNavigate('support')}
+              onClick={() => onNavigate('leads')}
               className="text-left p-3.5 rounded-lg border border-slate-200 hover:border-blue-900 hover:bg-blue-50/40 transition-colors cursor-pointer"
             >
-              <p className="text-[11px] font-medium text-slate-500">Phản hồi phụ huynh mở</p>
-              <p className="font-mono-num text-xl font-bold text-slate-950 mt-1">
-                {workspace.tickets.filter((t) => t.status !== 'RESOLVED').length} yêu cầu
+              <p className="text-[11px] font-medium text-slate-500">Lịch bù 17h30–19h00 đang mở</p>
+              <p
+                className={`font-mono-num text-xl font-bold mt-1 ${
+                  stats.activeMakeupsCount > 0 ? 'text-amber-700' : 'text-emerald-700'
+                }`}
+              >
+                {stats.activeMakeupsCount} ca bù
               </p>
-              <p className="text-[11px] text-blue-900 font-semibold mt-1">Phản hồi ngay →</p>
+              <p className="text-[11px] text-blue-900 font-semibold mt-1">
+                Xếp phòng &amp; GV bù →
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('timetable')}
+              className="text-left p-3.5 rounded-lg border border-slate-200 hover:border-blue-900 hover:bg-blue-50/40 transition-colors cursor-pointer"
+            >
+              <p className="text-[11px] font-medium text-slate-500">Nhóm sắp đầy (6/7–7/7)</p>
+              <p className="font-mono-num text-xl font-bold text-slate-950 mt-1">
+                {stats.nearFullGroupsCount} nhóm
+              </p>
+              <p className="text-[11px] text-blue-900 font-semibold mt-1">
+                Chuyên cần {stats.attendanceRatePercent}% · Xem lớp →
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onNavigate(stats.pendingCommunityCount > 0 ? 'social' : 'teacher-portal')
+              }
+              className="text-left p-3.5 rounded-lg border border-slate-200 hover:border-blue-900 hover:bg-blue-50/40 transition-colors cursor-pointer"
+            >
+              <p className="text-[11px] font-medium text-slate-500">
+                {stats.pendingCommunityCount > 0
+                  ? 'Bài Góc Lớp Học chờ duyệt'
+                  : 'Cần GV Trả bài kèm thêm'}
+              </p>
+              <p className="font-mono-num text-xl font-bold text-slate-950 mt-1">
+                {stats.pendingCommunityCount > 0
+                  ? `${stats.pendingCommunityCount} bài`
+                  : `${openRemedialNotes.length} ghi chú`}
+              </p>
+              <p className="text-[11px] text-blue-900 font-semibold mt-1">
+                {stats.pendingCommunityCount > 0 ? 'Kiểm duyệt ngay →' : 'Mở danh sách kèm →'}
+              </p>
             </button>
           </div>
         </section>

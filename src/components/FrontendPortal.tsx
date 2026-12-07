@@ -43,6 +43,7 @@ import type {
   ProspectRegistrationMeta,
   SiteConfig,
   TimetableSlot,
+  TrialLeadRecord,
   UserRole,
 } from '../types';
 import {
@@ -52,9 +53,14 @@ import {
   formatVnd,
   isAdminOrSuper,
   roleLabel,
+  submitTrialLead,
   type BootstrapPayload,
   type WorkspacePayload,
 } from '../lib/api';
+import {
+  buildLeadZaloConsultText,
+  LONG_XUYEN_SCHOOL_OPTIONS,
+} from '../lib/upgradeWorkflowEngine';
 import { buildTuitionTransferMemo, buildVietQrUrl } from '../lib/vietqr';
 import { calculateTuitionBreakdown, findFamilyForStudent } from '../lib/tuitionCalculator';
 import { studentBelongsToClass } from '../lib/timetableEngine';
@@ -92,6 +98,12 @@ import {
 } from './SmartLearningRetentionWidgets';
 import { UniversalCameraIntakeModal } from './UniversalCameraIntakeModal';
 import { LiveSyncTimetableHub } from './LiveSyncTimetableHub';
+import { ResultsAndAiReportPreview } from './ResultsAndAiReportPreview';
+import {
+  ParentTodayStatusDashboard,
+  StudentDailyChecklistCard,
+  TeacherQuickGroupReviewPanel,
+} from './RolePortalWidgets';
 import {
   StudentAssignedExamsAndSyncCard,
   UnifiedStudent360Timeline,
@@ -358,6 +370,19 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   const [calcShuttle, setCalcShuttle] = useState(false);
   const [calcAnnual, setCalcAnnual] = useState(true);
   const [calcSiblingPct, setCalcSiblingPct] = useState<number>(0);
+
+  // Phase 2: 1-Touch Trial & Placement Booking Form (attached to 30s Estimator)
+  const [showTrialLeadForm, setShowTrialLeadForm] = useState(true);
+  const [trialLeadForm, setTrialLeadForm] = useState({
+    parentOrStudentName: '',
+    phone: '',
+    school: LONG_XUYEN_SCHOOL_OPTIONS[0],
+    note: '',
+  });
+  const [trialLeadSubmitting, setTrialLeadSubmitting] = useState(false);
+  const [trialLeadError, setTrialLeadError] = useState('');
+  const [trialLeadSaved, setTrialLeadSaved] = useState<TrialLeadRecord | null>(null);
+  const [trialLeadZaloCopied, setTrialLeadZaloCopied] = useState(false);
   const [estimateCopied, setEstimateCopied] = useState(false);
 
   // --- Mode 1 (Teacher & Student) State ---
@@ -1445,6 +1470,13 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                       scores={workspace.scores || []}
                       viewerMode="STUDENT"
                     />
+                    <StudentDailyChecklistCard
+                      student={workspace.students[0]}
+                      checklists={workspace.studyChecklists || []}
+                      attendance={workspace.attendance || []}
+                      pedagogicalNotes={workspace.pedagogicalNotes || []}
+                      onRefresh={onRefreshWorkspace}
+                    />
                     <StudentAssignedExamsAndSyncCard
                       student={workspace.students[0]}
                       assignments={workspace.classExamAssignments || []}
@@ -1559,6 +1591,21 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                   </div>
                 </section>
               )}
+
+              {/* Phase 3: Mobile-First Teacher 1-Touch Group Review & Today Evening Makeup List */}
+              {workspace &&
+                currentUser &&
+                ['TEACHER', 'MANAGER', 'ADMIN', 'SUPER_ADMIN'].includes(currentUser.role) && (
+                  <section className="bg-slate-50 border-b border-slate-200">
+                    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5">
+                      <TeacherQuickGroupReviewPanel
+                        students={workspace.students || []}
+                        makeupRequests={workspace.makeupRequests || []}
+                        onRefresh={onRefreshWorkspace}
+                      />
+                    </div>
+                  </section>
+                )}
 
               {/* Stylized 4-Season Academic Hero */}
               <section
@@ -2369,6 +2416,20 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                     )}
                   </div>
 
+                  {/* Phase 3: Parent "Hôm nay con thế nào?" 3-Card Status + 1-Touch Evening Makeup (17h30-19h00) */}
+                  {focusedStudent && (
+                    <ParentTodayStatusDashboard
+                      student={focusedStudent}
+                      attendance={workspace.attendance || []}
+                      scores={workspace.scores || []}
+                      pedagogicalNotes={workspace.pedagogicalNotes || []}
+                      makeupRequests={workspace.makeupRequests || []}
+                      studyChecklists={workspace.studyChecklists || []}
+                      tuition={workspace.tuition || []}
+                      onRefresh={onRefreshWorkspace}
+                    />
+                  )}
+
                   {/* Consolidated Multi-Child Family Tuition Summary */}
                   {familyBillingSummary.records.length > 0 &&
                     (parentStudents.length > 1 || Boolean(parentFamily)) && (
@@ -2935,45 +2996,67 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
       )}
 
       {/* ===================================================================== */}
-      {/* MODE 3: KHÁCH HÀNG MỚI (PROSPECTIVE STOREFRONT & 24/7 ADVISOR)        */}
+      {/* MODE 3: KHÁCH HÀNG MỚI (STREAMLINED 7-STEP PERSUASION & CONVERSION)   */}
       {/* ===================================================================== */}
       {frontendMode === 'NEW_CUSTOMER' && (
         <main>
-          {/* Stylized 4-Season Animated Hero Intro Carousel */}
+          {/* Step 1: Streamlined Hero (1 Primary CTA + 1 Secondary CTA + 3 Cấp học stats) */}
           <div id="top">
             <HeroIntroCarousel
               slides={resolvedHeroSlides}
               seasonTheme={seasonTheme}
               activeSeason={activeSeason}
-              allowVisitorPreview={seasonalConfig.allowVisitorPreview}
+              allowVisitorPreview={false}
               onPreviewSeason={(s) => setPreviewSeason(s)}
               centerName={siteConfig.centerName}
               philosophy={siteConfig.philosophy}
               zaloUrl={contactLinks.zaloUrl}
               stats={{
-                levelsCount: publishedLevels.length,
+                levelsCount: publishedLevels.length || 3,
                 levelsHeadline: getPublishedLevelsHeadline(activeLevelVis),
                 teachersCount: bootstrap.stats.teachersCount,
                 studentsCount: bootstrap.stats.activeStudents,
                 examsCount: bootstrap.stats.examsCount,
               }}
-              onQuickLookup={() => setShowQuickLookup(true)}
-              onAction={(target: HeroSlideActionTarget) => {
-                if (target === 'COURSES') {
+              onAction={(target) => {
+                if (target === 'TRIAL_REGISTER') {
+                  setShowTrialLeadForm(true);
+                  document.getElementById('tu-van')?.scrollIntoView({ behavior: 'smooth' });
+                } else if (target === 'ESTIMATOR') {
+                  document.getElementById('tu-van')?.scrollIntoView({ behavior: 'smooth' });
+                } else if (target === 'COURSES') {
                   document.getElementById('khoa-hoc')?.scrollIntoView({ behavior: 'smooth' });
                 } else if (target === 'PARENT_PORTAL') {
                   onChangeFrontendMode('PARENT');
                 } else if (target === 'TIMETABLE') {
                   onChangeFrontendMode('TEACHER_STUDENT');
                 } else if (target === 'ZALO') {
-                  window.open(contactLinks.zaloUrl, '_blank', 'noopener,noreferrer');
+                  setShowTrialLeadForm(true);
+                  document.getElementById('tu-van')?.scrollIntoView({ behavior: 'smooth' });
                 }
               }}
             />
           </div>
 
-          {/* Vivid 3-Step Onboarding Infographic + Full-Width Course Storefront */}
+          {/* Step 2: 3 Standardized Course Packages (Tiểu học · THCS · THPT) */}
           <section id="khoa-hoc" className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16 space-y-12 sm:space-y-14">
+            <div id="danh-sach-khoa-hoc">
+              <CoursePackagesShowcase
+                courses={visibleCourses}
+                teachers={bootstrap.teachers}
+                siteConfig={siteConfig}
+                hotlineDigits={hotlineDigits}
+                seasonTheme={seasonTheme}
+                isEditingActive={isEditingActive}
+                onQuickSaveCourse={onQuickSaveCourse}
+                onOpenCourseModal={(course) => {
+                  setCalcLevel(course.level);
+                  setShowTrialLeadForm(true);
+                  document.getElementById('tu-van')?.scrollIntoView({ behavior: 'smooth' });
+                }}
+              />
+            </div>
+
             <OnboardingStepsInfographic
               seasonTheme={seasonTheme}
               hotlineLabel={contactLinks.hotlineLabel}
@@ -2985,52 +3068,30 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                 document.getElementById('quy-trinh')?.scrollIntoView({ behavior: 'smooth' });
               }}
               onJumpConsult={() => {
+                setShowTrialLeadForm(true);
                 document.getElementById('tu-van')?.scrollIntoView({ behavior: 'smooth' });
               }}
             />
-
-            <div id="danh-sach-khoa-hoc">
-              <CoursePackagesShowcase
-                courses={visibleCourses}
-                siteConfig={siteConfig}
-                hotlineDigits={hotlineDigits}
-                seasonTheme={seasonTheme}
-                isEditingActive={isEditingActive}
-                onQuickSaveCourse={onQuickSaveCourse}
-                onOpenCourseModal={openCourseModal}
-              />
-            </div>
           </section>
 
-          {/* Redesigned Interactive Module Soạn Trả Bài (4-Step Visual Journey) */}
-          <SoanTraBaiShowcase
-            seasonTheme={seasonTheme}
-            gallery={bootstrap.gallery}
-            zaloUrl={contactLinks.zaloUrl}
-            onOpenTimetable={() => onChangeFrontendMode('TEACHER_STUDENT')}
-            onOpenParentPortal={() => onChangeFrontendMode('PARENT')}
-          />
-
-          {/* Dual-View Faculty Directory with Enhanced Hover Feedback */}
-          <FacultyDirectoryShowcase
-            teachers={bootstrap.teachers}
-            seasonTheme={seasonTheme}
-          />
-
-          {/* Fee Estimator + 24/7 AI Consultation */}
+          {/* Step 3: 30s Tuition Estimator + 1-Touch Trial & Placement Booking Funnel + 24/7 Advisor */}
           <section id="tu-van" className="bg-slate-950 text-white py-16">
-            <div className="max-w-7xl mx-auto px-6 grid lg:grid-cols-12 gap-10">
-              <div className="lg:col-span-6 space-y-6">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 grid lg:grid-cols-12 gap-8 lg:gap-10">
+              <div className="lg:col-span-7 space-y-6">
                 <div>
-                  <p className="text-xs font-semibold text-blue-300">Tư vấn nhanh tự động trước khi gọi Zalo</p>
+                  <p className="text-xs font-semibold text-blue-300">
+                    Minh bạch học phí &amp; Đăng ký học thử miễn phí
+                  </p>
                   <h2 className="text-2xl sm:text-3xl font-bold tracking-tight mt-1">
-                    Dự toán học phí &amp; lộ trình trong 30 giây
+                    Dự toán học phí 30s &amp; Giữ chỗ đánh giá đầu vào
                   </h2>
                 </div>
 
-                <div className="space-y-4 bg-slate-900 border border-slate-800 rounded-xl p-6">
+                <div className="space-y-4 bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6">
                   <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-2">Chọn cấp học</label>
+                    <label className="block text-xs font-medium text-slate-300 mb-2">
+                      Chọn cấp học (Đầy đủ 3 Cấp: Tiểu học · THCS · THPT)
+                    </label>
                     <div
                       className={`grid gap-2 ${
                         publishedLevels.length === 1
@@ -3047,7 +3108,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                             key={lv.code}
                             type="button"
                             onClick={() => setCalcLevel(lv.code as EducationLevel)}
-                            className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                            className={`py-2.5 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                               calcLevel === lv.code
                                 ? 'bg-blue-700 text-white'
                                 : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -3180,17 +3241,14 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                     )}
                   </div>
 
-                  <div className="flex flex-wrap gap-2.5 pt-2">
+                  {/* Quick Secondary Actions: Copy to Zalo + Open Zalo */}
+                  <div className="flex flex-wrap gap-2.5 pt-1">
                     <button
                       type="button"
-                      onClick={() => {
-                        const c =
-                          visibleCourses.find((x) => x.level === calcLevel) || visibleCourses[0];
-                        if (c) openCourseModal(c);
-                      }}
-                      className="flex-1 py-2.5 px-4 bg-white text-slate-950 font-semibold text-sm rounded-lg hover:bg-slate-100 cursor-pointer whitespace-nowrap"
+                      onClick={() => setShowTrialLeadForm((prev) => !prev)}
+                      className="flex-1 py-2.5 px-4 bg-white text-slate-950 font-bold text-sm rounded-lg hover:bg-slate-100 cursor-pointer whitespace-nowrap"
                     >
-                      Đăng ký giữ chỗ ngay
+                      {showTrialLeadForm ? 'Đang mở form Đăng ký học thử ↓' : 'Đăng ký giữ chỗ & Học thử ngay'}
                     </button>
                     <button
                       type="button"
@@ -3200,27 +3258,190 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                       {estimateCopied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                       <span>{estimateCopied ? 'Đã chép dự toán' : 'Chép gửi Zalo tư vấn'}</span>
                     </button>
-                    <a
-                      href={sanitizeSafeUrl(siteConfig.zaloUrl, false) || `https://zalo.me/${hotlineDigits}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-slate-800 text-white text-sm font-medium rounded-lg hover:bg-slate-700 whitespace-nowrap"
-                    >
-                      <Phone className="w-4 h-4" />
-                      <span>Mở Zalo {siteConfig.hotlineZalo}</span>
-                    </a>
                   </div>
+
+                  {/* 1-Touch 3-Field Trial & Placement Booking Form (Saves straight to CMS Leads) */}
+                  {showTrialLeadForm && (
+                    <div className="mt-3 pt-4 border-t border-slate-800">
+                      {trialLeadSaved ? (
+                        <div className="rounded-xl bg-emerald-950/80 border border-emerald-700/80 p-4 space-y-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <p className="text-xs font-extrabold text-emerald-300 uppercase tracking-wide">
+                                Đã tiếp nhận đăng ký học thử · Mã {trialLeadSaved.trackingCode}
+                              </p>
+                              <p className="text-sm font-bold text-white mt-1">
+                                Cô Mẫn sẽ liên hệ qua Zalo số {trialLeadSaved.phone} trong giờ làm việc!
+                              </p>
+                              <p className="text-xs text-emerald-100/90 mt-1">
+                                Gói đã chọn: {trialLeadSaved.levelLabel} · {trialLeadSaved.school}
+                                {trialLeadSaved.estimatedTotalFee
+                                  ? ` · Dự kiến ${formatVnd(trialLeadSaved.estimatedTotalFee)}`
+                                  : ''}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(buildLeadZaloConsultText(trialLeadSaved));
+                                setTrialLeadZaloCopied(true);
+                                setTimeout(() => setTrialLeadZaloCopied(false), 2500);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+                            >
+                              {trialLeadZaloCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                              <span>{trialLeadZaloCopied ? 'Đã chép nội dung gửi Zalo' : 'Chép gửi Zalo Cô Mẫn'}</span>
+                            </button>
+                            <a
+                              href={sanitizeSafeUrl(siteConfig.zaloUrl, false) || `https://zalo.me/${hotlineDigits}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white text-slate-950 hover:bg-slate-100 text-xs font-bold"
+                            >
+                              <Phone className="w-3.5 h-3.5" />
+                              <span>Mở Zalo {siteConfig.hotlineZalo}</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTrialLeadSaved(null);
+                                setTrialLeadForm({
+                                  parentOrStudentName: '',
+                                  phone: '',
+                                  school: LONG_XUYEN_SCHOOL_OPTIONS[0],
+                                  note: '',
+                                });
+                              }}
+                              className="text-xs font-semibold text-emerald-200 hover:underline ml-auto cursor-pointer"
+                            >
+                              Đăng ký thêm bé khác
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            setTrialLeadSubmitting(true);
+                            setTrialLeadError('');
+                            try {
+                              const lvMeta = EDUCATION_LEVELS.find((l) => l.code === calcLevel);
+                              const siblingCount =
+                                calcSiblingPct === 0 ? 1 : calcSiblingPct === 5 ? 2 : 3;
+                              const res = await submitTrialLead({
+                                source: 'ESTIMATOR_30S',
+                                parentOrStudentName: trialLeadForm.parentOrStudentName.trim(),
+                                phone: trialLeadForm.phone.trim(),
+                                school: trialLeadForm.school,
+                                level: calcLevel,
+                                levelLabel: lvMeta
+                                  ? `${lvMeta.shortLabel} (${lvMeta.defaultGradesRange})`
+                                  : calcLevel,
+                                subjectCount: calcLevel === 'CAP_3' ? calcSubjectsCount : undefined,
+                                hasBoarding: calcLevel !== 'CAP_3' ? calcBoarding : false,
+                                hasShuttle: calcLevel !== 'CAP_3' ? calcShuttle : false,
+                                annualPrepaid: calcAnnual,
+                                siblingCount,
+                                estimatedMonthlyFee: estimatedFee.monthlyEquivalent,
+                                estimatedTotalFee: calcAnnual
+                                  ? estimatedFee.totalAmount
+                                  : estimatedFee.monthlyEquivalent,
+                                note: trialLeadForm.note.trim() || undefined,
+                              });
+                              setTrialLeadSaved(res.lead);
+                            } catch (err) {
+                              setTrialLeadError(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Chưa thể gửi đăng ký. Vui lòng kiểm tra lại SĐT 10 số.',
+                              );
+                            } finally {
+                              setTrialLeadSubmitting(false);
+                            }
+                          }}
+                          className="space-y-3"
+                        >
+                          <p className="text-xs font-bold text-amber-300">
+                            Chỉ cần 3 thông tin để giữ chỗ test đầu vào &amp; học thử miễn phí (tự đính kèm cấu hình học phí trên):
+                          </p>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            <input
+                              type="text"
+                              required
+                              value={trialLeadForm.parentOrStudentName}
+                              onChange={(e) =>
+                                setTrialLeadForm((p) => ({
+                                  ...p,
+                                  parentOrStudentName: e.target.value,
+                                }))
+                              }
+                              placeholder="Họ tên PH / Học sinh *"
+                              className="min-h-[42px] px-3 text-xs bg-slate-950 border border-slate-700 rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+                            />
+                            <input
+                              type="tel"
+                              required
+                              value={trialLeadForm.phone}
+                              onChange={(e) =>
+                                setTrialLeadForm((p) => ({ ...p, phone: e.target.value }))
+                              }
+                              placeholder="SĐT / Zalo (10 số) *"
+                              className="min-h-[42px] px-3 text-xs font-mono-num bg-slate-950 border border-slate-700 rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+                            />
+                            <select
+                              value={trialLeadForm.school}
+                              onChange={(e) =>
+                                setTrialLeadForm((p) => ({ ...p, school: e.target.value }))
+                              }
+                              className="min-h-[42px] px-3 text-xs bg-slate-950 border border-slate-700 rounded-lg text-white focus:outline-none focus:border-blue-500"
+                            >
+                              {LONG_XUYEN_SCHOOL_OPTIONS.map((sc) => (
+                                <option key={sc} value={sc}>
+                                  {sc}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          {trialLeadError && (
+                            <p className="text-xs font-medium text-rose-400">{trialLeadError}</p>
+                          )}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <button
+                              type="submit"
+                              disabled={trialLeadSubmitting}
+                              className="px-5 min-h-[42px] bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 font-extrabold text-xs rounded-lg cursor-pointer whitespace-nowrap"
+                            >
+                              {trialLeadSubmitting
+                                ? 'Đang gửi đăng ký...'
+                                : 'Gửi đăng ký học thử & Nhận lịch test'}
+                            </button>
+                            <a
+                              href={sanitizeSafeUrl(siteConfig.zaloUrl, false) || `https://zalo.me/${hotlineDigits}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-xs font-semibold text-blue-300 hover:underline inline-flex items-center gap-1"
+                            >
+                              <Phone className="w-3.5 h-3.5" />
+                              <span>Gọi / Zalo Cô Mẫn: {siteConfig.hotlineZalo}</span>
+                            </a>
+                          </div>
+                        </form>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
               {siteConfig.enableAiAdvisor && (
-                <div className="lg:col-span-6 flex flex-col justify-between bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-5">
+                <div className="lg:col-span-5 flex flex-col justify-between bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5">
                   <div className="space-y-2">
                     <div className="flex items-center gap-2 text-blue-300 text-xs font-semibold">
                       <Sparkles className="w-4 h-4" />
                       <span>Cố vấn Tư vấn &amp; Tra cứu Tự động 24/7</span>
                     </div>
-                    <h3 className="text-xl font-bold">Hỏi nhanh lịch học, bán trú hoặc bài tập</h3>
+                    <h3 className="text-xl font-bold">Hỏi nhanh lịch học, bán trú hoặc bù Thể dục</h3>
                   </div>
 
                   <div className="flex flex-wrap gap-2">
@@ -3265,7 +3486,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                       type="text"
                       value={aiQuestion}
                       onChange={(e) => setAiQuestion(e.target.value)}
-                      placeholder="Nhập câu hỏi tư vấn hoặc bài tập cần giải đáp..."
+                      placeholder="Nhập câu hỏi tư vấn lịch học, học phí..."
                       className="flex-1 px-3.5 py-2.5 text-sm bg-slate-950 border border-slate-700 rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
                     />
                     <button
@@ -3282,39 +3503,74 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             </div>
           </section>
 
+          {/* Step 4: 4-Step Close-Mentoring Process (Soạn bài - Trả bài 1-1 - Tự động bù Thể dục - Báo cáo AI) */}
+          <SoanTraBaiShowcase
+            seasonTheme={seasonTheme}
+            gallery={bootstrap.gallery}
+            zaloUrl={contactLinks.zaloUrl}
+            onOpenTimetable={() => onChangeFrontendMode('TEACHER_STUDENT')}
+            onOpenParentPortal={() => onChangeFrontendMode('PARENT')}
+          />
+
+          {/* Step 5: Real Local Results & Interactive Sample Online Report Card Preview */}
+          <ResultsAndAiReportPreview
+            seasonTheme={seasonTheme}
+            onJumpToTrialBooking={() => {
+              setShowTrialLeadForm(true);
+              document.getElementById('tu-van')?.scrollIntoView({ behavior: 'smooth' });
+            }}
+          />
+
+          {/* Step 6: Faculty Directory with Level/Subject Filters & Small-Group Slot Indicators */}
+          <FacultyDirectoryShowcase
+            teachers={bootstrap.teachers}
+            seasonTheme={seasonTheme}
+            onSelectTrialWithTeacher={(t) => {
+              setTrialLeadForm((prev) => ({
+                ...prev,
+                note: `Quan tâm lớp của ${t.name} (${t.subjects.join(', ')})`,
+              }));
+              setShowTrialLeadForm(true);
+              document.getElementById('tu-van')?.scrollIntoView({ behavior: 'smooth' });
+            }}
+          />
+
+          {/* Step 7: News & Activity Gallery */}
           {fanpageFeedSection}
         </main>
       )}
 
-      {/* Mini Social Network: Góc Lớp Học Nhân Trí */}
-      <section id="goc-lop-hoc" className="bg-slate-50 border-t border-slate-200 py-10">
-        <div className="max-w-7xl mx-auto px-6">
-          <Suspense
-            fallback={
-              <div className="bg-white border border-slate-200 rounded-xl p-6 text-xs text-slate-500">
-                Đang tải Góc Lớp Học Nhân Trí...
-              </div>
-            }
-          >
-            <CommunitySocialFeed
-              posts={workspace?.communityPosts || bootstrap.communityPosts || []}
-              currentUser={currentUser}
-              classOptions={Array.from(
-                new Set(
-                  (workspace?.timetable || bootstrap.timetable || [])
-                    .map((s) => s.centerClass)
-                    .filter(Boolean),
-                ),
-              )}
-              siteConfig={siteConfig}
-              onRefresh={async () => {
-                if (onRefreshWorkspace) await onRefreshWorkspace();
-              }}
-              onRequireLogin={() => onOpenRoleModal()}
-            />
-          </Suspense>
-        </div>
-      </section>
+      {/* Mini Social Network: Góc Lớp Học Nhân Trí — Only visible inside PARENT & TEACHER_STUDENT Portals */}
+      {frontendMode !== 'NEW_CUSTOMER' && (
+        <section id="goc-lop-hoc" className="bg-slate-50 border-t border-slate-200 py-10">
+          <div className="max-w-7xl mx-auto px-6">
+            <Suspense
+              fallback={
+                <div className="bg-white border border-slate-200 rounded-xl p-6 text-xs text-slate-500">
+                  Đang tải Góc Lớp Học Nhân Trí...
+                </div>
+              }
+            >
+              <CommunitySocialFeed
+                posts={workspace?.communityPosts || bootstrap.communityPosts || []}
+                currentUser={currentUser}
+                classOptions={Array.from(
+                  new Set(
+                    (workspace?.timetable || bootstrap.timetable || [])
+                      .map((s) => s.centerClass)
+                      .filter(Boolean),
+                  ),
+                )}
+                siteConfig={siteConfig}
+                onRefresh={async () => {
+                  if (onRefreshWorkspace) await onRefreshWorkspace();
+                }}
+                onRequireLogin={() => onOpenRoleModal()}
+              />
+            </Suspense>
+          </div>
+        </section>
+      )}
 
       {teacherDrivePickerOpen && (
         <Suspense fallback={null}>

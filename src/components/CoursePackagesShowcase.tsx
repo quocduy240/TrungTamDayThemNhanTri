@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, ChevronLeft, ChevronRight, Phone } from 'lucide-react';
-import type { CoursePackage, SiteConfig } from '../types';
+import type { CoursePackage, SiteConfig, Teacher } from '../types';
 import type { SeasonVisualTheme } from '../lib/seasonalThemeEngine';
 import { sanitizeSafeUrl } from '../lib/contentStudioEngine';
 import { formatVnd } from '../lib/api';
@@ -8,12 +8,39 @@ import { InlineEditable } from './InlineEditable';
 
 interface CoursePackagesShowcaseProps {
   courses: CoursePackage[];
+  teachers?: Teacher[];
   siteConfig: SiteConfig;
   hotlineDigits: string;
   seasonTheme: SeasonVisualTheme;
   isEditingActive: boolean;
   onQuickSaveCourse: (course: CoursePackage) => void;
   onOpenCourseModal: (course: CoursePackage) => void;
+}
+
+function getMatchedTeachersForCourse(course: CoursePackage, teachers?: Teacher[]): string[] {
+  if (!teachers || teachers.length === 0) return [];
+  const matches = teachers.filter((t) => {
+    const grades = t.teachableGrades || [];
+    const subj = (t.subjects || []).join(' ').toLowerCase();
+    if (course.level === 'CAP_1') {
+      return (
+        grades.some((g) => g >= 1 && g <= 5) ||
+        subj.includes('tiểu học') ||
+        subj.includes('rèn chữ')
+      );
+    }
+    if (course.level === 'CAP_2') {
+      return (
+        t.teacherGroup === 'SUBJECT' &&
+        (grades.length === 0 || grades.some((g) => g >= 6 && g <= 9))
+      );
+    }
+    return (
+      t.teacherGroup === 'SUBJECT' &&
+      (grades.some((g) => g >= 10 && g <= 12) || subj.includes('thpt'))
+    );
+  });
+  return matches.slice(0, 4).map((t) => `${t.shortName || t.name} (${t.subjects[0] || 'Bộ môn'})`);
 }
 
 /**
@@ -24,6 +51,7 @@ interface CoursePackagesShowcaseProps {
  */
 export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
   courses,
+  teachers,
   siteConfig,
   hotlineDigits,
   seasonTheme,
@@ -83,7 +111,7 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
             className="text-xs font-extrabold tracking-wide"
             style={{ color: seasonTheme.accentPrimaryHex }}
           >
-            Chương trình chuẩn GDPT 2018 · Dạy kèm sát theo năng lực
+            3 Cấp học chuẩn GDPT 2018 · Tiểu học (1–5) · THCS (6–9) · THPT (10–12)
           </p>
           <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 mt-1">
             Các gói khóa học tại Trung Tâm Nhân Trí
@@ -92,7 +120,7 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
 
         <div className="flex flex-wrap items-center gap-4 justify-between md:justify-end">
           <p className="text-sm text-slate-600 max-w-md">
-            Chọn đúng lộ trình theo cấp học. Đăng ký trực tuyến để nhận ngay Thời khóa biểu cá nhân hóa qua Zalo.
+            Chọn đúng lộ trình theo cấp học. Dự toán học phí minh bạch trong 30 giây và đặt lịch học thử miễn phí.
           </p>
 
           {isScrollableRail && (
@@ -158,110 +186,121 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
                   }`
             }
           >
-            {courses.map((course) => (
-              <article
-                key={course.id}
-                className={`group flex flex-col justify-between bg-white border border-slate-200/90 rounded-2xl overflow-hidden transition-all duration-200 hover:-translate-y-1 hover:shadow-xl hover:shadow-slate-900/8 hover:border-slate-300 ${
-                  isScrollableRail
-                    ? 'w-[86vw] sm:w-[370px] lg:w-[calc((100%-3rem)/3)] xl:w-[calc((100%-3.5rem)/3.25)] shrink-0 snap-start'
-                    : ''
-                }`}
-              >
-                <div>
-                  <div className="relative aspect-[16/10] bg-slate-100 overflow-hidden border-b border-slate-100">
-                    <img
-                      src={sanitizeSafeUrl(course.imageUrl, true) || '/assets/activities/classroom_review.jpg'}
-                      alt={course.title}
-                      loading="lazy"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      onError={(e) => {
-                        const target = e.currentTarget;
-                        if (target.dataset.fallbackApplied === '1') return;
-                        target.dataset.fallbackApplied = '1';
-                        target.src = '/assets/activities/classroom_review.jpg';
-                      }}
-                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                    />
-                  </div>
-
-                  <div className="p-6 space-y-4">
-                    <div className="text-xs text-slate-500 flex items-center gap-2">
-                      <span
-                        className="font-bold"
-                        style={{ color: seasonTheme.accentPrimaryHex }}
-                      >
-                        {course.grades}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>Ưu đãi năm -{siteConfig.annualDiscountPercent}%</span>
+            {courses.map((course) => {
+              const matchedTeachers = getMatchedTeachersForCourse(course, teachers);
+              return (
+                <article
+                  key={course.id}
+                  className={`group flex flex-col justify-between bg-white border border-slate-200/90 rounded-2xl overflow-hidden transition-all duration-200 hover:-translate-y-1 hover:shadow-xl hover:shadow-slate-900/8 hover:border-slate-300 ${
+                    isScrollableRail
+                      ? 'w-[86vw] sm:w-[370px] lg:w-[calc((100%-3rem)/3)] xl:w-[calc((100%-3.5rem)/3.25)] shrink-0 snap-start'
+                      : ''
+                  }`}
+                >
+                  <div>
+                    <div className="relative aspect-[16/10] bg-slate-100 overflow-hidden border-b border-slate-100">
+                      <img
+                        src={sanitizeSafeUrl(course.imageUrl, true) || '/assets/activities/classroom_review.jpg'}
+                        alt={course.title}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          const target = e.currentTarget;
+                          if (target.dataset.fallbackApplied === '1') return;
+                          target.dataset.fallbackApplied = '1';
+                          target.src = '/assets/activities/classroom_review.jpg';
+                        }}
+                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                      />
                     </div>
 
-                    <InlineEditable
-                      as="h3"
-                      value={course.title}
-                      editMode={isEditingActive}
-                      onSave={(val) => onQuickSaveCourse({ ...course, title: val })}
-                      className="text-lg sm:text-xl font-extrabold text-slate-950 block leading-snug"
-                    />
-
-                    <div className="pb-4 border-b border-slate-100">
-                      <div className="flex items-baseline gap-1.5">
-                        <InlineEditable
-                          value={String(course.monthlyPrice)}
-                          inputType="number"
-                          editMode={isEditingActive}
-                          displayFormatter={(v) => formatVnd(Number(v) || 0)}
-                          onSave={(val) =>
-                            onQuickSaveCourse({
-                              ...course,
-                              monthlyPrice: Math.max(0, Number(val) || course.monthlyPrice),
-                            })
-                          }
-                          className="font-mono-num text-2xl sm:text-[26px] font-extrabold text-slate-950"
-                        />
-                        <span className="text-xs text-slate-500">
-                          {course.billingModel === 'PER_SUBJECT' ? '/ môn / tháng' : '/ tháng'}
+                    <div className="p-6 space-y-4">
+                      <div className="text-xs text-slate-500 flex items-center gap-2">
+                        <span
+                          className="font-bold"
+                          style={{ color: seasonTheme.accentPrimaryHex }}
+                        >
+                          {course.grades}
                         </span>
+                        <span aria-hidden="true">·</span>
+                        <span>Ưu đãi năm -{siteConfig.annualDiscountPercent}%</span>
                       </div>
-                      {course.boardingAddonPrice && (
-                        <p className="text-xs text-slate-500 mt-1 font-mono-num">
-                          Bán trú cơm nước: +{formatVnd(course.boardingAddonPrice)} · Đưa rước: +
-                          {formatVnd(course.shuttleAddonPrice || 0)}
-                        </p>
-                      )}
-                    </div>
 
-                    <ul className="space-y-2.5 text-sm text-slate-700">
-                      {course.highlights.map((h, i) => (
-                        <li key={i} className="flex items-start gap-2.5">
-                          <Check
-                            className="w-4 h-4 shrink-0 mt-0.5"
-                            style={{ color: seasonTheme.accentPrimaryHex }}
+                      <InlineEditable
+                        as="h3"
+                        value={course.title}
+                        editMode={isEditingActive}
+                        onSave={(val) => onQuickSaveCourse({ ...course, title: val })}
+                        className="text-lg sm:text-xl font-extrabold text-slate-950 block leading-snug"
+                      />
+
+                      <div className="pb-4 border-b border-slate-100">
+                        <div className="flex items-baseline gap-1.5">
+                          <InlineEditable
+                            value={String(course.monthlyPrice)}
+                            inputType="number"
+                            editMode={isEditingActive}
+                            displayFormatter={(v) => formatVnd(Number(v) || 0)}
+                            onSave={(val) =>
+                              onQuickSaveCourse({
+                                ...course,
+                                monthlyPrice: Math.max(0, Number(val) || course.monthlyPrice),
+                              })
+                            }
+                            className="font-mono-num text-2xl sm:text-[26px] font-extrabold text-slate-950"
                           />
-                          <span>{h}</span>
-                        </li>
-                      ))}
-                    </ul>
+                          <span className="text-xs text-slate-500">
+                            {course.billingModel === 'PER_SUBJECT' ? '/ môn / tháng' : '/ tháng'}
+                          </span>
+                        </div>
+                        {course.boardingAddonPrice && (
+                          <p className="text-xs text-slate-600 mt-1 font-mono-num">
+                            Bán trú cơm nước: +{formatVnd(course.boardingAddonPrice)} · Đưa rước: +
+                            {formatVnd(course.shuttleAddonPrice || 0)}
+                          </p>
+                        )}
+                      </div>
 
-                    <p className="text-xs text-slate-500 pt-2">
-                      Môn học: {course.subjects.join(' · ')}
-                    </p>
+                      <ul className="space-y-2.5 text-sm text-slate-700">
+                        {course.highlights.map((h, i) => (
+                          <li key={i} className="flex items-start gap-2.5">
+                            <Check
+                              className="w-4 h-4 shrink-0 mt-0.5"
+                              style={{ color: seasonTheme.accentPrimaryHex }}
+                            />
+                            <span>{h}</span>
+                          </li>
+                        ))}
+                      </ul>
+
+                      <div className="pt-2 space-y-1 text-xs text-slate-500 border-t border-slate-100">
+                        <p>
+                          <strong className="text-slate-700">Nội dung:</strong> {course.subjects.join(' · ')}
+                        </p>
+                        {matchedTeachers.length > 0 && (
+                          <p>
+                            <strong className="text-slate-700">Đội ngũ phụ trách:</strong>{' '}
+                            {matchedTeachers.join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                </div>
 
-                <div className="px-6 pb-6">
-                  <button
-                    type="button"
-                    onClick={() => onOpenCourseModal(course)}
-                    className={`w-full py-3 px-4 text-sm font-bold rounded-xl shadow-sm transition-all cursor-pointer inline-flex items-center justify-center gap-2 ${seasonTheme.buttonPrimaryClass}`}
-                  >
-                    <span>Đăng ký &amp; Tính học phí</span>
-                    <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
-                  </button>
-                </div>
-              </article>
-            ))}
+                  <div className="px-6 pb-6">
+                    <button
+                      type="button"
+                      onClick={() => onOpenCourseModal(course)}
+                      className={`w-full py-3 px-4 text-sm font-bold rounded-xl shadow-sm transition-all cursor-pointer inline-flex items-center justify-center gap-2 ${seasonTheme.buttonPrimaryClass}`}
+                    >
+                      <span>Đăng ký học thử &amp; Tính học phí</span>
+                      <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
           </div>
 
           {/* Horizontal Scroll Indicator Dots when > 3 courses */}

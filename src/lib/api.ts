@@ -12,6 +12,7 @@ import type {
   CommunityModerationConfig,
   CommunityPost,
   CoursePackage,
+  DailyStudyChecklistItem,
   EditorialArticle,
   EducationLevelVisibilityConfig,
   ExamArchiveItem,
@@ -21,12 +22,15 @@ import type {
   FeedbackTicket,
   GmailAccessBackupSnapshot,
   HomeworkAssignment,
+  MakeupClassRequest,
+  MakeupRequestStatus,
   MediaUploadResult,
   NationalExam,
   NotificationSystemConfig,
   PrintTemplate,
   ProgressReport,
   PromoBanner,
+  QuickReviewMark,
   ReminderDispatchLog,
   ReusableContentBlock,
   ReviewGroup,
@@ -49,6 +53,8 @@ import type {
   TimetableChangeEvent,
   TimetableSlot,
   TimetableSpecialBlock,
+  TrialLeadRecord,
+  TrialLeadStatus,
   TuitionRecord,
   UserNotificationPreference,
   UserRole,
@@ -456,6 +462,9 @@ export interface WorkspacePayload {
   levelVisibility?: EducationLevelVisibilityConfig;
   subjectCatalog?: string[];
   auditLogs?: AccessAuditLog[];
+  trialLeads?: TrialLeadRecord[];
+  makeupRequests?: MakeupClassRequest[];
+  studyChecklists?: DailyStudyChecklistItem[];
   stateVersion?: number;
 }
 
@@ -1222,6 +1231,101 @@ export async function autoSplitReviewGroupsApi(payload: {
     body: JSON.stringify(payload),
   });
 }
+
+// ============================================================
+// PHASE 2-4 DETERMINISTIC WORKFLOW CLIENT HELPERS
+// ============================================================
+
+export async function submitTrialLead(payload: {
+  source?: 'ESTIMATOR_30S' | 'AI_ADVISOR' | 'HERO_FORM' | 'MANUAL';
+  parentOrStudentName: string;
+  phone: string;
+  school: string;
+  level: 'CAP_1' | 'CAP_2' | 'CAP_3';
+  levelLabel?: string;
+  grade?: number;
+  subjectCount?: number;
+  selectedSubjects?: string[];
+  hasBoarding?: boolean;
+  hasShuttle?: boolean;
+  annualPrepaid?: boolean;
+  siblingCount?: number;
+  estimatedMonthlyFee?: number;
+  estimatedTotalFee?: number;
+  note?: string;
+}): Promise<{ lead: TrialLeadRecord }> {
+  return apiRequest('/api/v1/leads', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateTrialLeadStatus(
+  leadId: string,
+  patch: { status?: TrialLeadStatus; staffNote?: string },
+): Promise<{ lead: TrialLeadRecord }> {
+  return apiRequest(`/api/v1/leads/${encodeURIComponent(leadId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function createMakeupClassRequest(payload: {
+  studentId: string;
+  absenceDate: string;
+  makeupDate: string;
+  makeupShift?: string;
+  reason: 'TRUNG_THE_DUC' | 'BAN_VIEC_GIA_DINH' | 'SUC_KHOE' | 'KHAC';
+  note?: string;
+}): Promise<{ request: MakeupClassRequest }> {
+  return apiRequest('/api/v1/makeup-requests', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateMakeupClassRequest(
+  requestId: string,
+  patch: {
+    status?: MakeupRequestStatus;
+    assignedRoom?: string;
+    assignedTeacherName?: string;
+  },
+): Promise<{ request: MakeupClassRequest }> {
+  return apiRequest(`/api/v1/makeup-requests/${encodeURIComponent(requestId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function toggleDailyStudyChecklist(payload: {
+  id?: string;
+  studentId: string;
+  date?: string;
+  subject?: string;
+  taskTitle?: string;
+  studentDone?: boolean;
+  teacherVerified?: boolean;
+  teacherNote?: string;
+}): Promise<{ item: DailyStudyChecklistItem }> {
+  return apiRequest('/api/v1/study-checklists/toggle', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function submitTeacherQuickReviewBatch(payload: {
+  date?: string;
+  shiftLabel?: string;
+  subject?: string;
+  entries: Array<{ studentId: string; mark: QuickReviewMark; note?: string }>;
+}): Promise<{ ok: boolean; savedCount: number; date: string }> {
+  return apiRequest('/api/v1/teacher/quick-review-batch', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 
 
 

@@ -49,6 +49,7 @@ import { SyncStatusSubtlePill } from './ResponsiveUiKit';
 
 export type CmsTab =
   | 'overview'
+  | 'leads'
   | 'operations'
   | 'teacher-portal'
   | 'system'
@@ -181,6 +182,9 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
   const pendingLeavesCount =
     workspace?.teacherLeaves.filter((l) => l.status === 'PENDING').length ?? 0;
   const openTicketsCount = workspace?.tickets.filter((t) => t.status === 'OPEN').length ?? 0;
+  const newLeadsAndMakeupsCount =
+    (workspace?.trialLeads?.filter((l) => l.status === 'NEW').length ?? 0) +
+    (workspace?.makeupRequests?.filter((m) => m.status === 'PENDING').length ?? 0);
 
   const navGroups = useMemo(() => {
     const opsChildren: HubChildTab[] = [
@@ -190,6 +194,17 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
         shortLabel: 'Tổng quan',
         icon: <LayoutDashboard className="w-3.5 h-3.5 shrink-0" />,
       },
+      ...(showSocialCmsNav
+        ? [
+            {
+              id: 'leads' as CmsTab,
+              label: lang === 'vi' ? 'Tuyển sinh & Học thử' : 'Leads & Makeup',
+              shortLabel: 'Tuyển sinh',
+              icon: <UserCheck className="w-3.5 h-3.5 shrink-0" />,
+              count: newLeadsAndMakeupsCount > 0 ? newLeadsAndMakeupsCount : undefined,
+            },
+          ]
+        : []),
       {
         id: 'operations',
         label: lang === 'vi' ? 'Sổ Liên Lạc & Tự động hóa' : 'Reports & Automation',

@@ -1281,6 +1281,75 @@ export interface Timeline360Item {
 
 export type VisionAnalysisMode = 'SCORE_PAPER' | 'EXAM_DIGITIZE' | 'SCHOOL_TIMETABLE';
 
+export type TrialLeadStatus = 'NEW' | 'CALLED_ZALO' | 'TEST_BOOKED' | 'ENROLLED' | 'ARCHIVED';
+
+export interface TrialLeadRecord {
+  id: string;
+  trackingCode: string;
+  createdAt: string;
+  updatedAt?: string;
+  source: 'ESTIMATOR_30S' | 'AI_ADVISOR' | 'HERO_FORM' | 'MANUAL';
+  parentOrStudentName: string;
+  phone: string;
+  school: string;
+  level: EducationLevel;
+  levelLabel: string;
+  grade?: number;
+  subjectCount?: number;
+  selectedSubjects?: string[];
+  hasBoarding?: boolean;
+  hasShuttle?: boolean;
+  annualPrepaid?: boolean;
+  siblingCount?: number;
+  estimatedMonthlyFee?: number;
+  estimatedTotalFee?: number;
+  note?: string;
+  status: TrialLeadStatus;
+  staffNote?: string;
+  assignedBy?: string;
+}
+
+export type MakeupRequestStatus = 'PENDING' | 'CONFIRMED' | 'COMPLETED' | 'CANCELLED';
+
+export interface MakeupClassRequest {
+  id: string;
+  createdAt: string;
+  updatedAt?: string;
+  studentId: string;
+  studentCode: string;
+  studentName: string;
+  centerClass: string;
+  parentPhone?: string;
+  absenceDate: string; // YYYY-MM-DD
+  makeupDate: string; // YYYY-MM-DD
+  makeupShift: string; // default "Ca tối 17h30–19h00"
+  reason: 'TRUNG_THE_DUC' | 'BAN_VIEC_GIA_DINH' | 'SUC_KHOE' | 'KHAC';
+  reasonLabel: string;
+  note?: string;
+  status: MakeupRequestStatus;
+  assignedRoom?: string;
+  assignedTeacherName?: string;
+  confirmedBy?: string;
+}
+
+export interface DailyStudyChecklistItem {
+  id: string;
+  date: string; // YYYY-MM-DD
+  studentId: string;
+  studentName: string;
+  centerClass: string;
+  subject: string;
+  taskTitle: string;
+  studentDone: boolean;
+  studentDoneAt?: string;
+  teacherVerified: boolean;
+  teacherVerifiedBy?: string;
+  teacherVerifiedAt?: string;
+  teacherNote?: string;
+}
+
+export type QuickReviewMark = 'THUOC_BAI' | 'CAN_KEM_THEM' | 'VANG';
+
 export interface DatabaseState {
   courses: CoursePackage[];
   siteConfigOverrides?: Partial<SiteConfig>;
@@ -1340,6 +1409,9 @@ export interface DatabaseState {
   stateVersion?: number;
   productionMode?: boolean;
   productionActivatedAt?: string;
+  trialLeads?: TrialLeadRecord[];
+  makeupRequests?: MakeupClassRequest[];
+  studyChecklists?: DailyStudyChecklistItem[];
   examStudioState?: {
     templates?: unknown[];
     printTemplates?: unknown[];

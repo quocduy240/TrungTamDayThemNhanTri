@@ -3,7 +3,6 @@ import {
   ArrowRight,
   ChevronLeft,
   ChevronRight,
-  DoorOpen,
   Heart,
   Pause,
   Play,
@@ -13,26 +12,23 @@ import {
   Leaf,
   Snowflake,
 } from 'lucide-react';
-import {
-  SEASON_ORDER,
-  SEASON_THEMES,
-  type HeroSlideActionTarget,
-  type HeroSlideItem,
-  type SeasonKey,
-  type SeasonVisualTheme,
+import type {
+  HeroSlideActionTarget,
+  HeroSlideItem,
+  SeasonKey,
+  SeasonVisualTheme,
 } from '../lib/seasonalThemeEngine';
 import { sanitizeSafeUrl } from '../lib/contentStudioEngine';
-import { ShareMenu } from './ShareMenu';
 
 interface HeroIntroCarouselProps {
   slides: HeroSlideItem[];
   seasonTheme: SeasonVisualTheme;
   activeSeason: SeasonKey;
-  allowVisitorPreview: boolean;
-  onPreviewSeason: (season: SeasonKey) => void;
+  allowVisitorPreview?: boolean;
+  onPreviewSeason?: (season: SeasonKey) => void;
   centerName: string;
   philosophy: string;
-  zaloUrl: string;
+  zaloUrl?: string;
   stats: {
     levelsCount: number;
     levelsHeadline: string;
@@ -40,8 +36,8 @@ interface HeroIntroCarouselProps {
     studentsCount: number;
     examsCount: number;
   };
-  onAction: (target: HeroSlideActionTarget) => void;
-  onQuickLookup: () => void;
+  onAction: (target: HeroSlideActionTarget | 'TRIAL_REGISTER' | 'ESTIMATOR') => void;
+  onQuickLookup?: () => void;
 }
 
 const SEASON_ICONS: Record<SeasonKey, React.FC<{ className?: string }>> = {
@@ -148,63 +144,19 @@ export const HeroIntroCarousel: React.FC<HeroIntroCarouselProps> = ({
       <SeasonalBackdropMotif theme={seasonTheme} />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-10 sm:pt-7 sm:pb-12 relative z-10">
-        {/* Top seasonal greeting + optional 4-season preview switcher + Share */}
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-          <div className="flex items-center gap-2 min-w-0">
-            <SeasonIcon className={`w-4 h-4 shrink-0 ${seasonTheme.accentTextClass}`} />
-            <p className={`text-xs sm:text-[13px] font-bold ${seasonTheme.accentTextClass} truncate`}>
-              {seasonTheme.nameVi} · <span className="font-medium text-slate-700">{seasonTheme.motto}</span>
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            {allowVisitorPreview && (
-              <div
-                role="group"
-                aria-label="Xem trước giao diện 4 mùa"
-                className="inline-flex items-center bg-white/90 border border-slate-200/90 rounded-lg p-0.5 shadow-xs"
-              >
-                {SEASON_ORDER.map((sKey) => {
-                  const SIcon = SEASON_ICONS[sKey];
-                  const t = SEASON_THEMES[sKey];
-                  const isActive = sKey === activeSeason;
-                  return (
-                    <button
-                      key={sKey}
-                      type="button"
-                      onClick={() => onPreviewSeason(sKey)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                        isActive
-                          ? 'text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
-                      }`}
-                      style={isActive ? { backgroundColor: t.accentPrimaryHex } : undefined}
-                      title={`${t.nameVi} (${t.monthsHint})`}
-                    >
-                      <SIcon className="w-3 h-3" />
-                      <span>{t.shortLabel}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            <ShareMenu
-              title={centerName}
-              text={current.subtitle}
-              zaloUrl={zaloUrl}
-              label="Chia sẻ"
-              size="sm"
-              align="right"
-            />
-          </div>
+        {/* Clean single-line academic motto header (no season switcher / share clutter) */}
+        <div className="flex items-center gap-2 mb-4 min-w-0">
+          <SeasonIcon className={`w-4 h-4 shrink-0 ${seasonTheme.accentTextClass}`} />
+          <p className={`text-xs sm:text-[13px] font-bold ${seasonTheme.accentTextClass} truncate`}>
+            {centerName} · <span className="font-medium text-slate-700">{seasonTheme.motto}</span>
+          </p>
         </div>
 
         {/* Main Animated Hero Stage */}
         <div
           className={`relative rounded-2xl overflow-hidden border ${seasonTheme.heroFrameBorderClass} bg-slate-900 shadow-xl shadow-slate-900/10`}
         >
-          <div className="grid lg:grid-cols-12 min-h-[430px] sm:min-h-[470px]">
+          <div className="grid lg:grid-cols-12 min-h-[420px] sm:min-h-[460px]">
             {/* Left Copy Column with rich high-contrast academic framing */}
             <div className="lg:col-span-6 relative z-10 p-6 sm:p-9 lg:p-10 flex flex-col justify-between bg-white">
               <div key={current.id} className="nt-hero-slide-enter space-y-4">
@@ -228,32 +180,23 @@ export const HeroIntroCarousel: React.FC<HeroIntroCarouselProps> = ({
                   </p>
                 )}
 
-                {/* Action CTAs */}
-                <div className="flex flex-wrap items-center gap-2.5 pt-2">
+                {/* Focused Dual Conversion CTAs: 1 Primary + 1 Secondary */}
+                <div className="flex flex-wrap items-center gap-3 pt-2">
                   <button
                     type="button"
-                    onClick={() => onAction(current.ctaPrimaryTarget)}
+                    onClick={() => onAction('TRIAL_REGISTER' as HeroSlideActionTarget)}
                     className={`inline-flex items-center gap-2 px-5 py-3 text-sm font-bold rounded-xl shadow-md transition-all cursor-pointer whitespace-nowrap shrink-0 ${seasonTheme.buttonPrimaryClass}`}
                   >
-                    <span>{current.ctaPrimaryLabel}</span>
+                    <span>Đăng ký học thử miễn phí</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => onAction(current.ctaSecondaryTarget)}
+                    onClick={() => onAction('ESTIMATOR' as HeroSlideActionTarget)}
                     className={`inline-flex items-center gap-2 px-4 py-3 text-sm font-bold rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0 ${seasonTheme.buttonSecondaryClass}`}
                   >
-                    <span>{current.ctaSecondaryLabel}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={onQuickLookup}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-3 text-xs sm:text-sm font-bold text-amber-950 bg-amber-100/90 hover:bg-amber-200/80 border border-amber-300 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <DoorOpen className="w-4 h-4 text-amber-700" />
-                    <span>Vào lớp nhanh</span>
+                    <span>Dự toán học phí 30s</span>
                   </button>
                 </div>
               </div>

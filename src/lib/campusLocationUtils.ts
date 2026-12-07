@@ -1,4 +1,5 @@
 import type { CampusInfo, SiteConfig } from '../types';
+import { normalizeBrandText } from './upgradeWorkflowEngine';
 
 export interface ResolvedCampusLocation {
   code: string;
@@ -44,7 +45,7 @@ export function resolveFooterCampusLocations(
 ): ResolvedCampusLocation[] {
   const out: ResolvedCampusLocation[] = [];
 
-  const c1 = String(siteConfig.campus1 || '').trim();
+  const c1 = normalizeBrandText(siteConfig.campus1);
   if (c1) {
     out.push({
       code: 'CS1',
@@ -54,7 +55,7 @@ export function resolveFooterCampusLocations(
     });
   }
 
-  const c2 = String(siteConfig.campus2 || '').trim();
+  const c2 = normalizeBrandText(siteConfig.campus2);
   if (c2) {
     out.push({
       code: 'CS2',
@@ -64,7 +65,7 @@ export function resolveFooterCampusLocations(
     });
   }
 
-  const c3 = String(siteConfig.campus3 || '').trim();
+  const c3 = normalizeBrandText(siteConfig.campus3);
   if (c3) {
     out.push({
       code: 'CS3',
@@ -80,7 +81,6 @@ export function resolveFooterCampusLocations(
       if (c.active === false) continue;
       const code = String(c.code || '').toUpperCase();
       if (out.some((item) => item.code === code)) {
-        // If CampusManagerPanel has an explicit mapUrl and siteConfig didn't override it, enrich it
         const existing = out.find((item) => item.code === code);
         if (existing && c.mapUrl && /^https?:\/\//i.test(c.mapUrl)) {
           const siteHasCustom =
@@ -93,10 +93,10 @@ export function resolveFooterCampusLocations(
         }
         continue;
       }
-      const lineText = c.address ? `${c.name}: ${c.address}` : c.name;
+      const lineText = normalizeBrandText(c.address ? `${c.name}: ${c.address}` : c.name);
       out.push({
         code,
-        label: c.name,
+        label: normalizeBrandText(c.name),
         addressText: lineText,
         mapUrl: resolveCampusMapUrl(lineText, c.mapUrl),
       });

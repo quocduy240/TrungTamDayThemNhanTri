@@ -46,6 +46,7 @@ import { SubjectChecklistPicker } from './SubjectChecklistPicker';
 import { TeacherCapabilityMatrixEditor } from './TeacherCapabilityMatrixEditor';
 import { TeacherAvatarQuickModal } from './TeacherAvatarEditor';
 import { resolveTeacherAvatarDisplay } from '../lib/teacherAvatarLibrary';
+import { normalizeRoomInput } from '../lib/upgradeWorkflowEngine';
 import type { CrossNavIntent, QuickDrawerTarget } from './EntityQuickDrawer';
 
 interface TeachersDirectoryModuleProps {
@@ -232,7 +233,7 @@ export const TeachersDirectoryModule: React.FC<TeachersDirectoryModuleProps> = (
           experienceYears: Number(newTeacher.experienceYears) || 0,
           phone: newTeacher.phone,
           email: newTeacher.email || undefined,
-          roomDefault: newTeacher.roomDefault,
+          roomDefault: normalizeRoomInput(newTeacher.roomDefault),
         }),
       });
       setFeedback(`Đã thêm giáo viên ${res.teacher.name} (${res.teacher.shortName}) vào hồ sơ Trung tâm.`);
