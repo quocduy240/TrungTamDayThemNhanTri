@@ -185,4 +185,53 @@ CREATE TABLE IF NOT EXISTS intervention_alerts (
   assigned_teacher_id TEXT,
   created_at TEXT NOT NULL
 );
+
+-- Migration 0001: Master CMS Normalized Tables (Courses, Pricing Rules, 60 Articles, Exam & Lesson Prep Library)
+CREATE TABLE IF NOT EXISTS courses (
+  id TEXT PRIMARY KEY,
+  category TEXT NOT NULL CHECK (category IN ('VAN_HOA', 'STEM_DOC_BAN')),
+  title TEXT NOT NULL,
+  grade_range TEXT NOT NULL,
+  price_monthly INTEGER NOT NULL,
+  unit_label TEXT NOT NULL DEFAULT '/ tháng',
+  max_group_size INTEGER NOT NULL DEFAULT 7,
+  description TEXT,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS pricing_rules (
+  rule_key TEXT PRIMARY KEY,
+  value_num INTEGER NOT NULL,
+  label TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS articles (
+  id TEXT PRIMARY KEY,
+  slug TEXT UNIQUE NOT NULL,
+  pillar INTEGER NOT NULL CHECK (pillar BETWEEN 1 AND 6),
+  order_num INTEGER NOT NULL CHECK (order_num BETWEEN 1 AND 60),
+  title TEXT NOT NULL,
+  summary TEXT,
+  content_md TEXT NOT NULL,
+  cover_r2_key TEXT,
+  linked_course_id TEXT,
+  linked_module TEXT,
+  status TEXT NOT NULL DEFAULT 'PUBLISHED',
+  published_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS lesson_preps (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  grade INTEGER NOT NULL,
+  subject TEXT NOT NULL,
+  week_number INTEGER NOT NULL DEFAULT 1,
+  school_tag TEXT DEFAULT 'Chung',
+  summary TEXT,
+  r2_file_key TEXT,
+  is_published INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 `;

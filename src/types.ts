@@ -159,14 +159,29 @@ export interface RoleInviteDoc {
   createdAt?: string;
 }
 
+export type CourseCategory = 'VAN_HOA' | 'STEM_DOC_BAN';
+
+export type CanonicalCourseKey =
+  | 'primary_skills'
+  | 'thcs_full'
+  | 'thpt_subject'
+  | 'software_coding'
+  | 'arduino_robotics'
+  | 'video_creator'
+  | 'advanced_it';
+
 export interface CoursePackage {
   id: string;
+  courseKey?: CanonicalCourseKey;
+  category?: CourseCategory;
   level: EducationLevel;
   title: string;
   titleEn: string;
   grades: string;
   billingModel: 'TUTORING' | 'ALL_IN_ONE' | 'PER_SUBJECT';
   monthlyPrice: number;
+  unitLabel?: string;
+  maxGroupSize?: number;
   annualDiscountPercent: number;
   boardingAddonPrice?: number;
   shuttleAddonPrice?: number;
@@ -174,6 +189,72 @@ export interface CoursePackage {
   highlights: string[];
   highlightsEn: string[];
   imageUrl: string;
+  isActive?: boolean;
+  updatedAt?: string;
+}
+
+export interface PricingRulesConfig {
+  boardingFee: number;
+  shuttleFee: number;
+  annualDiscountPct: number;
+  sibling2Pct: number;
+  sibling3Pct: number;
+  sibling4Pct: number;
+  maxGroupSize: number;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface LessonPrepRecord {
+  id: string;
+  title: string;
+  grade: number;
+  level: EducationLevel;
+  subject: string;
+  weekNumber: number;
+  schoolTag: string;
+  summary: string;
+  keyTakeaways?: string[];
+  r2FileKey?: string;
+  fileUrl?: string;
+  isPublished: boolean;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface DynamicTokensPayload {
+  version: number;
+  updatedAt: string;
+  flatTokens: Record<string, string>;
+  courses: Record<
+    string,
+    {
+      id: string;
+      title: string;
+      category: CourseCategory;
+      priceNum: number;
+      price: string;
+      unit: string;
+      max_group: number;
+    }
+  >;
+  addons: {
+    boarding: { priceNum: number; price: string };
+    shuttle: { priceNum: number; price: string };
+  };
+  discounts: {
+    annual_pct: number;
+    sibling_2_pct: number;
+    sibling_3_pct: number;
+    sibling_4_pct: number;
+  };
+  stats: {
+    teachers_count: number;
+    active_students: number;
+    exam_sets_count: number;
+    lesson_preps_count: number;
+    group_size_max: number;
+  };
 }
 
 export type CampusCode = string;
@@ -923,6 +1004,11 @@ export interface EditorialArticle {
   title: string;
   slug: string;
   category: string;
+  pillar?: 1 | 2 | 3 | 4 | 5 | 6;
+  orderNum?: number;
+  brandCoverCode?: string;
+  linkedCourseId?: string;
+  linkedModule?: string;
   excerpt: string;
   coverImageUrl?: string;
   contentHtml: string;
@@ -1549,6 +1635,9 @@ export interface DatabaseState {
   trialLeads?: TrialLeadRecord[];
   makeupRequests?: MakeupClassRequest[];
   studyChecklists?: DailyStudyChecklistItem[];
+  pricingRules?: PricingRulesConfig;
+  lessonPreps?: LessonPrepRecord[];
+  dynamicTokensUpdatedAt?: string;
   examStudioState?: {
     templates?: unknown[];
     printTemplates?: unknown[];

@@ -26,6 +26,7 @@ import {
 } from '../src/lib/brandWatermark.ts';
 import { mergeCenterClassCatalog } from '../src/lib/schoolTimetableUtils.ts';
 import { reconcileReviewGroupsFromState } from '../src/lib/reviewGroupsEngine.ts';
+import { ensureMasterCatalogDefaults } from '../src/lib/dynamicTokensEngine.ts';
 import { INITIAL_DB } from './seedData.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -151,6 +152,7 @@ function normalizeDbState(parsed: DatabaseState): DatabaseState {
   if (!Array.isArray(parsed.exams)) {
     parsed.exams = [];
   }
+  ensureMasterCatalogDefaults(parsed);
   parsed.teachers = (parsed.teachers || []).map((t) => {
     const teacherGroup =
       t.teacherGroup || (t.subjects.some((s) => s.toLowerCase().includes('trả bài')) ? 'TUTOR_REVIEW' : 'SUBJECT');

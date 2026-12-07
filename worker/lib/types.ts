@@ -96,7 +96,9 @@ export interface WorkerEnv {
   ASSETS?: AssetsFetcher;
   DB?: D1Database;
   NHANTRI_KV?: KVNamespace;
+  KV_CACHE?: KVNamespace;
   MEDIA_BUCKET?: R2Bucket;
+  R2_MEDIA?: R2Bucket;
   AI?: CloudflareAiBinding;
   REALTIME_HUB?: DurableObjectNamespaceLike;
   TASK_QUEUE?: CloudflareQueueLike;

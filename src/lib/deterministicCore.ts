@@ -13,6 +13,7 @@ import type {
   VisionScoreExtraction,
   VisionTimetableExtraction,
 } from './serverGeminiVision.ts';
+import { buildDynamicTokensPayload } from './dynamicTokensEngine.ts';
 
 // ── 1. Vietnamese Text Normalization & Fuzzy Matching ───────────────────────
 
@@ -114,7 +115,20 @@ const formatVnd = (n: number): string =>
   `${Math.round(Number(n || 0)).toLocaleString('vi-VN')} đ`;
 
 export function runDeterministicAdvisor(
-  db: Pick<DatabaseState, 'siteConfigOverrides' | 'courses' | 'timetable' | 'teachers' | 'rooms' | 'exams'>,
+  db: Pick<
+    DatabaseState,
+    | 'siteConfigOverrides'
+    | 'courses'
+    | 'pricingRules'
+    | 'timetable'
+    | 'teachers'
+    | 'students'
+    | 'rooms'
+    | 'exams'
+    | 'lessonPreps'
+    | 'teacherResources'
+    | 'stateVersion'
+  >,
   rawQuestion: string,
 ): DeterministicAdvisorResult {
   const started = Date.now();
@@ -123,7 +137,21 @@ export function runDeterministicAdvisor(
   const courses = db.courses || [];
   const timetable = db.timetable || [];
   const teachers = db.teachers || [];
+  const tokens = buildDynamicTokensPayload(db);
   const facts: string[] = [];
+
+  // Detect STEM / Công nghệ Độc bản intent
+  const isStemQuery =
+    q.includes('stem') ||
+    q.includes('lap trinh') ||
+    q.includes('code') ||
+    q.includes('python') ||
+    q.includes('scratch') ||
+    q.includes('arduino') ||
+    q.includes('robot') ||
+    q.includes('video') ||
+    q.includes('tin hoc nang cao') ||
+    q.includes('doc ban');
 
   // Detect specific grade (1..12)
   const gradeMatch = q.match(/(?:lop|khoi)\s*(1[0-2]|[1-9])\b/) || q.match(/\b(1[0-2]|[1-9])[a-z]\b/);
@@ -160,7 +188,27 @@ export function runDeterministicAdvisor(
   ];
   const matchedSubject = subjectCatalog.find((s) => q.includes(s.key))?.label || null;
 
-  // Intent 1: Tuition / Pricing / Discounts
+  // Intent 0: STEM Độc bản courses
+  if (isStemQuery) {
+    const stemCourses = courses.filter((c) => c.category === 'STEM_DOC_BAN');
+    const lines = [
+      `Khối Công nghệ STEM Độc bản tại ${cfg?.centerName || 'Trung Tâm Nhân Trí'} (nhóm nhỏ tối đa ${tokens.stats.group_size_max} HS · ưu đãi đóng năm -${tokens.discounts.annual_pct}%):`,
+      ...stemCourses.map(
+        (c) => `• ${c.title} (${c.grades}): ${formatVnd(c.monthlyPrice)}${c.unitLabel || '/tháng'}.`,
+      ),
+      `Phụ huynh có thể tính ngay Combo Văn hóa + STEM tại công cụ Dự toán 30s hoặc nhắn Zalo ${cfg?.hotlineZalo || '0383.88.45.75 (Cô Mẫn)'} để đăng ký trải nghiệm Phòng Lab miễn phí.`,
+    ];
+    stemCourses.forEach((c) => facts.push(`${c.title}: ${formatVnd(c.monthlyPrice)}`));
+    return {
+      reply: lines.join('\n'),
+      intent: 'TUITION_FEE',
+      matchedFacts: facts,
+      engine: 'DETERMINISTIC_RULE_ADVISOR',
+      latencyMs: Math.max(1, Date.now() - started),
+    };
+  }
+
+  // Intent 1: Tuition / Pricing / Discounts / Circular 29
   if (
     q.includes('hoc phi') ||
     q.includes('bao nhieu') ||
@@ -170,37 +218,37 @@ export function runDeterministicAdvisor(
     q.includes('dong ca nam') ||
     q.includes('ban tru') ||
     q.includes('dua ruoc') ||
-    q.includes('goi hoc')
+    q.includes('goi hoc') ||
+    q.includes('thong tu 29')
   ) {
     const relevantCourses = targetLevel
-      ? courses.filter((c) => c.level === targetLevel)
+      ? courses.filter((c) => c.category !== 'STEM_DOC_BAN' && c.level === targetLevel)
       : courses;
-    const discountPct = Number(cfg?.annualDiscountPercent || 15);
+    const discountPct = tokens.discounts.annual_pct;
     const lines: string[] = [];
 
     if (relevantCourses.length > 0) {
       lines.push(
-        `Biểu học phí công khai tại ${cfg?.centerName || 'Trung Tâm Nhân Trí'}${gradeNum ? ` (áp dụng cho Khối ${gradeNum})` : ''}:`,
+        `Biểu học phí công khai đồng bộ thời gian thực tại ${cfg?.centerName || 'Trung Tâm Nhân Trí'}${gradeNum ? ` (áp dụng Khối ${gradeNum})` : ''} — Tuân thủ Thông tư 29/2024:`,
       );
       for (const c of relevantCourses) {
         const monthly = Number(c.monthlyPrice || 0);
         const annualTotal = Math.round(monthly * 12 * (1 - discountPct / 100));
         const annualMonthlyEq = Math.round(annualTotal / 12);
-        const addons: string[] = [];
-        if (c.boardingAddonPrice) addons.push(`Bán trú +${formatVnd(c.boardingAddonPrice)}/tháng`);
-        if (c.shuttleAddonPrice) addons.push(`Đưa rước +${formatVnd(c.shuttleAddonPrice)}/tháng`);
-        const line = `• ${c.title} (${c.grades}): ${formatVnd(monthly)}/tháng. Đóng trước 12 tháng (giảm ${discountPct}%): ${formatVnd(annualTotal)}/năm (quy đổi ${formatVnd(annualMonthlyEq)}/tháng).${addons.length ? ` Tùy chọn: ${addons.join(' · ')}.` : ''}`;
+        const unit = c.unitLabel || (c.billingModel === 'PER_SUBJECT' ? '/môn/tháng' : '/tháng');
+        const line = `• ${c.title} (${c.grades}): ${formatVnd(monthly)}${unit}. Đóng 12 tháng (-${discountPct}%): ${formatVnd(annualTotal)}/năm (~${formatVnd(annualMonthlyEq)}/tháng).`;
         lines.push(line);
-        facts.push(`${c.title}: ${formatVnd(monthly)}/tháng`);
+        facts.push(`${c.title}: ${formatVnd(monthly)}${unit}`);
       }
-    } else {
-      lines.push(
-        `Hiện trung tâm áp dụng biểu phí theo từng khối lớp Cấp 1–2–3 cùng ưu đãi đóng nguyên năm giảm ${discountPct}% và giảm học phí anh chị em ruột.`,
-      );
     }
-
     lines.push(
-      `Phụ huynh có thể bấm nút "Đăng ký ngay" ở từng gói học hoặc nhắn Zalo ${cfg?.hotlineZalo || '0383 884 575 (Cô Mẫn)'} để giữ chỗ và nhận lịch xếp lớp phù hợp nhất.`,
+      `• Phụ thu tùy chọn: Bán trú cơm nước +${tokens.addons.boarding.price}/tháng · Đưa rước an toàn +${tokens.addons.shuttle.price}/tháng.`,
+    );
+    lines.push(
+      `• Ưu đãi Gia đình đồng hành: 2 con -${tokens.discounts.sibling_2_pct}%, 3 con -${tokens.discounts.sibling_3_pct}%, 4 con+ -${tokens.discounts.sibling_4_pct}% (cộng dồn với ưu đãi năm -${discountPct}% trên học phí chính).`,
+    );
+    lines.push(
+      `Quý Phụ huynh có thể dùng bảng Dự toán 30s ngay bên cạnh hoặc nhắn Zalo ${cfg?.hotlineZalo || '0383.88.45.75 (Cô Mẫn)'} để giữ suất học thử miễn phí.`,
     );
     return {
       reply: lines.join('\n'),

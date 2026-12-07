@@ -6,6 +6,7 @@ import {
   AlignRight,
   Bold,
   Blocks,
+  Braces,
   Check,
   Copy,
   Edit3,
@@ -26,6 +27,7 @@ import {
   Quote,
   Redo2,
   Save,
+  Search,
   Sparkles,
   Strikethrough,
   Table2,
@@ -48,18 +50,28 @@ import {
   sanitizeRichHtml,
   sanitizeSafeUrl,
 } from '../lib/contentStudioEngine';
+import {
+  DYNAMIC_TOKEN_CATALOG,
+  resolveDynamicTokens,
+} from '../lib/dynamicTokensEngine';
+import { ARTICLE_PILLARS } from '../lib/masterArticlesCatalog';
 import type {
   AuthUser,
+  CoursePackage,
+  DynamicTokensPayload,
   EditorialArticle,
   ReusableBlockCategory,
   ReusableContentBlock,
 } from '../types';
+import { BrandedArticleCover } from './BrandedArticleCover';
 import { GoogleDrivePickerModal } from './GoogleDrivePickerModal';
 
 export interface RichArticleBlocksStudioProps {
   user: AuthUser;
   articles: EditorialArticle[];
   reusableBlocks: ReusableContentBlock[];
+  dynamicTokens?: DynamicTokensPayload;
+  courses?: CoursePackage[];
   onRefresh: () => Promise<void>;
 }
 
@@ -134,6 +146,8 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
   user,
   articles,
   reusableBlocks,
+  dynamicTokens,
+  courses = [],
   onRefresh,
 }) => {
   const normalizedBlocks = useMemo(
@@ -149,15 +163,19 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
   const [coverImageUrl, setCoverImageUrl] = useState('');
   const [status, setStatus] = useState<'DRAFT' | 'PUBLISHED'>('PUBLISHED');
   const [featured, setFeatured] = useState(false);
+  const [pillar, setPillar] = useState<number | ''>('');
+  const [brandCoverCode, setBrandCoverCode] = useState('');
+  const [linkedCourseId, setLinkedCourseId] = useState('');
+  const [linkedModule, setLinkedModule] = useState('');
   const [htmlValue, setHtmlValue] = useState(
-    '<p>Nhập nội dung bài viết tại đây. Bạn có thể định dạng như Google Docs, chèn bảng, chèn ảnh từ máy tính hoặc Google Drive, và bấm <strong>Chèn tại con trỏ</strong> ở cột Block tĩnh bên phải.</p>',
+    '<p>Nhập nội dung bài viết tại đây. Bạn có thể định dạng như Google Docs, chèn bảng, chèn ảnh từ máy tính hoặc Google Drive, chèn <strong>Biến số động {{token}}</strong> và bấm <strong>Chèn tại con trỏ</strong> ở cột Block tĩnh bên phải.</p>',
   );
   const [previewMode, setPreviewMode] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Popovers for Link / Table / Image
+  // Popovers for Link / Table / Image / Dynamic Tokens
   const [showLinkBox, setShowLinkBox] = useState(false);
   const [linkUrl, setLinkUrl] = useState('https://');
   const [linkLabel, setLinkLabel] = useState('');
@@ -170,6 +188,11 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
   const [insertImgUrl, setInsertImgUrl] = useState('');
   const [insertImgCaption, setInsertImgCaption] = useState('');
   const [insertImgWidth, setInsertImgWidth] = useState<'50%' | '75%' | '100%'>('100%');
+
+  const [showTokenBox, setShowTokenBox] = useState(false);
+  const [tokenSearch, setTokenSearch] = useState('');
+  const [listPillarFilter, setListPillarFilter] = useState<number | 'ALL'>('ALL');
+  const [listSearch, setListSearch] = useState('');
 
   // Google Drive picker & 20-image contextual library state
   const [driveTarget, setDriveTarget] = useState<'COVER' | 'INLINE' | null>(null);
@@ -362,6 +385,37 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
     setInsertImgCaption('');
   };
 
+  const insertInlineTokenAtCursor = (tokenStr: string, label: string) => {
+    if (previewMode) setPreviewMode(false);
+    window.setTimeout(() => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      editor.focus();
+      const sel = window.getSelection();
+      let range: Range | null = null;
+      if (savedRangeRef.current && editor.contains(savedRangeRef.current.commonAncestorContainer)) {
+        range = savedRangeRef.current.cloneRange();
+      } else if (sel && sel.rangeCount > 0 && editor.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+        range = sel.getRangeAt(0).cloneRange();
+      }
+      const textNode = document.createTextNode(tokenStr);
+      if (range && sel) {
+        range.deleteContents();
+        range.insertNode(textNode);
+        const nextRange = document.createRange();
+        nextRange.setStartAfter(textNode);
+        nextRange.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(nextRange);
+        savedRangeRef.current = nextRange.cloneRange();
+      } else {
+        editor.appendChild(textNode);
+      }
+      syncFromEditor();
+      showToast('ok', `Đã chèn biến số động ${tokenStr} (${label}).`);
+    }, 0);
+  };
+
   const handleStartNewArticle = () => {
     setEditingArticleId(null);
     setTitle('');
@@ -370,8 +424,12 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
     setCoverImageUrl('');
     setStatus('PUBLISHED');
     setFeatured(false);
+    setPillar('');
+    setBrandCoverCode('');
+    setLinkedCourseId('');
+    setLinkedModule('');
     setHtmlValue(
-      '<p>Bắt đầu soạn thảo bài viết mới tại đây. Bạn có thể bấm các nút định dạng phía trên hoặc chèn nhanh 5 Block tĩnh ở cột bên phải.</p>',
+      '<p>Bắt đầu soạn thảo bài viết mới tại đây. Bạn có thể bấm các nút định dạng phía trên, chèn biến số động <strong>{{token}}</strong> hoặc chèn nhanh 5 Block tĩnh ở cột bên phải.</p>',
     );
     setPreviewMode(false);
     setSubView('EDITOR');
@@ -385,6 +443,10 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
     setCoverImageUrl(article.coverImageUrl || '');
     setStatus(article.status);
     setFeatured(Boolean(article.featured));
+    setPillar(typeof article.pillar === 'number' ? article.pillar : '');
+    setBrandCoverCode(article.brandCoverCode || '');
+    setLinkedCourseId(article.linkedCourseId || '');
+    setLinkedModule(article.linkedModule || '');
     setHtmlValue(article.contentHtml || '<p></p>');
     setPreviewMode(false);
     setSubView('EDITOR');
@@ -414,6 +476,10 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
         contentHtml: sanitized,
         status: overrideStatus || status,
         featured,
+        pillar: pillar === '' ? undefined : Number(pillar),
+        brandCoverCode: brandCoverCode.trim() || undefined,
+        linkedCourseId: linkedCourseId.trim() || undefined,
+        linkedModule: linkedModule.trim() || undefined,
       };
       if (editingArticleId) {
         await apiRequest(`/api/v1/articles/${encodeURIComponent(editingArticleId)}`, {
@@ -680,7 +746,7 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
 
                 <div className="md:col-span-2">
                   <label className="block text-xs font-bold uppercase tracking-wide text-slate-500">
-                    Mô tả ngắn (Sapo hiển thị ngoài thẻ tin)
+                    Mô tả ngắn (Sapo hiển thị ngoài thẻ tin — hỗ trợ biến số &#123;&#123;token&#125;&#125;)
                   </label>
                   <textarea
                     rows={2}
@@ -689,6 +755,74 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
                     placeholder="Tóm tắt 1–2 câu để phụ huynh và học sinh nắm nhanh thông tin chính..."
                     className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-800 outline-none focus:border-blue-700"
                   />
+                </div>
+
+                {/* Phase 5 Master Plan: 6-Pillar & Branded Cover Metadata */}
+                <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                      Trụ cột 60 Bài viết
+                    </label>
+                    <select
+                      value={pillar}
+                      onChange={(e) => setPillar(e.target.value ? Number(e.target.value) : '')}
+                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-800"
+                    >
+                      <option value="">-- Không phân trụ cột --</option>
+                      {ARTICLE_PILLARS.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.code}: {p.shortName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                      Mã khung bìa (A-01..F-60)
+                    </label>
+                    <input
+                      type="text"
+                      value={brandCoverCode}
+                      onChange={(e) => setBrandCoverCode(e.target.value.toUpperCase())}
+                      placeholder="VD: A-01, C-22"
+                      className="mt-1 w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-bold font-mono text-blue-950"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                      Khóa học liên kết
+                    </label>
+                    <select
+                      value={linkedCourseId}
+                      onChange={(e) => setLinkedCourseId(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-800"
+                    >
+                      <option value="">-- Tự động theo bài --</option>
+                      {courses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                      Nút chuyển đổi cuối bài
+                    </label>
+                    <select
+                      value={linkedModule}
+                      onChange={(e) => setLinkedModule(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-800"
+                    >
+                      <option value="">Mặc định (Dự toán 30s)</option>
+                      <option value="ESTIMATOR">Dự toán Học phí 30s</option>
+                      <option value="COURSES">Danh mục Khóa học &amp; STEM</option>
+                      <option value="LIBRARY">Kho Đề thi &amp; Bài soạn R2</option>
+                      <option value="SCORES">Học bạ Online &amp; Tra điểm</option>
+                      <option value="TIMETABLE">Thời khóa biểu cá nhân</option>
+                      <option value="CONTACT">Đặt lịch học thử / Tư vấn</option>
+                    </select>
+                  </div>
                 </div>
 
                 {/* Cover image selector */}
@@ -1118,11 +1252,31 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
                     setShowImageBox((v) => !v);
                     setShowTableBox(false);
                     setShowLinkBox(false);
+                    setShowTokenBox(false);
                   }}
                   className="inline-flex h-9 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-xs font-bold text-blue-900 hover:bg-blue-100"
                 >
                   <ImageIcon className="h-4 w-4" />
                   Chèn Ảnh / Drive
+                </button>
+                <button
+                  type="button"
+                  title="Chèn biến số động tự cập nhật giá & ưu đãi từ KV"
+                  onClick={() => {
+                    captureCaretSelection();
+                    setShowTokenBox((v) => !v);
+                    setShowTableBox(false);
+                    setShowLinkBox(false);
+                    setShowImageBox(false);
+                  }}
+                  className={`inline-flex h-9 items-center gap-1 rounded-lg border px-2.5 text-xs font-bold ${
+                    showTokenBox
+                      ? 'border-indigo-900 bg-indigo-900 text-white'
+                      : 'border-indigo-200 bg-indigo-50 text-indigo-950 hover:bg-indigo-100'
+                  }`}
+                >
+                  <Braces className="h-4 w-4" />
+                  Biến số động
                 </button>
 
                 <button
@@ -1138,9 +1292,67 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
                   }`}
                 >
                   <Eye className="h-4 w-4" />
-                  {previewMode ? 'Đang xem trước' : 'Xem trước'}
+                  {previewMode ? 'Đang xem trước (Đã thay biến)' : 'Xem trước'}
                 </button>
               </div>
+
+              {/* Popover: Insert Dynamic KV Token */}
+              {showTokenBox && (
+                <div className="space-y-2.5 border-b border-indigo-200 bg-indigo-50/70 px-4 py-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-indigo-950">
+                      Chèn biến số động tại con trỏ (tự động đồng bộ từ Bảng giá KV khi xuất bản):
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={tokenSearch}
+                        onChange={(e) => setTokenSearch(e.target.value)}
+                        placeholder="Lọc biến (VD: robotics, cap2, hotline...)"
+                        className="w-52 rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowTokenBox(false)}
+                        className="text-slate-500 hover:text-slate-800 cursor-pointer"
+                      >
+                        Đóng
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-56 overflow-y-auto">
+                    {DYNAMIC_TOKEN_CATALOG.filter((item) => {
+                      const q = tokenSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        item.label.toLowerCase().includes(q) ||
+                        item.token.toLowerCase().includes(q) ||
+                        item.group.toLowerCase().includes(q)
+                      );
+                    }).map((item) => {
+                      const liveVal = dynamicTokens
+                        ? resolveDynamicTokens(item.token, dynamicTokens, false)
+                        : item.token;
+                      return (
+                        <button
+                          key={item.token}
+                          type="button"
+                          onClick={() => insertInlineTokenAtCursor(item.token, item.label)}
+                          className="text-left rounded-lg border border-indigo-200 bg-white px-2.5 py-2 hover:border-indigo-500 hover:bg-indigo-50 transition-colors cursor-pointer"
+                        >
+                          <p className="font-bold text-slate-900 truncate">{item.label}</p>
+                          <p className="font-mono text-[11px] text-indigo-800 truncate">{item.token}</p>
+                          {dynamicTokens && (
+                            <p className="text-[11px] font-semibold font-mono-num text-emerald-700 truncate">
+                              Hiện tại: {liveVal}
+                            </p>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Popover: Insert Table */}
               {showTableBox && (
@@ -1309,23 +1521,43 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
                   <article className="mx-auto max-w-3xl rounded-xl border border-slate-200 bg-white p-6 shadow-sm sm:p-10">
                     <p className="text-xs font-bold uppercase tracking-wider text-blue-800">
                       {category}
+                      {brandCoverCode ? ` · Mã ${brandCoverCode}` : ''}
                     </p>
                     <h1 className="mt-2 text-2xl font-extrabold text-slate-900 sm:text-3xl">
-                      {title || 'Tiêu đề bài viết chưa nhập'}
+                      {dynamicTokens
+                        ? resolveDynamicTokens(title || 'Tiêu đề bài viết chưa nhập', dynamicTokens, false)
+                        : title || 'Tiêu đề bài viết chưa nhập'}
                     </h1>
                     {excerpt && (
-                      <p className="mt-3 text-base font-medium text-slate-600">{excerpt}</p>
+                      <p className="mt-3 text-base font-medium text-slate-600">
+                        {dynamicTokens ? resolveDynamicTokens(excerpt, dynamicTokens, false) : excerpt}
+                      </p>
                     )}
-                    {coverImageUrl && sanitizeSafeUrl(coverImageUrl, true) && (
-                      <img
-                        src={sanitizeSafeUrl(coverImageUrl, true)}
-                        alt={title}
-                        className="mt-5 max-h-80 w-full rounded-xl object-cover"
-                      />
+                    {(coverImageUrl || brandCoverCode) && (
+                      <div className="mt-5 overflow-hidden rounded-xl">
+                        <BrandedArticleCover
+                          imageUrl={coverImageUrl}
+                          title={title || 'Xem trước bìa thương hiệu'}
+                          categoryLabel={category}
+                          pillar={
+                            pillar === ''
+                              ? undefined
+                              : (Math.min(6, Math.max(1, Number(pillar))) as 1 | 2 | 3 | 4 | 5 | 6)
+                          }
+                          coverCode={brandCoverCode || undefined}
+                          className="aspect-[16/9]"
+                        />
+                      </div>
                     )}
                     <div
                       className="prose prose-slate mt-6 max-w-none text-[15px] leading-relaxed [&_h1]:text-2xl [&_h1]:font-extrabold [&_h2]:mt-5 [&_h2]:text-xl [&_h2]:font-bold [&_h3]:mt-4 [&_h3]:text-lg [&_h3]:font-bold [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-2.5 [&_ul]:list-disc [&_ul]:pl-6"
-                      dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(htmlValue) }}
+                      dangerouslySetInnerHTML={{
+                        __html: sanitizeRichHtml(
+                          dynamicTokens
+                            ? resolveDynamicTokens(htmlValue, dynamicTokens, true)
+                            : htmlValue,
+                        ),
+                      }}
                     />
                   </article>
                 ) : (
@@ -1498,115 +1730,185 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
         </div>
       )}
 
-      {/* SUBVIEW 2: ARTICLES LIST */}
-      {subView === 'LIST' && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between gap-3">
-            <h4 className="text-base font-extrabold text-slate-900">
-              Danh sách Bài viết ({articles.length})
-            </h4>
-            <button
-              type="button"
-              onClick={handleStartNewArticle}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-blue-900 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800"
-            >
-              <FilePlus2 className="h-4 w-4" />
-              Soạn bài mới
-            </button>
-          </div>
-          {articles.length === 0 ? (
-            <p className="mt-6 text-center text-sm text-slate-500">
-              Chưa có bài viết nào. Bấm &ldquo;Soạn bài mới&rdquo; để bắt đầu.
-            </p>
-          ) : (
-            <div className="mt-4 divide-y divide-slate-200">
-              {articles.map((art) => (
-                <div
-                  key={art.id}
-                  className="flex flex-wrap items-center justify-between gap-4 py-4"
+      {/* SUBVIEW 2: ARTICLES LIST (60-Article 6-Pillar Ecosystem Filterable) */}
+      {subView === 'LIST' && (() => {
+        const q = listSearch.trim().toLowerCase();
+        const filteredArticles = articles.filter((art) => {
+          if (listPillarFilter !== 'ALL' && art.pillar !== listPillarFilter) return false;
+          if (!q) return true;
+          return (
+            art.title.toLowerCase().includes(q) ||
+            (art.excerpt || '').toLowerCase().includes(q) ||
+            (art.brandCoverCode || '').toLowerCase().includes(q) ||
+            (art.category || '').toLowerCase().includes(q)
+          );
+        });
+        return (
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 className="text-base font-extrabold text-slate-900">
+                  Hệ sinh thái Bài viết ({filteredArticles.length} / {articles.length} bài)
+                </h4>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Lọc theo 6 trụ cột nội dung (A-01 đến F-60) để chỉnh sửa trực tiếp; các biến số &#123;&#123;token&#125;&#125; được giữ nguyên dạng mã khi mở soạn thảo.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleStartNewArticle}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-blue-900 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800 cursor-pointer"
+              >
+                <FilePlus2 className="h-4 w-4" />
+                Soạn bài mới
+              </button>
+            </div>
+
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setListPillarFilter('ALL')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                    listPillarFilter === 'ALL'
+                      ? 'bg-blue-950 text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
                 >
-                  <div className="flex min-w-0 flex-1 items-start gap-3.5">
-                    {art.coverImageUrl && sanitizeSafeUrl(art.coverImageUrl, true) ? (
-                      <img
-                        src={sanitizeSafeUrl(art.coverImageUrl, true)}
-                        alt={art.title}
-                        className="h-16 w-24 shrink-0 rounded-lg border border-slate-200 object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-16 w-24 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 text-slate-400">
-                        <FileText className="h-6 w-6" />
-                      </div>
-                    )}
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="font-bold text-blue-800">{art.category}</span>
-                        <span className="text-slate-300">·</span>
-                        <span
-                          className={`font-bold ${
-                            art.status === 'PUBLISHED' ? 'text-emerald-700' : 'text-amber-700'
-                          }`}
-                        >
-                          {art.status === 'PUBLISHED' ? 'Đang xuất bản' : 'Bản nháp'}
-                        </span>
-                        {art.featured && (
-                          <>
-                            <span className="text-slate-300">·</span>
-                            <span className="font-bold text-amber-600">Nổi bật</span>
-                          </>
-                        )}
-                      </div>
-                      <h5 className="mt-0.5 truncate text-sm font-extrabold text-slate-900">
-                        {art.title}
-                      </h5>
-                      <p className="mt-0.5 line-clamp-1 text-xs text-slate-500">
-                        {art.excerpt || 'Không có mô tả ngắn'} · Cập nhật{' '}
-                        {new Date(art.updatedAt).toLocaleString('vi-VN')}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
+                  Tất cả ({articles.length})
+                </button>
+                {ARTICLE_PILLARS.map((p) => {
+                  const count = articles.filter((a) => a.pillar === p.id).length;
+                  return (
                     <button
+                      key={p.id}
                       type="button"
-                      onClick={() => handleEditArticle(art)}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                      onClick={() => setListPillarFilter(p.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                        listPillarFilter === p.id
+                          ? 'bg-blue-950 text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
                     >
-                      <Edit3 className="h-3.5 w-3.5" />
-                      Chỉnh sửa
+                      {p.code} · {p.shortName} ({count})
                     </button>
-                    {confirmDeleteArticleId === art.id ? (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteArticle(art.id)}
-                          className="min-h-[40px] rounded-xl bg-rose-600 px-3 py-2 text-xs font-bold text-white hover:bg-rose-700"
-                        >
-                          Xác nhận xóa
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteArticleId(null)}
-                          className="min-h-[40px] rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold text-slate-600"
-                        >
-                          Hủy
-                        </button>
+                  );
+                })}
+              </div>
+              <div className="relative w-full lg:w-64 shrink-0">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={listSearch}
+                  onChange={(e) => setListSearch(e.target.value)}
+                  placeholder="Tìm mã A-01, tiêu đề, chủ đề..."
+                  className="w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 py-1.5 text-xs text-slate-900"
+                />
+              </div>
+            </div>
+
+            {filteredArticles.length === 0 ? (
+              <p className="mt-6 text-center text-sm text-slate-500">
+                Không có bài viết nào khớp bộ lọc hiện tại.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-200">
+                {filteredArticles.map((art) => (
+                  <div
+                    key={art.id}
+                    className="flex flex-wrap items-center justify-between gap-4 py-4"
+                  >
+                    <div className="flex min-w-0 flex-1 items-start gap-3.5">
+                      {art.coverImageUrl && sanitizeSafeUrl(art.coverImageUrl, true) ? (
+                        <img
+                          src={sanitizeSafeUrl(art.coverImageUrl, true)}
+                          alt={art.title}
+                          className="h-16 w-24 shrink-0 rounded-lg border border-slate-200 object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-16 w-24 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 text-slate-400">
+                          <FileText className="h-6 w-6" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          {art.brandCoverCode && (
+                            <>
+                              <span className="font-mono font-extrabold text-indigo-900">
+                                {art.brandCoverCode}
+                              </span>
+                              <span className="text-slate-300">·</span>
+                            </>
+                          )}
+                          <span className="font-bold text-blue-800">{art.category}</span>
+                          <span className="text-slate-300">·</span>
+                          <span
+                            className={`font-bold ${
+                              art.status === 'PUBLISHED' ? 'text-emerald-700' : 'text-amber-700'
+                            }`}
+                          >
+                            {art.status === 'PUBLISHED' ? 'Đang xuất bản' : 'Bản nháp'}
+                          </span>
+                          {art.featured && (
+                            <>
+                              <span className="text-slate-300">·</span>
+                              <span className="font-bold text-amber-600">Nổi bật</span>
+                            </>
+                          )}
+                        </div>
+                        <h5 className="mt-0.5 truncate text-sm font-extrabold text-slate-900">
+                          {art.title}
+                        </h5>
+                        <p className="mt-0.5 line-clamp-1 text-xs text-slate-500">
+                          {art.excerpt || 'Không có mô tả ngắn'} · Cập nhật{' '}
+                          {new Date(art.updatedAt).toLocaleString('vi-VN')}
+                        </p>
                       </div>
-                    ) : (
+                    </div>
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setConfirmDeleteArticleId(art.id)}
-                        className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                        onClick={() => handleEditArticle(art)}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Xóa
+                        <Edit3 className="h-3.5 w-3.5" />
+                        Chỉnh sửa
                       </button>
-                    )}
+                      {confirmDeleteArticleId === art.id ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteArticle(art.id)}
+                            className="min-h-[40px] rounded-xl bg-rose-600 px-3 py-2 text-xs font-bold text-white hover:bg-rose-700 cursor-pointer"
+                          >
+                            Xác nhận xóa
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteArticleId(null)}
+                            className="min-h-[40px] rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold text-slate-600 cursor-pointer"
+                          >
+                            Hủy
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteArticleId(art.id)}
+                          className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Xóa
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* SUBVIEW 3: FULL REUSABLE BLOCKS MANAGEMENT */}
       {subView === 'BLOCKS' && (

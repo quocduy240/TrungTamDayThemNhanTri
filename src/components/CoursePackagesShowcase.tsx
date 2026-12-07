@@ -59,7 +59,18 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
   onQuickSaveCourse,
   onOpenCourseModal,
 }) => {
-  const isScrollableRail = courses.length > 3;
+  const [categoryTab, setCategoryTab] = useState<'ALL' | 'VAN_HOA' | 'STEM_DOC_BAN'>('ALL');
+
+  const vanHoaCourses = courses.filter((c) => c.category !== 'STEM_DOC_BAN');
+  const stemCourses = courses.filter((c) => c.category === 'STEM_DOC_BAN');
+  const displayedCourses =
+    categoryTab === 'VAN_HOA'
+      ? vanHoaCourses
+      : categoryTab === 'STEM_DOC_BAN'
+        ? stemCourses
+        : courses;
+
+  const isScrollableRail = displayedCourses.length > 3;
   const railRef = useRef<HTMLDivElement | null>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(isScrollableRail);
@@ -72,10 +83,14 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
     setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 8);
     const cardWidth = el.firstElementChild?.getBoundingClientRect().width || 360;
     const approxIdx = Math.round(el.scrollLeft / Math.max(1, cardWidth + 24));
-    setActiveCardIdx(Math.min(Math.max(0, approxIdx), Math.max(0, courses.length - 1)));
+    setActiveCardIdx(Math.min(Math.max(0, approxIdx), Math.max(0, displayedCourses.length - 1)));
   };
 
   useEffect(() => {
+    if (railRef.current) {
+      railRef.current.scrollTo({ left: 0, behavior: 'auto' });
+    }
+    setActiveCardIdx(0);
     if (!isScrollableRail) return;
     syncScrollState();
     const el = railRef.current;
@@ -83,7 +98,7 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
     const onResize = () => syncScrollState();
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, [isScrollableRail, courses.length]);
+  }, [isScrollableRail, displayedCourses.length, categoryTab]);
 
   const scrollByCards = (direction: -1 | 1) => {
     const el = railRef.current;
@@ -103,30 +118,64 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
   };
 
   return (
-    <div className="space-y-8">
-      {/* Header Row with Optional Horizontal Carousel Controls */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+    <div className="space-y-7">
+      {/* Header Row with Category Segmented Tabs & Optional Horizontal Carousel Controls */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <p
             className="text-xs font-extrabold tracking-wide"
             style={{ color: seasonTheme.accentPrimaryHex }}
           >
-            3 Cấp học chuẩn GDPT 2018 · Tiểu học (1–5) · THCS (6–9) · THPT (10–12)
+            3 Cấp học Văn hóa (Thông tư 29 &amp; GDPT 2018) · 4 Khóa Công nghệ STEM Độc bản
           </p>
           <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 mt-1">
             Các gói khóa học tại Trung Tâm Nhân Trí
           </h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-4 justify-between md:justify-end">
-          <p className="text-sm text-slate-600 max-w-md">
-            Chọn đúng lộ trình theo cấp học. Dự toán học phí minh bạch trong 30 giây và đặt lịch học thử miễn phí.
-          </p>
+        <div className="flex flex-wrap items-center gap-3 justify-between lg:justify-end">
+          <div className="inline-flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
+            <button
+              type="button"
+              onClick={() => setCategoryTab('ALL')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                categoryTab === 'ALL'
+                  ? 'bg-slate-950 text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-white'
+              }`}
+            >
+              Tất cả ({courses.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setCategoryTab('VAN_HOA')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                categoryTab === 'VAN_HOA'
+                  ? 'bg-slate-950 text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-white'
+              }`}
+            >
+              Văn hóa 3 Cấp ({vanHoaCourses.length})
+            </button>
+            {stemCourses.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setCategoryTab('STEM_DOC_BAN')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  categoryTab === 'STEM_DOC_BAN'
+                    ? 'bg-blue-900 text-white shadow-xs'
+                    : 'text-blue-900 hover:bg-white'
+                }`}
+              >
+                Công nghệ STEM Độc bản ({stemCourses.length})
+              </button>
+            )}
+          </div>
 
           {isScrollableRail && (
             <div className="flex items-center gap-2 shrink-0">
               <span className="font-mono-num text-xs font-semibold text-slate-500 hidden sm:inline">
-                Vuốt ngang · {courses.length} gói
+                Vuốt ngang · {displayedCourses.length} gói
               </span>
               <button
                 type="button"
@@ -151,7 +200,7 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
         </div>
       </div>
 
-      {courses.length === 0 ? (
+      {displayedCourses.length === 0 ? (
         <div className="bg-slate-50 border border-slate-200 rounded-2xl p-8 text-center space-y-3">
           <p className="text-base font-bold text-slate-900">
             Trung tâm đang cập nhật lịch chiêu sinh các khối lớp mới
@@ -178,20 +227,26 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
               isScrollableRail
                 ? 'flex gap-6 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-3 no-scrollbar'
                 : `grid gap-6 xl:gap-7 ${
-                    courses.length === 1
+                    displayedCourses.length === 1
                       ? 'grid-cols-1 max-w-2xl mx-auto'
-                      : courses.length === 2
+                      : displayedCourses.length === 2
                         ? 'grid-cols-1 md:grid-cols-2'
                         : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
                   }`
             }
           >
-            {courses.map((course) => {
+            {displayedCourses.map((course) => {
               const matchedTeachers = getMatchedTeachersForCourse(course, teachers);
+              const isStem = course.category === 'STEM_DOC_BAN';
               return (
                 <article
                   key={course.id}
-                  className={`group flex flex-col justify-between bg-white border border-slate-200/90 rounded-2xl overflow-hidden transition-all duration-200 hover:-translate-y-1 hover:shadow-xl hover:shadow-slate-900/8 hover:border-slate-300 ${
+                  id={`course-card-${course.id}`}
+                  className={`group flex flex-col justify-between bg-white border rounded-2xl overflow-hidden transition-all duration-200 hover:-translate-y-1 hover:shadow-xl hover:shadow-slate-900/8 ${
+                    isStem
+                      ? 'border-blue-200/90 hover:border-blue-400'
+                      : 'border-slate-200/90 hover:border-slate-300'
+                  } ${
                     isScrollableRail
                       ? 'w-[86vw] sm:w-[370px] lg:w-[calc((100%-3rem)/3)] xl:w-[calc((100%-3.5rem)/3.25)] shrink-0 snap-start'
                       : ''
@@ -216,13 +271,15 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
                     </div>
 
                     <div className="p-6 space-y-4">
-                      <div className="text-xs text-slate-500 flex items-center gap-2">
+                      <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span
                           className="font-bold"
-                          style={{ color: seasonTheme.accentPrimaryHex }}
+                          style={{ color: isStem ? '#1E3A8A' : seasonTheme.accentPrimaryHex }}
                         >
-                          {course.grades}
+                          {isStem ? 'Công nghệ STEM Độc bản' : course.grades}
                         </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{isStem ? course.grades : `Nhóm tối đa ${course.maxGroupSize || 7} HS`}</span>
                         <span aria-hidden="true">·</span>
                         <span>Ưu đãi năm -{siteConfig.annualDiscountPercent}%</span>
                       </div>
@@ -251,15 +308,19 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
                             className="font-mono-num text-2xl sm:text-[26px] font-extrabold text-slate-950"
                           />
                           <span className="text-xs text-slate-500">
-                            {course.billingModel === 'PER_SUBJECT' ? '/ môn / tháng' : '/ tháng'}
+                            {course.unitLabel || (course.billingModel === 'PER_SUBJECT' ? '/ môn / tháng' : '/ tháng')}
                           </span>
                         </div>
-                        {course.boardingAddonPrice && (
+                        {course.boardingAddonPrice ? (
                           <p className="text-xs text-slate-600 mt-1 font-mono-num">
                             Bán trú cơm nước: +{formatVnd(course.boardingAddonPrice)} · Đưa rước: +
                             {formatVnd(course.shuttleAddonPrice || 0)}
                           </p>
-                        )}
+                        ) : isStem ? (
+                          <p className="text-xs text-blue-800 font-medium mt-1">
+                            Nhóm tối đa {course.maxGroupSize || 7} HS · Có sản phẩm lưu Digital Portfolio
+                          </p>
+                        ) : null}
                       </div>
 
                       <ul className="space-y-2.5 text-sm text-slate-700">
@@ -306,7 +367,7 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
           {/* Horizontal Scroll Indicator Dots when > 3 courses */}
           {isScrollableRail && (
             <div className="flex items-center justify-center gap-2 pt-1">
-              {courses.map((c, idx) => (
+              {displayedCourses.map((c, idx) => (
                 <button
                   key={c.id}
                   type="button"

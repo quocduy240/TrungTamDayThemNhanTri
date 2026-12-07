@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, BookOpen, Calendar, Megaphone, X } from 'lucide-react';
+import { ArrowRight, BookOpen, Calendar, Megaphone, Search, X } from 'lucide-react';
 import {
   DEFAULT_EDITORIAL_ARTICLES,
   isBannerVisibleNow,
@@ -7,8 +7,12 @@ import {
   sanitizeSafeUrl,
 } from '../lib/contentStudioEngine';
 import { autoSelectContextualImageForArticle } from '../lib/activityImageGallery';
+import { resolveDynamicTokens } from '../lib/dynamicTokensEngine';
+import { ARTICLE_PILLARS, mergeWithMaster60Articles } from '../lib/masterArticlesCatalog';
+import { BrandedArticleCover } from './BrandedArticleCover';
 import type {
   BannerPlacement,
+  DynamicTokensPayload,
   EditorialArticle,
   FrontendMode,
   PromoBanner,
@@ -326,47 +330,70 @@ export const FrontendBannerSlot: React.FC<FrontendBannerSlotProps> = ({
 
 export interface FrontendEditorialFeedProps {
   articles: EditorialArticle[];
+  dynamicTokens?: DynamicTokensPayload;
+  onJumpToTarget?: (courseId?: string, linkedModule?: string) => void;
 }
 
-export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({ articles }) => {
+export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
+  articles,
+  dynamicTokens,
+  onJumpToTarget,
+}) => {
   const [activeArticle, setActiveArticle] = useState<EditorialArticle | null>(null);
+  const [selectedPillar, setSelectedPillar] = useState<number>(0);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [visibleCount, setVisibleCount] = useState(9);
 
   const published = useMemo(() => {
-    const dbPublished = (articles || []).filter((a) => a.status === 'PUBLISHED');
-    // Merge starter showcase articles so the section displays 6 rich ready-to-edit cards even on legacy DBs
-    const seenIds = new Set(dbPublished.map((a) => a.id));
-    const merged: EditorialArticle[] = [...dbPublished];
-    if (merged.length < 6) {
-      for (const starter of DEFAULT_EDITORIAL_ARTICLES) {
-        if (!seenIds.has(starter.id)) {
-          merged.push(starter);
-          seenIds.add(starter.id);
-        }
-        if (merged.length >= 6) break;
-      }
-    }
-    const sorted = merged.sort((a, b) => {
-      if (a.featured !== b.featured) return a.featured ? -1 : 1;
-      return (b.publishedAt || b.updatedAt).localeCompare(a.publishedAt || a.updatedAt);
-    });
+    const merged = mergeWithMaster60Articles(
+      articles && articles.length > 0 ? articles : DEFAULT_EDITORIAL_ARTICLES,
+    ).filter((a) => a.status === 'PUBLISHED');
+
     const usedCovers: string[] = [];
-    return sorted.map((art) => {
+    return merged.map((art) => {
       const explicitCover = sanitizeSafeUrl(art.coverImageUrl || '', true);
-      if (explicitCover) {
-        usedCovers.push(explicitCover);
-        return { ...art, coverImageUrl: explicitCover };
-      }
-      const auto = autoSelectContextualImageForArticle({
-        title: art.title,
-        excerpt: art.excerpt,
-        category: art.category,
-        seed: art.id,
-        existingUrls: usedCovers,
-      });
-      usedCovers.push(auto.url);
-      return { ...art, coverImageUrl: auto.url };
+      const coverUrl =
+        explicitCover ||
+        autoSelectContextualImageForArticle({
+          title: art.title,
+          excerpt: art.excerpt,
+          category: art.category,
+          seed: art.id,
+          existingUrls: usedCovers,
+        }).url;
+      usedCovers.push(coverUrl);
+      return {
+        ...art,
+        coverImageUrl: coverUrl,
+        title: dynamicTokens ? resolveDynamicTokens(art.title, dynamicTokens, false) : art.title,
+        excerpt: dynamicTokens ? resolveDynamicTokens(art.excerpt, dynamicTokens, false) : art.excerpt,
+        contentHtml: dynamicTokens
+          ? resolveDynamicTokens(art.contentHtml, dynamicTokens, true)
+          : art.contentHtml,
+      };
     });
-  }, [articles]);
+  }, [articles, dynamicTokens]);
+
+  const pillarCounts = useMemo(() => {
+    const counts: Record<number, number> = { 0: published.length };
+    for (const p of ARTICLE_PILLARS) {
+      counts[p.id] = published.filter((a) => a.pillar === p.id).length;
+    }
+    return counts;
+  }, [published]);
+
+  const filteredArticles = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return published.filter((a) => {
+      if (selectedPillar > 0 && a.pillar !== selectedPillar) return false;
+      if (!q) return true;
+      return `${a.title} ${a.excerpt} ${a.category} ${a.brandCoverCode || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [published, selectedPillar, searchQuery]);
+
+  const shownArticles = filteredArticles.slice(0, visibleCount);
 
   return (
     <div className="space-y-8">
@@ -375,78 +402,128 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({ ar
 
       {published.length > 0 && (
         <section className="space-y-6">
-          <div className="flex flex-wrap items-end justify-between gap-2">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
             <div>
               <p className="text-xs font-extrabold tracking-wide text-blue-800">
-                Bản tin &amp; Thông báo chính thức
+                Hệ sinh thái {published.length} bài viết chuẩn thương hiệu · Tự động đồng bộ học phí &amp; lịch học
               </p>
               <h3 className="mt-1 text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950">
-                Bài viết mới từ Trung tâm Nhân Trí
+                Thư viện Kiến thức &amp; Bản tin Trung tâm Nhân Trí
               </h3>
             </div>
-            <p className="text-xs sm:text-sm text-slate-500">
-              Cập nhật lịch khai giảng, phương pháp học và kinh nghiệm luyện thi tại Long Xuyên.
-            </p>
+
+            <div className="relative w-full lg:w-80 shrink-0">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setVisibleCount(9);
+                }}
+                placeholder="Tìm bài viết (Thông tư 29, Arduino, lớp 10...)"
+                className="w-full pl-9 pr-3 py-2.5 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-blue-700"
+              />
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 sm:gap-6">
-            {published.slice(0, 6).map((art) => {
-              const safeCover = sanitizeSafeUrl(art.coverImageUrl || '', true);
-              return (
-                <article
-                  key={art.id}
-                  onClick={() => setActiveArticle(art)}
-                  className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs transition-all duration-200 hover:-translate-y-1 hover:border-blue-300 hover:shadow-lg"
-                >
-                  <div className="aspect-[16/10] w-full overflow-hidden bg-slate-100 border-b border-slate-100">
-                    {safeCover ? (
-                      <img
-                        src={safeCover}
-                        alt={art.title}
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        onError={(e) => {
-                          const target = e.currentTarget;
-                          if (target.dataset.fallbackApplied === '1') return;
-                          target.dataset.fallbackApplied = '1';
-                          target.src = '/assets/activities/classroom_review.jpg';
-                        }}
-                        className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-blue-900 to-slate-900 text-amber-300">
-                        <BookOpen className="h-10 w-10" />
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex flex-1 flex-col justify-between p-5">
-                    <div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-                        <span className="font-bold text-blue-800">{art.category}</span>
-                        <span className="inline-flex items-center gap-1 tabular-nums shrink-0">
-                          <Calendar className="h-3.5 w-3.5" />
-                          {new Date(art.publishedAt || art.updatedAt).toLocaleDateString('vi-VN')}
-                        </span>
-                      </div>
-                      <h4 className="mt-2 line-clamp-2 text-base font-extrabold text-slate-950 leading-snug group-hover:text-blue-900 transition-colors">
-                        {art.title}
-                      </h4>
-                      {art.excerpt && (
-                        <p className="mt-2 line-clamp-3 text-sm text-slate-600 leading-relaxed">
-                          {art.excerpt}
-                        </p>
-                      )}
-                    </div>
-                    <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-extrabold text-blue-800">
-                      <span>Đọc bài viết đầy đủ</span>
-                      <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
+          {/* 6-Pillar Segmented Navigation */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedPillar(0);
+                setVisibleCount(9);
+              }}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                selectedPillar === 0
+                  ? 'bg-slate-950 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              Tất cả ({pillarCounts[0] || 0})
+            </button>
+            {ARTICLE_PILLARS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => {
+                  setSelectedPillar(p.id);
+                  setVisibleCount(12);
+                }}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                  selectedPillar === p.id
+                    ? 'bg-blue-900 text-white shadow-xs'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                {p.code} · {p.shortName} ({pillarCounts[p.id] || 0})
+              </button>
+            ))}
           </div>
+
+          {shownArticles.length === 0 ? (
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
+              Không tìm thấy bài viết nào khớp với từ khóa "{searchQuery}".
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 sm:gap-6">
+                {shownArticles.map((art) => (
+                  <article
+                    key={art.id}
+                    onClick={() => setActiveArticle(art)}
+                    className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs transition-all duration-200 hover:-translate-y-1 hover:border-blue-300 hover:shadow-lg"
+                  >
+                    <BrandedArticleCover
+                      imageUrl={art.coverImageUrl}
+                      title={art.title}
+                      pillar={art.pillar}
+                      coverCode={art.brandCoverCode}
+                      categoryLabel={art.category}
+                      compact
+                      className="aspect-[16/10]"
+                    />
+                    <div className="flex flex-1 flex-col justify-between p-5">
+                      <div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                          <span className="font-bold text-blue-800">{art.category}</span>
+                          <span className="inline-flex items-center gap-1 tabular-nums shrink-0">
+                            <Calendar className="h-3.5 w-3.5" />
+                            {new Date(art.publishedAt || art.updatedAt).toLocaleDateString('vi-VN')}
+                          </span>
+                        </div>
+                        <h4 className="mt-2 line-clamp-2 text-base font-extrabold text-slate-950 leading-snug group-hover:text-blue-900 transition-colors">
+                          {art.title}
+                        </h4>
+                        {art.excerpt && (
+                          <p className="mt-2 line-clamp-3 text-sm text-slate-600 leading-relaxed">
+                            {art.excerpt}
+                          </p>
+                        )}
+                      </div>
+                      <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-extrabold text-blue-800">
+                        <span>Đọc bài viết đầy đủ</span>
+                        <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+
+              {filteredArticles.length > shownArticles.length && (
+                <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount((c) => c + 12)}
+                    className="px-6 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 text-xs sm:text-sm font-bold cursor-pointer transition-colors"
+                  >
+                    Xem thêm bài viết ({shownArticles.length} / {filteredArticles.length})
+                  </button>
+                </div>
+              )}
+            </>
+          )}
 
           {/* Article Reader Modal */}
           {activeArticle && (
@@ -460,6 +537,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({ ar
                 <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-6 py-4">
                   <div className="min-w-0">
                     <p className="text-xs font-extrabold uppercase tracking-wider text-blue-800">
+                      {activeArticle.brandCoverCode ? `${activeArticle.brandCoverCode} · ` : ''}
                       {activeArticle.category}
                     </p>
                     <p className="text-xs text-slate-500 tabular-nums">
@@ -473,7 +551,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({ ar
                     type="button"
                     onClick={() => setActiveArticle(null)}
                     aria-label="Đóng bài viết"
-                    className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-white hover:text-slate-900"
+                    className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-white hover:text-slate-900 cursor-pointer"
                   >
                     <X className="h-5 w-5" />
                   </button>
@@ -490,20 +568,47 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({ ar
                       {activeArticle.excerpt}
                     </p>
                   )}
-                  {activeArticle.coverImageUrl &&
-                    sanitizeSafeUrl(activeArticle.coverImageUrl, true) && (
-                      <img
-                        src={sanitizeSafeUrl(activeArticle.coverImageUrl, true)}
-                        alt={activeArticle.title}
-                        className="mt-5 max-h-80 w-full rounded-xl object-cover"
-                      />
-                    )}
+                  <div className="mt-5 overflow-hidden rounded-xl border border-slate-200">
+                    <BrandedArticleCover
+                      imageUrl={activeArticle.coverImageUrl}
+                      title={activeArticle.title}
+                      pillar={activeArticle.pillar}
+                      coverCode={activeArticle.brandCoverCode}
+                      categoryLabel={activeArticle.category}
+                      className="aspect-[16/9]"
+                    />
+                  </div>
                   <div
                     className="mt-6 text-[15px] leading-relaxed text-slate-800 [&_h1]:my-3 [&_h1]:text-2xl [&_h1]:font-extrabold [&_h2]:my-3 [&_h2]:text-xl [&_h2]:font-bold [&_h3]:my-2 [&_h3]:text-lg [&_h3]:font-bold [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-2.5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-6"
                     dangerouslySetInnerHTML={{
                       __html: sanitizeRichHtml(activeArticle.contentHtml),
                     }}
                   />
+
+                  {/* Contextual Conversion Footer inside Reader */}
+                  <div className="mt-8 rounded-2xl border border-blue-200 bg-blue-50/70 p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <p className="text-xs font-extrabold text-blue-900 uppercase tracking-wide">
+                        Trải nghiệm thực tế tại Trung Tâm Nhân Trí
+                      </p>
+                      <p className="text-xs text-slate-700">
+                        CS1: 35 Lý Thường Kiệt · CS2: 80B Lê Lợi, Long Xuyên · Zalo Cô Mẫn: 0383.88.45.75
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cid = activeArticle.linkedCourseId;
+                        const mod = activeArticle.linkedModule;
+                        setActiveArticle(null);
+                        onJumpToTarget?.(cid, mod);
+                      }}
+                      className="px-4 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5"
+                    >
+                      <span>Dự toán học phí &amp; Học thử</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -513,3 +618,4 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({ ar
     </div>
   );
 };
+

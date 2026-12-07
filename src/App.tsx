@@ -209,6 +209,7 @@ function parseCmsTabParam(raw: string | null): CmsTab {
   const normalized = raw.trim().toLowerCase();
   if (normalized === 'academics') return 'timetable';
   if (normalized === 'content') return 'social';
+  if (normalized === 'library') return 'exams';
   const validTabs: CmsTab[] = [
     'overview',
     'leads',
@@ -1571,6 +1572,8 @@ export default function App() {
                     notificationConfig={workspace.notificationConfig}
                     dispatchLogs={workspace.reminderDispatchLogs || []}
                     timetable={workspace.timetable}
+                    dynamicTokens={workspace.dynamicTokens || bootstrap.dynamicTokens}
+                    courses={workspace.courses || bootstrap.courses || []}
                     onRefresh={async () => {
                       await Promise.all([refreshWorkspace(), loadBootstrap()]);
                     }}
@@ -1630,7 +1633,9 @@ export default function App() {
                   <ExamLibraryModule
                     workspace={workspace}
                     siteConfig={siteConfig}
-                    onRefresh={refreshWorkspace}
+                    onRefresh={async () => {
+                      await Promise.all([refreshWorkspace(), loadBootstrap()]);
+                    }}
                   />
                 )}
                 {activeTab === 'tuition' && showTuitionNav && (
@@ -1638,7 +1643,9 @@ export default function App() {
                     workspace={workspace}
                     siteConfig={siteConfig}
                     initialStudentId={crossNavPreset?.studentId}
-                    onRefresh={refreshWorkspace}
+                    onRefresh={async () => {
+                      await Promise.all([refreshWorkspace(), loadBootstrap()]);
+                    }}
                     onOpenDrawer={setDrawerTarget}
                   />
                 )}

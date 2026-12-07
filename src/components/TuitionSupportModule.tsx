@@ -38,6 +38,7 @@ import {
 } from '../lib/smartAutomationEngine';
 import { BrandedPrintModal } from './BrandedPrintModal';
 import { CenterClassSelect } from './CenterClassManagerPanel';
+import { DynamicPricingConfigPanel } from './DynamicPricingConfigPanel';
 import type { QuickDrawerTarget } from './EntityQuickDrawer';
 
 interface TuitionViewProps {
@@ -87,6 +88,7 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
   // Phase 4: Teacher Payroll & P&L Engine
   const [showPayrollPanel, setShowPayrollPanel] = useState(false);
   const [showBatchDispatch, setShowBatchDispatch] = useState(false);
+  const [showPricingConfig, setShowPricingConfig] = useState(false);
   const [payrollMonth, setPayrollMonth] = useState(defaultMonthLabel);
   const [payrollWeeks, setPayrollWeeks] = useState(4);
   const [subjectRate, setSubjectRate] = useState(180000);
@@ -450,9 +452,32 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
               <Calculator className="w-4 h-4 shrink-0" />
               <span>Chấm công &amp; Thù lao GV</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setShowPricingConfig((v) => !v)}
+              className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border cursor-pointer whitespace-nowrap ${
+                showPricingConfig
+                  ? 'bg-indigo-900 text-white border-indigo-900'
+                  : 'bg-indigo-50 text-indigo-950 border-indigo-200 hover:bg-indigo-100'
+              }`}
+            >
+              <Database className="w-4 h-4 shrink-0" />
+              <span>Bảng giá 7 Khóa &amp; Biến số KV</span>
+            </button>
           </div>
         )}
       </div>
+
+      {/* Phase 5 Master Plan: Live Pricing & Dynamic Tokens KV Sync Panel */}
+      {isAdmin && showPricingConfig && (
+        <DynamicPricingConfigPanel
+          courses={workspace.courses || []}
+          pricingRules={workspace.pricingRules}
+          dynamicTokens={workspace.dynamicTokens}
+          onSaved={onRefresh}
+          onNotice={setNotice}
+        />
+      )}
 
       {/* Giai đoạn 2: Gửi nhắc phí Zalo VietQR 1 chạm theo lô & Nhắc tái tục gói đóng trước */}
       {isAdmin && showBatchDispatch && (() => {

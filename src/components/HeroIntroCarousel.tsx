@@ -32,9 +32,11 @@ interface HeroIntroCarouselProps {
   stats: {
     levelsCount: number;
     levelsHeadline: string;
+    stemCoursesCount?: number;
     teachersCount: number;
     studentsCount: number;
     examsCount: number;
+    lessonPrepsCount?: number;
   };
   onAction: (target: HeroSlideActionTarget | 'TRIAL_REGISTER' | 'ESTIMATOR') => void;
   onQuickLookup?: () => void;
@@ -289,16 +291,18 @@ export const HeroIntroCarousel: React.FC<HeroIntroCarouselProps> = ({
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-7 pt-6 border-t border-slate-200/80">
           <div>
             <p className="font-mono-num text-xl sm:text-2xl font-extrabold" style={{ color: seasonTheme.accentPrimaryHex }}>
-              {stats.levelsCount} Cấp học
+              {stats.levelsCount} Cấp + {stats.stemCoursesCount ?? 4} STEM
             </p>
-            <p className="text-xs text-slate-600 mt-0.5">{stats.levelsHeadline}</p>
+            <p className="text-xs text-slate-600 mt-0.5">
+              {stats.levelsHeadline} · Lập trình · Robotics · Video · Tin học
+            </p>
           </div>
           <div>
             <p className="font-mono-num text-xl sm:text-2xl font-extrabold" style={{ color: seasonTheme.accentPrimaryHex }}>
               {stats.teachersCount} Giáo viên
             </p>
             <p className="text-xs text-slate-600 mt-0.5">
-              Chuyên môn giỏi &amp; quản nhiệm trả bài sát sao
+              Chuyên môn giỏi &amp; quản nhiệm trả bài sát sao (nhóm 6–7 HS)
             </p>
           </div>
           <div>
@@ -306,15 +310,15 @@ export const HeroIntroCarousel: React.FC<HeroIntroCarouselProps> = ({
               {stats.studentsCount}+ Học sinh
             </p>
             <p className="text-xs text-slate-600 mt-0.5">
-              Đang theo học tại Cơ sở 1 &amp; Cơ sở 2 Long Xuyên
+              CS1 35 Lý Thường Kiệt &amp; CS2 80B Lê Lợi, Long Xuyên
             </p>
           </div>
           <div>
             <p className="font-mono-num text-xl sm:text-2xl font-extrabold" style={{ color: seasonTheme.accentPrimaryHex }}>
-              {stats.examsCount}+ Bộ đề
+              {stats.examsCount}+ Đề · {stats.lessonPrepsCount ?? 10}+ Bài soạn
             </p>
             <p className="text-xs text-slate-600 mt-0.5">
-              Ngân hàng đề GDPT 2018 &amp; Học bạ Online minh bạch
+              Kho đề thi GDPT 2018 &amp; bài soạn riêng từng trường Long Xuyên
             </p>
           </div>
         </div>

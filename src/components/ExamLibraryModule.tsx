@@ -7,6 +7,7 @@ import { buildExamDocumentHtml } from '../lib/brandedDocumentExporter';
 import { BRAND_LOGO_URL, BrandLogo } from './BrandLogo';
 import { BrandedPrintModal } from './BrandedPrintModal';
 import { ExamSmartWorkbench } from './ExamSmartWorkbench';
+import { LessonPrepsManagerPanel } from './LessonPrepsManagerPanel';
 import { ModuleQuickGuideBar } from './ModuleQuickGuideBar';
 
 interface ExamLibraryModuleProps {
@@ -33,6 +34,7 @@ export const ExamLibraryModule: React.FC<ExamLibraryModuleProps> = ({
   siteConfig,
   onRefresh,
 }) => {
+  const [librarySubTab, setLibrarySubTab] = useState<'EXAMS' | 'LESSON_PREPS'>('EXAMS');
   const [levelFilter, setLevelFilter] = useState<'ALL' | 'CAP_1' | 'CAP_2' | 'CAP_3'>('ALL');
   const [showHiddenLevels, setShowHiddenLevels] = useState(false);
   const [activeExam, setActiveExam] = useState<NationalExam | null>(null);
@@ -357,30 +359,66 @@ export const ExamLibraryModule: React.FC<ExamLibraryModuleProps> = ({
         </div>
       </div>
 
-      <ModuleQuickGuideBar
-        guideId="exam-library-module"
-        title="Cách luyện đề & in giấy có Logo Nhân Trí"
-        accent="navy"
-        steps={[
-          {
-            step: '01',
-            label: 'Chọn cấp học & đề luyện',
-            hint: 'Lọc theo Tiểu học, THCS hoặc THPT để tìm đúng đề môn đang ôn.',
-          },
-          {
-            step: '02',
-            label: 'Làm bài ngay hoặc In đề giấy',
-            hint: 'Bấm Làm bài trực tuyến tính giờ, hoặc bấm In đề để in ra giấy kèm Logo Nhân Trí.',
-          },
-          {
-            step: '03',
-            label: 'Nộp bài xem điểm & giải thích',
-            hint: 'Hệ thống chấm điểm ngay, hiện lời giải chi tiết và lưu kết quả vào học bạ.',
-          },
-        ]}
-      />
+      {/* Phase 5 Master Plan: Unified Library Switcher (Exams + R2 Lesson Preps) */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+        <button
+          type="button"
+          onClick={() => setLibrarySubTab('EXAMS')}
+          className={`min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+            librarySubTab === 'EXAMS'
+              ? 'bg-blue-950 text-white shadow-xs'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <BookOpen className="w-4 h-4" />
+          <span>Kho Đề thi chuẩn Quốc gia ({visibleExams.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setLibrarySubTab('LESSON_PREPS')}
+          className={`min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+            librarySubTab === 'LESSON_PREPS'
+              ? 'bg-blue-950 text-white shadow-xs'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <Clock className="w-4 h-4" />
+          <span>Kho Bài soạn riêng R2 ({(workspace.lessonPreps || []).length})</span>
+        </button>
+      </div>
 
-      <div className="grid md:grid-cols-2 gap-4">
+      {librarySubTab === 'LESSON_PREPS' ? (
+        <LessonPrepsManagerPanel
+          lessonPreps={workspace.lessonPreps || []}
+          userRole={workspace.user.role}
+          onRefresh={onRefresh}
+        />
+      ) : (
+        <>
+          <ModuleQuickGuideBar
+            guideId="exam-library-module"
+            title="Cách luyện đề & in giấy có Logo Nhân Trí"
+            accent="navy"
+            steps={[
+              {
+                step: '01',
+                label: 'Chọn cấp học & đề luyện',
+                hint: 'Lọc theo Tiểu học, THCS hoặc THPT để tìm đúng đề môn đang ôn.',
+              },
+              {
+                step: '02',
+                label: 'Làm bài ngay hoặc In đề giấy',
+                hint: 'Bấm Làm bài trực tuyến tính giờ, hoặc bấm In đề để in ra giấy kèm Logo Nhân Trí.',
+              },
+              {
+                step: '03',
+                label: 'Nộp bài xem điểm & giải thích',
+                hint: 'Hệ thống chấm điểm ngay, hiện lời giải chi tiết và lưu kết quả vào học bạ.',
+              },
+            ]}
+          />
+
+          <div className="grid md:grid-cols-2 gap-4">
         {visibleExams.map((ex) => (
           <div
             key={ex.id}
@@ -426,6 +464,8 @@ export const ExamLibraryModule: React.FC<ExamLibraryModuleProps> = ({
           </div>
         ))}
       </div>
+        </>
+      )}
 
       <BrandedPrintModal
         open={Boolean(printDoc)}

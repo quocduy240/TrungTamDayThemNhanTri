@@ -1,13 +1,20 @@
 import React, { useMemo, useState } from 'react';
 import {
   Award,
+  BookOpen,
   BookOpenCheck,
   CalendarClock,
   Check,
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  Code2,
+  Cpu,
+  Download,
   FileCheck2,
+  Film,
+  Laptop,
+  Play,
   Send,
   Sparkles,
   UserCheck,
@@ -16,7 +23,9 @@ import {
 import type {
   AttendanceRecord,
   DailyStudyChecklistItem,
+  LessonPrepRecord,
   MakeupClassRequest,
+  NationalExam,
   QuickReviewMark,
   ScoreRecord,
   Student,
@@ -25,6 +34,7 @@ import type {
 } from '../types';
 import {
   createMakeupClassRequest,
+  downloadProtectedLibraryItem,
   formatVnd,
   submitTeacherQuickReviewBatch,
   toggleDailyStudyChecklist,
@@ -392,6 +402,9 @@ interface StudentDailyChecklistCardProps {
   checklists: DailyStudyChecklistItem[];
   attendance: AttendanceRecord[];
   pedagogicalNotes: StudentPedagogicalNote[];
+  lessonPreps?: LessonPrepRecord[];
+  exams?: NationalExam[];
+  onStartExam?: (exam: NationalExam) => void;
   onRefresh?: () => Promise<void>;
 }
 
@@ -400,12 +413,16 @@ export const StudentDailyChecklistCard: React.FC<StudentDailyChecklistCardProps>
   checklists,
   attendance,
   pedagogicalNotes,
+  lessonPreps = [],
+  exams = [],
+  onStartExam,
   onRefresh,
 }) => {
   const todayIso = getTodayIsoDate();
   const [busyId, setBusyId] = useState<string>('');
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [adding, setAdding] = useState(false);
+  const [downloadingPrepId, setDownloadingPrepId] = useState<string | null>(null);
 
   const items = useMemo(
     () => checklists.filter((c) => c.studentId === student.id && c.date === todayIso),
@@ -420,6 +437,16 @@ export const StudentDailyChecklistCard: React.FC<StudentDailyChecklistCardProps>
     () => pedagogicalNotes.filter((n) => n.studentId === student.id && n.type === 'PRAISE').length,
     [pedagogicalNotes, student.id],
   );
+
+  const matchedPreps = useMemo(() => {
+    const exact = lessonPreps.filter((p) => p.grade === student.grade);
+    return (exact.length > 0 ? exact : lessonPreps).slice(0, 3);
+  }, [lessonPreps, student.grade]);
+
+  const matchedExams = useMemo(() => {
+    const exact = exams.filter((ex) => ex.grade === student.grade);
+    return (exact.length > 0 ? exact : exams).slice(0, 2);
+  }, [exams, student.grade]);
 
   async function handleToggle(item: DailyStudyChecklistItem) {
     setBusyId(item.id);
@@ -534,6 +561,85 @@ export const StudentDailyChecklistCard: React.FC<StudentDailyChecklistCardProps>
         ))}
       </div>
 
+      {/* Direct Links to Kho Bài soạn riêng & Kho Đề thi chuẩn */}
+      {(matchedPreps.length > 0 || matchedExams.length > 0) && (
+        <div className="pt-3 border-t border-slate-100 grid grid-cols-1 lg:grid-cols-2 gap-3">
+          {matchedPreps.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
+              <p className="text-xs font-extrabold text-blue-900 flex items-center gap-1.5">
+                <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                <span>Kho Bài soạn riêng cho Khối {student.grade}</span>
+              </p>
+              <div className="space-y-1.5">
+                {matchedPreps.map((prep) => (
+                  <div
+                    key={prep.id}
+                    className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 truncate">{prep.title}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {prep.subject} · Tuần {prep.weekNumber} · {prep.schoolTag}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={downloadingPrepId === prep.id}
+                      onClick={async () => {
+                        setDownloadingPrepId(prep.id);
+                        try {
+                          await downloadProtectedLibraryItem('lesson-preps', prep.id, `${prep.id}.txt`);
+                        } finally {
+                          setDownloadingPrepId(null);
+                        }
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-blue-900 hover:bg-blue-800 text-white font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>{downloadingPrepId === prep.id ? '...' : 'Tải'}</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {matchedExams.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
+              <p className="text-xs font-extrabold text-emerald-800 flex items-center gap-1.5">
+                <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Đề thi chuẩn GDPT 2018 Khối {student.grade}</span>
+              </p>
+              <div className="space-y-1.5">
+                {matchedExams.map((ex) => (
+                  <div
+                    key={ex.id}
+                    className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 truncate">{ex.title}</p>
+                      <p className="text-[11px] text-slate-500 font-mono-num">
+                        {ex.subject} · {ex.durationMinutes} phút · {ex.questions?.length || 0} câu
+                      </p>
+                    </div>
+                    {onStartExam && (
+                      <button
+                        type="button"
+                        onClick={() => onStartExam(ex)}
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        <Play className="w-3 h-3" />
+                        <span>Làm ngay</span>
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Quick Add Own Study Goal */}
       <form onSubmit={handleAddTask} className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-slate-100">
         <input
@@ -551,6 +657,99 @@ export const StudentDailyChecklistCard: React.FC<StudentDailyChecklistCardProps>
           {adding ? 'Đang thêm...' : `Thêm mục (${completedCount}/${items.length})`}
         </button>
       </form>
+    </div>
+  );
+};
+
+// ============================================================
+// 2B. STUDENT DIGITAL PORTFOLIO STEM (HỒ SƠ NĂNG LỰC SỐ)
+// ============================================================
+
+interface StudentDigitalPortfolioCardProps {
+  student: Student;
+  attendance: AttendanceRecord[];
+  pedagogicalNotes: StudentPedagogicalNote[];
+}
+
+const STEM_PORTFOLIO_TRACKS = [
+  {
+    id: 'software_coding',
+    title: 'Lập trình Phần mềm (Scratch · Python · Web)',
+    projectLabel: 'Ứng dụng Ôn tập Công thức Toán – Trò chơi Tư duy',
+    status: 'Đang rèn luyện',
+    icon: Code2,
+  },
+  {
+    id: 'arduino_robotics',
+    title: 'Arduino & Robotics Tự động hóa',
+    projectLabel: 'Mô hình Xe tránh vật cản siêu âm & Đèn thông minh',
+    status: 'Sẵn sàng thực hành Lab',
+    icon: Cpu,
+  },
+  {
+    id: 'video_creator',
+    title: 'Sáng tạo Nội dung & Sản xuất Video Số',
+    projectLabel: 'Video Thuyết trình Dự án Học tập 2 phút',
+    status: 'Sẵn sàng ghi hình Studio',
+    icon: Film,
+  },
+  {
+    id: 'advanced_it',
+    title: 'Tin học Nâng cao (IC3 · MOS · AI Học tập)',
+    projectLabel: 'Báo cáo Khoa học chuẩn Word/Excel & Slide thuyết trình',
+    status: 'Đạt chuẩn cơ bản',
+    icon: Laptop,
+  },
+];
+
+export const StudentDigitalPortfolioCard: React.FC<StudentDigitalPortfolioCardProps> = ({
+  student,
+  attendance,
+  pedagogicalNotes,
+}) => {
+  const praiseCount = pedagogicalNotes.filter((n) => n.studentId === student.id && n.type === 'PRAISE').length;
+  const presentCount = attendance.filter((a) => a.studentId === student.id && a.status === 'PRESENT').length;
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4 shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-slate-100">
+        <div>
+          <p className="text-xs font-extrabold uppercase tracking-wide text-blue-900">
+            Hồ sơ Năng lực Số (Digital Portfolio STEM) · Nhân Trí Long Xuyên
+          </p>
+          <h3 className="text-lg font-extrabold text-slate-950 mt-0.5">
+            Sản phẩm Công nghệ &amp; Thành tích của {student.fullName}
+          </h3>
+        </div>
+        <div className="text-xs text-slate-600 font-mono-num">
+          Mã HS: <strong className="text-slate-950">{student.code}</strong> · {presentCount} buổi chuyên cần ·{' '}
+          {praiseCount} ghi nhận khen ngợi
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        {STEM_PORTFOLIO_TRACKS.map((track) => {
+          const Icon = track.icon;
+          return (
+            <div
+              key={track.id}
+              className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col justify-between gap-2.5"
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <Icon className="w-4 h-4 text-blue-900 shrink-0" />
+                  <span className="text-[11px] font-bold text-blue-800">{track.status}</span>
+                </div>
+                <h4 className="text-xs font-extrabold text-slate-950 leading-snug">{track.title}</h4>
+                <p className="text-xs text-slate-600 leading-relaxed">{track.projectLabel}</p>
+              </div>
+              <p className="text-[11px] text-slate-500 pt-2 border-t border-slate-200/80">
+                Lưu trữ vĩnh viễn trên cổng Học sinh Nhân Trí
+              </p>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 };

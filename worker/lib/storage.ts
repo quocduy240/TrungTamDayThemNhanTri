@@ -33,9 +33,49 @@ import {
 } from './types.ts';
 import { purgeEdgeCacheTags, type EdgeCacheTag } from './edgeCache.ts';
 import { publishRealtimeEvent } from './realtimeHub.ts';
+import {
+  buildDynamicTokensPayload,
+  ensureMasterCatalogDefaults,
+} from '../../src/lib/dynamicTokensEngine.ts';
+import type { DynamicTokensPayload } from '../../src/types.ts';
 
 const KV_STATE_KEY = 'nhantri:state';
 const KV_BOOTSTRAP_CACHE_KEY = 'nhantri:bootstrap:public:v1';
+export const KV_DYNAMIC_TOKENS_KEY = 'config:dynamic_tokens';
+
+export async function rebuildDynamicTokensKV(
+  env: WorkerEnv,
+  state: DatabaseState,
+): Promise<DynamicTokensPayload> {
+  const payload = buildDynamicTokensPayload(state);
+  const serialized = JSON.stringify(payload);
+  const kvTargets = [env.KV_CACHE, env.NHANTRI_KV].filter(Boolean);
+  await Promise.all(
+    kvTargets.map((kv) => kv!.put(KV_DYNAMIC_TOKENS_KEY, serialized).catch(() => null)),
+  );
+  return payload;
+}
+
+export async function getDynamicTokensFromKv(
+  env: WorkerEnv,
+  state: DatabaseState,
+): Promise<DynamicTokensPayload> {
+  const kv = env.KV_CACHE || env.NHANTRI_KV;
+  if (kv) {
+    try {
+      const raw = await kv.get(KV_DYNAMIC_TOKENS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as DynamicTokensPayload;
+        if (parsed && parsed.flatTokens && parsed.version === (state.stateVersion || 1)) {
+          return parsed;
+        }
+      }
+    } catch {
+      // Fall through to deterministic rebuild
+    }
+  }
+  return buildDynamicTokensPayload(state);
+}
 
 let isolateMemoryDb: DatabaseState | null = null;
 let d1StateTableReady = false;
@@ -337,6 +377,7 @@ export function normalizeWorkerState(parsed: DatabaseState): DatabaseState {
     }));
   }
 
+  ensureMasterCatalogDefaults(parsed);
   return parsed;
 }
 
@@ -922,9 +963,10 @@ export async function saveState(
   const shouldInvalidateBootstrapKv =
     tagsToPurge.includes('bootstrap') || tagsToPurge.includes('public') || tagsToPurge.includes('courses');
 
-  if (env.NHANTRI_KV) {
+  if (env.NHANTRI_KV || env.KV_CACHE) {
     const kvTasks = Promise.all([
-      env.NHANTRI_KV.put(KV_STATE_KEY, serialized),
+      env.NHANTRI_KV ? env.NHANTRI_KV.put(KV_STATE_KEY, serialized) : Promise.resolve(),
+      rebuildDynamicTokensKV(env, state),
       shouldInvalidateBootstrapKv ? invalidateKvBootstrapCache(env) : Promise.resolve(),
       purgeEdgeCacheTags(env, tagsToPurge, ctx),
     ]).catch(() => null);

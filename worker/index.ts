@@ -256,6 +256,8 @@ import type {
   EducationLevel,
   FamilyProfile,
   FeedbackTicket,
+  LessonPrepRecord,
+  PricingRulesConfig,
   PrintTemplate,
   PrintTemplateBlocks,
   PrintTemplateEntityType,
@@ -278,6 +280,15 @@ import type {
   UserNotificationPreference,
   UserRole,
 } from '../src/types.ts';
+import {
+  buildDynamicTokensPayload,
+  DEFAULT_PRICING_RULES,
+  resolveDynamicTokens,
+} from '../src/lib/dynamicTokensEngine.ts';
+import {
+  MASTER_60_ARTICLES,
+  mergeWithMaster60Articles,
+} from '../src/lib/masterArticlesCatalog.ts';
 import {
   queryGdptGradebook,
   syncGdptBatchToD1,
@@ -332,6 +343,7 @@ import {
 } from './lib/security.ts';
 import {
   getD1RelationalCounts,
+  getDynamicTokensFromKv,
   getIsolateStateVersion,
   getKvBootstrapCache,
   loadState as loadStateFromEdge,
@@ -736,9 +748,22 @@ export async function handleApiRequest(
       activeCampuses.length > 0
         ? activeCampuses.map((c) => `${c.name}${c.address ? `: ${c.address}` : ''}`)
         : [
-            ov.campus1 || 'Cơ sở 1: 35 Lý Thường Kiệt, TP. Long Xuyên, Tỉnh An Giang',
-            ov.campus2 || 'Cơ sở 2: Trung Tâm Nhân Trí 2 — TP. Long Xuyên, Tỉnh An Giang',
+            ov.campus1 || 'Cơ sở 1: 35 Lý Thường Kiệt, P. Long Xuyên, An Giang',
+            ov.campus2 || 'Cơ sở 2: 80B Lê Lợi, P. Long Xuyên, An Giang',
           ];
+    const dynamicTokens = await getDynamicTokensFromKv(env, db);
+    const publicLessonPreps = (db.lessonPreps || [])
+      .filter((p) => p.isPublished)
+      .map(({ updatedBy: _ub, r2FileKey: _rk, ...pub }) => pub);
+    const publicEditorialArticles = mergeWithMaster60Articles(db.editorialArticles)
+      .filter((a) => a.status === 'PUBLISHED')
+      .map(({ authorEmail: _ae, ...pub }) => ({
+        ...pub,
+        title: resolveDynamicTokens(pub.title, dynamicTokens, false),
+        excerpt: resolveDynamicTokens(pub.excerpt, dynamicTokens, false),
+        contentHtml: resolveDynamicTokens(pub.contentHtml, dynamicTokens, true),
+        authorEmail: '',
+      }));
     const bootstrapPayload = {
       center: {
         name: ov.centerName || 'TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ',
@@ -749,7 +774,7 @@ export async function handleApiRequest(
           'Soạn bài, trả bài, làm bài tập theo thời khóa biểu trong lớp · Tận tâm, tận lực, tận tình',
         campuses: campusLabels,
         campusDetails: activeCampuses,
-        hotlineZalo: ov.hotlineZalo || '0383 884 575 (Cô Mẫn)',
+        hotlineZalo: ov.hotlineZalo || '0383.88.45.75 (Cô Mẫn)',
         zaloUrl: ov.zaloUrl || 'https://zalo.me/0383884575',
         email: ov.contactEmail || 'trungtamnhantri.lxag@gmail.com',
         facebookUrl: ov.facebookUrl || OFFICIAL_FANPAGE_URL,
@@ -789,8 +814,12 @@ export async function handleApiRequest(
         activeStudents: visibleActiveStudentsCount,
         teachersCount: visibleTeachers.length,
         examsCount: visibleExams.length,
+        lessonPrepsCount: publicLessonPreps.length,
         campusesCount: activeCampuses.length || 2,
       },
+      dynamicTokens,
+      pricingRules: db.pricingRules || DEFAULT_PRICING_RULES,
+      lessonPreps: publicLessonPreps,
       security: {
         adminPasscodeConfigured: hasEnvPass || Boolean(db.adminPasscodeHash),
       },
@@ -799,9 +828,7 @@ export async function handleApiRequest(
       subjectCatalog: sanitizeSubjectCatalog(db.subjectCatalog),
       socialChannels: (db.socialChannels || []).filter((c) => c.active),
       socialPosts: (db.socialPosts || []).filter((p) => p.visible),
-      editorialArticles: (db.editorialArticles || [])
-        .filter((a) => a.status === 'PUBLISHED')
-        .map(({ authorEmail: _ae, ...pub }) => ({ ...pub, authorEmail: '' })),
+      editorialArticles: publicEditorialArticles,
       promoBanners: (db.promoBanners || [])
         .filter((b) => b.active)
         .map(({ updatedBy: _u, ...pub }) => pub),
@@ -1713,9 +1740,25 @@ export async function handleApiRequest(
       auditLogs: isAdminUser ? (db.auditLogs || []) : [],
       socialChannels: db.socialChannels || [],
       socialPosts: isManagerUser ? (db.socialPosts || []) : (db.socialPosts || []).filter((p) => p.visible),
-      editorialArticles: isManagerUser
-        ? (db.editorialArticles || [])
-        : (db.editorialArticles || []).filter((a) => a.status === 'PUBLISHED'),
+      editorialArticles: (() => {
+        const merged = mergeWithMaster60Articles(db.editorialArticles);
+        if (isManagerUser) return merged;
+        const wsTokens = buildDynamicTokensPayload(db);
+        return merged
+          .filter((a) => a.status === 'PUBLISHED')
+          .map((a) => ({
+            ...a,
+            title: resolveDynamicTokens(a.title, wsTokens, false),
+            excerpt: resolveDynamicTokens(a.excerpt, wsTokens, false),
+            contentHtml: resolveDynamicTokens(a.contentHtml, wsTokens, true),
+          }));
+      })(),
+      courses: db.courses || [],
+      pricingRules: db.pricingRules || DEFAULT_PRICING_RULES,
+      dynamicTokens: buildDynamicTokensPayload(db),
+      lessonPreps: isStaff
+        ? (db.lessonPreps || [])
+        : (db.lessonPreps || []).filter((p) => p.isPublished),
       reusableBlocks: isManagerUser ? ensureDefaultReusableBlocks(db.reusableBlocks) : [],
       promoBanners: isManagerUser
         ? (db.promoBanners || [])
@@ -4680,24 +4723,27 @@ export async function handleApiRequest(
     }
   }
 
-  if (method === 'POST' && pathname === '/api/v1/ai/consult') {
+  if (method === 'POST' && (pathname === '/api/v1/ai/consult' || pathname === '/api/advisor-chat')) {
     if (isWorkerRateLimited(request, 'ai-consult', 30, 60_000)) {
       return json({ error: 'Cố vấn Tự động đang nhận nhiều yêu cầu, vui lòng thử lại sau ít giây.' }, 429);
     }
     try {
-      const b = await readJson<{ question?: string; language?: string }>();
-      const question = typeof b.question === 'string' ? b.question.trim() : '';
+      const b = await readJson<{ question?: string; message?: string; language?: string }>();
+      const rawQ = typeof b.question === 'string' ? b.question : typeof b.message === 'string' ? b.message : '';
+      const question = rawQ.trim();
       if (!question || question.length > 800) {
         return json({ error: 'Vui lòng nhập câu hỏi cần tư vấn (tối đa 800 ký tự).' }, 400);
       }
       const db = await loadState(env);
       const det = runDeterministicAdvisor(db, question);
+      const dynamicTokens = await getDynamicTokensFromKv(env, db);
       return json({
         answer: det.reply,
         intent: det.intent,
         matchedFacts: det.matchedFacts,
         engine: det.engine,
         latencyMs: det.latencyMs,
+        dynamicTokens,
       });
     } catch (err: unknown) {
       return json({ error: safePublicErrorMessage(err, 'Không thể xử lý câu hỏi tư vấn lúc này.') }, 500);
@@ -7136,11 +7182,18 @@ export async function handleApiRequest(
         existingUrls: existingCovers,
         allowSyntheticWhenExhausted: true,
       }).url;
+    const rawPillar = Number(b.pillar);
+    const pillar = rawPillar >= 1 && rawPillar <= 6 ? (rawPillar as 1 | 2 | 3 | 4 | 5 | 6) : undefined;
     const article = {
       id: `art-${Date.now().toString(36)}`,
       title: title.slice(0, 220),
       slug: slugifyVietnamese(title),
       category,
+      pillar,
+      orderNum: Number.isFinite(Number(b.orderNum)) ? Number(b.orderNum) : undefined,
+      brandCoverCode: typeof b.brandCoverCode === 'string' ? b.brandCoverCode.trim().slice(0, 16) : undefined,
+      linkedCourseId: typeof b.linkedCourseId === 'string' ? b.linkedCourseId.trim().slice(0, 60) : undefined,
+      linkedModule: typeof b.linkedModule === 'string' ? b.linkedModule.trim().slice(0, 60) : undefined,
       excerpt,
       coverImageUrl,
       contentHtml: sanitizeRichHtml(String(b.contentHtml || '')),
@@ -7168,7 +7221,14 @@ export async function handleApiRequest(
       await saveState(env, db);
       return json({ deleted: true });
     }
-    const article = db.editorialArticles.find((a) => a.id === artMatch[1]);
+    let article = db.editorialArticles.find((a) => a.id === artMatch[1]);
+    if (!article) {
+      const masterSeed = MASTER_60_ARTICLES.find((m) => m.id === artMatch[1]);
+      if (masterSeed) {
+        article = structuredClone(masterSeed);
+        db.editorialArticles.push(article);
+      }
+    }
     if (!article) return json({ error: 'Không tìm thấy bài viết.' }, 404);
     const b = await readJson<Record<string, unknown>>();
     if (typeof b.title === 'string' && b.title.trim().length >= 3) {
@@ -7179,6 +7239,13 @@ export async function handleApiRequest(
     if (typeof b.excerpt === 'string') article.excerpt = b.excerpt.trim().slice(0, 420);
     if (typeof b.coverImageUrl === 'string') article.coverImageUrl = sanitizeSafeUrl(b.coverImageUrl, true);
     if (typeof b.contentHtml === 'string') article.contentHtml = sanitizeRichHtml(b.contentHtml);
+    if (b.pillar !== undefined) {
+      const p = Number(b.pillar);
+      if (p >= 1 && p <= 6) article.pillar = p as 1 | 2 | 3 | 4 | 5 | 6;
+    }
+    if (typeof b.brandCoverCode === 'string') article.brandCoverCode = b.brandCoverCode.trim().slice(0, 16);
+    if (typeof b.linkedCourseId === 'string') article.linkedCourseId = b.linkedCourseId.trim().slice(0, 60) || undefined;
+    if (typeof b.linkedModule === 'string') article.linkedModule = b.linkedModule.trim().slice(0, 60) || undefined;
     if (b.status === 'DRAFT' || b.status === 'PUBLISHED') {
       article.status = b.status;
       if (article.status === 'PUBLISHED' && !article.publishedAt) article.publishedAt = new Date().toISOString();
@@ -7452,8 +7519,290 @@ export async function handleApiRequest(
     const b = await readJson<Record<string, unknown>>();
     const updated = applyCoursePatch(db, decodeURIComponent(coursePatchMatch[1]), b);
     if (!updated) return json({ error: 'Không tìm thấy khóa học cần cập nhật.' }, 404);
+    db.dynamicTokensUpdatedAt = new Date().toISOString();
     await saveState(env, db);
-    return json({ course: updated, stateVersion: db.stateVersion });
+    return json({
+      course: updated,
+      dynamicTokens: buildDynamicTokensPayload(db),
+      stateVersion: db.stateVersion,
+    });
+  }
+
+  // MASTER CMS: DYNAMIC TOKENS, LIVE PRICING RULES, 60-ARTICLES & PROTECTED LIBRARY
+  if (method === 'GET' && pathname === '/api/v1/dynamic-tokens') {
+    const db = await loadState(env);
+    const tokens = await getDynamicTokensFromKv(env, db);
+    return json({ tokens, pricingRules: db.pricingRules || DEFAULT_PRICING_RULES });
+  }
+
+  if (method === 'GET' && pathname === '/api/articles') {
+    const db = await loadState(env);
+    const tokens = await getDynamicTokensFromKv(env, db);
+    const pillarFilter = Number(url.searchParams.get('pillar') || 0);
+    const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
+    const articles = mergeWithMaster60Articles(db.editorialArticles)
+      .filter((a) => a.status === 'PUBLISHED')
+      .filter((a) => (pillarFilter >= 1 && pillarFilter <= 6 ? a.pillar === pillarFilter : true))
+      .map(({ authorEmail: _ae, ...pub }) => ({
+        ...pub,
+        title: resolveDynamicTokens(pub.title, tokens, false),
+        excerpt: resolveDynamicTokens(pub.excerpt, tokens, false),
+        contentHtml: resolveDynamicTokens(pub.contentHtml, tokens, true),
+        authorEmail: '',
+      }))
+      .filter((a) =>
+        !q
+          ? true
+          : `${a.title} ${a.excerpt} ${a.category} ${a.brandCoverCode || ''}`.toLowerCase().includes(q),
+      );
+    return json({ articles, total: articles.length, dynamicTokens: tokens });
+  }
+
+  if (method === 'PUT' && pathname === '/api/v1/pricing-rules') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const rawRules = (b.pricingRules && typeof b.pricingRules === 'object' ? b.pricingRules : b) as Record<string, unknown>;
+    const current: PricingRulesConfig = { ...DEFAULT_PRICING_RULES, ...(db.pricingRules || {}) };
+    const clampMoney = (val: unknown, fallback: number) => {
+      const n = Number(val);
+      return Number.isFinite(n) && n >= 0 && n <= 100_000_000 ? Math.round(n) : fallback;
+    };
+    const clampPct = (val: unknown, fallback: number) => {
+      const n = Number(val);
+      return Number.isFinite(n) && n >= 0 && n <= 60 ? Math.round(n * 10) / 10 : fallback;
+    };
+    const nextRules: PricingRulesConfig = {
+      boardingFee: clampMoney(rawRules.boardingFee, current.boardingFee),
+      shuttleFee: clampMoney(rawRules.shuttleFee, current.shuttleFee),
+      annualDiscountPct: clampPct(rawRules.annualDiscountPct, current.annualDiscountPct),
+      sibling2Pct: clampPct(rawRules.sibling2Pct ?? rawRules.sibling2DiscountPct, current.sibling2Pct),
+      sibling3Pct: clampPct(rawRules.sibling3Pct ?? rawRules.sibling3DiscountPct, current.sibling3Pct),
+      sibling4Pct: clampPct(rawRules.sibling4Pct ?? rawRules.sibling4DiscountPct, current.sibling4Pct),
+      maxGroupSize: (() => {
+        const g = Number(rawRules.maxGroupSize);
+        return Number.isInteger(g) && g >= 1 && g <= 40 ? g : current.maxGroupSize;
+      })(),
+      updatedAt: new Date().toISOString(),
+      updatedBy: user!.email,
+    };
+    db.pricingRules = nextRules;
+    db.siteConfigOverrides = {
+      ...(db.siteConfigOverrides || {}),
+      annualDiscountPercent: nextRules.annualDiscountPct,
+    };
+    if (Array.isArray(b.courses)) {
+      for (const rawCourse of b.courses) {
+        if (!rawCourse || typeof rawCourse !== 'object') continue;
+        const rc = rawCourse as Record<string, unknown>;
+        const cid = String(rc.id || '').trim();
+        const target = db.courses.find((c) => c.id === cid || c.courseKey === cid);
+        if (!target) continue;
+        const rawPrice = rc.monthlyPrice !== undefined ? rc.monthlyPrice : rc.monthlyFee;
+        if (rawPrice !== undefined) target.monthlyPrice = clampMoney(rawPrice, target.monthlyPrice);
+        if (typeof rc.title === 'string' && rc.title.trim().length >= 3) target.title = rc.title.trim().slice(0, 140);
+        if (rc.maxGroupSize !== undefined) {
+          const g = Number(rc.maxGroupSize);
+          if (Number.isInteger(g) && g >= 1 && g <= 40) target.maxGroupSize = g;
+        }
+        if (typeof rc.unitLabel === 'string' && rc.unitLabel.trim().length >= 1) {
+          target.unitLabel = rc.unitLabel.trim().slice(0, 40);
+        }
+        if (typeof rc.isActive === 'boolean') target.isActive = rc.isActive;
+        target.annualDiscountPercent = nextRules.annualDiscountPct;
+        if (target.boardingAddonPrice !== undefined) target.boardingAddonPrice = nextRules.boardingFee;
+        if (target.shuttleAddonPrice !== undefined) target.shuttleAddonPrice = nextRules.shuttleFee;
+      }
+    }
+    db.dynamicTokensUpdatedAt = new Date().toISOString();
+    await saveState(env, db);
+    return json({
+      ok: true,
+      pricingRules: db.pricingRules,
+      courses: db.courses,
+      dynamicTokens: buildDynamicTokensPayload(db),
+      stateVersion: db.stateVersion,
+    });
+  }
+
+  if (method === 'GET' && pathname === '/api/v1/lesson-preps') {
+    const db = await loadState(env);
+    const isStaff = Boolean(user && ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user.role));
+    const items = isStaff
+      ? (db.lessonPreps || [])
+      : (db.lessonPreps || [])
+          .filter((p) => p.isPublished)
+          .map(({ updatedBy: _ub, r2FileKey: _rk, ...pub }) => pub);
+    return json({ items, total: items.length });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/lesson-preps') {
+    const denied = requireRole(['TEACHER', 'MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const title = String(b.title || '').trim();
+    if (title.length < 3) return json({ error: 'Vui lòng nhập tiêu đề bài soạn.' }, 400);
+    const gradeNum = Number(b.grade);
+    const grade = Number.isInteger(gradeNum) && gradeNum >= 1 && gradeNum <= 12 ? gradeNum : 6;
+    const weekNum = Number(b.weekNumber);
+    const weekNumber = Number.isInteger(weekNum) && weekNum >= 1 && weekNum <= 52 ? weekNum : 1;
+    const nowIso = new Date().toISOString();
+    const item: LessonPrepRecord = {
+      id: `prep-${Date.now().toString(36)}`,
+      title: title.slice(0, 180),
+      grade,
+      level: grade <= 5 ? 'CAP_1' : grade <= 9 ? 'CAP_2' : 'CAP_3',
+      subject: String(b.subject || 'Toán học').trim().slice(0, 60),
+      weekNumber,
+      schoolTag: String(b.schoolTag || 'Chung').trim().slice(0, 80),
+      summary: String(b.summary || '').trim().slice(0, 420),
+      keyTakeaways: Array.isArray(b.keyTakeaways)
+        ? b.keyTakeaways.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 8)
+        : undefined,
+      r2FileKey: typeof b.r2FileKey === 'string' ? b.r2FileKey.trim().slice(0, 220) : undefined,
+      fileUrl: typeof b.fileUrl === 'string' ? sanitizeSafeUrl(b.fileUrl, true) : undefined,
+      isPublished: b.isPublished !== false,
+      updatedAt: nowIso,
+      updatedBy: user!.name || user!.email,
+    };
+    if (!Array.isArray(db.lessonPreps)) db.lessonPreps = [];
+    db.lessonPreps.unshift(item);
+    db.dynamicTokensUpdatedAt = nowIso;
+    await saveState(env, db);
+    return json({ ok: true, item, dynamicTokens: buildDynamicTokensPayload(db) }, 201);
+  }
+
+  const lessonPrepMatch = pathname.match(/^\/api\/v1\/lesson-preps\/([^/]+)$/);
+  if (lessonPrepMatch && (method === 'PATCH' || method === 'DELETE')) {
+    const denied = method === 'DELETE' ? requireRole(['MANAGER']) : requireRole(['TEACHER', 'MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    if (!Array.isArray(db.lessonPreps)) db.lessonPreps = [];
+    const targetId = decodeURIComponent(lessonPrepMatch[1]);
+    if (method === 'DELETE') {
+      const before = db.lessonPreps.length;
+      db.lessonPreps = db.lessonPreps.filter((p) => p.id !== targetId);
+      if (db.lessonPreps.length === before) return json({ error: 'Không tìm thấy bài soạn cần xóa.' }, 404);
+      db.dynamicTokensUpdatedAt = new Date().toISOString();
+      await saveState(env, db);
+      return json({ ok: true, deleted: true, dynamicTokens: buildDynamicTokensPayload(db) });
+    }
+    const item = db.lessonPreps.find((p) => p.id === targetId);
+    if (!item) return json({ error: 'Không tìm thấy bài soạn cần cập nhật.' }, 404);
+    const b = await readJson<Record<string, unknown>>();
+    if (typeof b.title === 'string' && b.title.trim().length >= 3) item.title = b.title.trim().slice(0, 180);
+    if (b.grade !== undefined) {
+      const g = Number(b.grade);
+      if (Number.isInteger(g) && g >= 1 && g <= 12) {
+        item.grade = g;
+        item.level = g <= 5 ? 'CAP_1' : g <= 9 ? 'CAP_2' : 'CAP_3';
+      }
+    }
+    if (b.weekNumber !== undefined) {
+      const w = Number(b.weekNumber);
+      if (Number.isInteger(w) && w >= 1 && w <= 52) item.weekNumber = w;
+    }
+    if (typeof b.subject === 'string') item.subject = b.subject.trim().slice(0, 60);
+    if (typeof b.schoolTag === 'string') item.schoolTag = b.schoolTag.trim().slice(0, 80);
+    if (typeof b.summary === 'string') item.summary = b.summary.trim().slice(0, 420);
+    if (Array.isArray(b.keyTakeaways)) {
+      item.keyTakeaways = b.keyTakeaways.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 8);
+    }
+    if (typeof b.r2FileKey === 'string') item.r2FileKey = b.r2FileKey.trim().slice(0, 220);
+    if (typeof b.fileUrl === 'string') item.fileUrl = sanitizeSafeUrl(b.fileUrl, true);
+    if (typeof b.isPublished === 'boolean') item.isPublished = b.isPublished;
+    item.updatedAt = new Date().toISOString();
+    item.updatedBy = user!.name || user!.email;
+    db.dynamicTokensUpdatedAt = item.updatedAt;
+    await saveState(env, db);
+    return json({ ok: true, item, dynamicTokens: buildDynamicTokensPayload(db) });
+  }
+
+  const prepDownloadMatch = pathname.match(/^\/api\/v1\/library\/lesson-preps\/([^/]+)\/download$/);
+  if (method === 'GET' && prepDownloadMatch) {
+    const denied = requireRole();
+    if (denied) return denied;
+    const db = await loadState(env);
+    const item = (db.lessonPreps || []).find((p) => p.id === decodeURIComponent(prepDownloadMatch[1]));
+    if (!item) return json({ error: 'Không tìm thấy bài soạn học tập.' }, 404);
+    const r2 = env.MEDIA_BUCKET || env.R2_MEDIA;
+    if (r2 && item.r2FileKey) {
+      const obj = await r2.get(item.r2FileKey);
+      if (obj) {
+        return new Response(obj.body, {
+          status: 200,
+          headers: {
+            'Content-Type': obj.httpMetadata?.contentType || 'application/octet-stream',
+            'Content-Disposition': `attachment; filename="${slugifyVietnamese(item.title).slice(0, 60) || item.id}"`,
+            ...SECURITY_HEADERS,
+          },
+        });
+      }
+    }
+    const safeName = `${slugifyVietnamese(item.title).slice(0, 60) || item.id}.txt`;
+    const sheet = [
+      'TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ — KHO BÀI SOẠN RIÊNG (PROTECTED)',
+      'CS1: 35 Lý Thường Kiệt, P. Long Xuyên, An Giang · CS2: 80B Lê Lợi, P. Long Xuyên, An Giang',
+      'Hotline/Zalo: 0383.88.45.75 (Cô Mẫn)',
+      '====================================================================',
+      `Tài liệu: ${item.title}`,
+      `Môn: ${item.subject} · Khối ${item.grade} · Trường: ${item.schoolTag}`,
+      `Tuần học: Tuần ${item.weekNumber}`,
+      `Người tải: ${user!.name} (${user!.role})`,
+      '--------------------------------------------------------------------',
+      'NỘI DUNG TÓM TẮT & HƯỚNG DẪN TỰ HỌC / TRẢ BÀI:',
+      item.summary,
+      ...(item.keyTakeaways && item.keyTakeaways.length > 0
+        ? ['', 'KIẾN THỨC TRỌNG TÂM:', ...item.keyTakeaways.map((k, idx) => `${idx + 1}. ${k}`)]
+        : []),
+      '',
+      'BƯỚC 1: Ôn lý thuyết trọng tâm 15 phút theo khung sơ đồ kiến thức.',
+      'BƯỚC 2: Hoàn thành tối thiểu 03 bài tập tự luyện trước giờ Trả bài tại Trung tâm.',
+      'BƯỚC 3: Ghi chú lại các câu hỏi chưa rõ để Giáo viên Quản nhiệm kèm riêng 1-1.',
+      item.fileUrl ? `\nTệp đính kèm gốc: ${item.fileUrl}` : '',
+    ].join('\n');
+    return new Response(sheet, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${safeName}"`,
+        ...SECURITY_HEADERS,
+      },
+    });
+  }
+
+  const examDownloadMatch = pathname.match(/^\/api\/v1\/library\/exams\/([^/]+)\/download$/);
+  if (method === 'GET' && examDownloadMatch) {
+    const denied = requireRole();
+    if (denied) return denied;
+    const db = await loadState(env);
+    const exam = (db.exams || []).find((ex) => ex.id === decodeURIComponent(examDownloadMatch[1]));
+    if (!exam) return json({ error: 'Không tìm thấy đề thi trong thư viện.' }, 404);
+    const safeName = `${slugifyVietnamese(exam.title).slice(0, 60) || exam.id}.txt`;
+    const lines = [
+      'TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ — THƯ VIỆN ĐỀ THI CHUẨN GDPT 2018',
+      `Đề thi: ${exam.title}`,
+      `Môn: ${exam.subject} · Khối ${exam.grade} · Thời gian: ${exam.durationMinutes} phút`,
+      `Người tải: ${user!.name} (${user!.role})`,
+      '====================================================================',
+      '',
+      ...(exam.questions || []).flatMap((q, idx) => [
+        `Câu ${idx + 1}: ${q.prompt}`,
+        ...(q.options || []).map((opt, oi) => `   ${String.fromCharCode(65 + oi)}. ${opt}`),
+        `   => Đáp án đúng: ${String.fromCharCode(65 + (q.correctIndex ?? 0))}${q.explanation ? ` (${q.explanation})` : ''}`,
+        '',
+      ]),
+    ];
+    return new Response(lines.join('\n'), {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${safeName}"`,
+        ...SECURITY_HEADERS,
+      },
+    });
   }
 
   if (method === 'POST' && pathname === '/api/v1/system/hydrate-from-cloud') {

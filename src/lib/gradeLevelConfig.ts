@@ -306,6 +306,10 @@ export function applyVisibilityToCourse(
   course: CoursePackage,
   vis?: EducationLevelVisibilityConfig | null,
 ): CoursePackage | null {
+  if (course.isActive === false) return null;
+  if (course.category === 'STEM_DOC_BAN') {
+    return course;
+  }
   if (!isLevelPublished(course.level, vis)) return null;
   const activeGrades = getPublishedGradesForLevel(course.level, vis);
   const fullGrades = LEVEL_GRADES_MAP[course.level];

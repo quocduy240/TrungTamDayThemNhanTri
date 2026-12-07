@@ -14,6 +14,7 @@ import type {
   CommunityPost,
   CoursePackage,
   DailyStudyChecklistItem,
+  DynamicTokensPayload,
   EditorialArticle,
   EducationLevelVisibilityConfig,
   ExamArchiveItem,
@@ -25,12 +26,14 @@ import type {
   HomeworkAssignment,
   InterventionAlertRecord,
   InterventionAlertStatus,
+  LessonPrepRecord,
   MakeupClassRequest,
   MakeupRequestStatus,
   MediaUploadResult,
   NationalExam,
   NotificationSystemConfig,
   PendingGradebookUploadRecord,
+  PricingRulesConfig,
   PrintTemplate,
   ProgressReport,
   PromoBanner,
@@ -403,8 +406,12 @@ export interface BootstrapPayload {
     activeStudents: number;
     teachersCount: number;
     examsCount: number;
+    lessonPrepsCount?: number;
     campusesCount: number;
   };
+  dynamicTokens?: DynamicTokensPayload;
+  pricingRules?: PricingRulesConfig;
+  lessonPreps?: LessonPrepRecord[];
   security: {
     adminPasscodeConfigured: boolean;
   };
@@ -479,6 +486,10 @@ export interface WorkspacePayload {
   schoolScoreAuditLogs?: SchoolScoreAuditLog[];
   interventionAlerts?: InterventionAlertRecord[];
   pendingGradebookUploads?: PendingGradebookUploadRecord[];
+  courses?: CoursePackage[];
+  pricingRules?: PricingRulesConfig;
+  dynamicTokens?: DynamicTokensPayload;
+  lessonPreps?: LessonPrepRecord[];
   stateVersion?: number;
 }
 
@@ -1446,6 +1457,108 @@ export async function updateInterventionAlertStatus(
     body: JSON.stringify(patch),
   });
 }
+
+// ============================================================
+// MASTER CMS: DYNAMIC PRICING RULES, KV TOKENS & LESSON PREPS
+// ============================================================
+
+export async function fetchDynamicTokens(): Promise<{
+  tokens: DynamicTokensPayload;
+  pricingRules: PricingRulesConfig;
+}> {
+  return apiRequest('/api/v1/dynamic-tokens');
+}
+
+export async function savePricingRulesAndCourses(payload: {
+  pricingRules: Partial<PricingRulesConfig>;
+  courses?: Array<{
+    id: string;
+    monthlyPrice?: number;
+    title?: string;
+    maxGroupSize?: number;
+    unitLabel?: string;
+    isActive?: boolean;
+  }>;
+}): Promise<{
+  ok: boolean;
+  pricingRules: PricingRulesConfig;
+  courses: CoursePackage[];
+  dynamicTokens: DynamicTokensPayload;
+  stateVersion?: number;
+}> {
+  return apiRequest('/api/v1/pricing-rules', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createLessonPrep(payload: {
+  title: string;
+  grade: number;
+  subject: string;
+  schoolTag: string;
+  weekNumber?: number;
+  summary: string;
+  keyTakeaways?: string[];
+  isPublished?: boolean;
+  r2FileKey?: string;
+  fileUrl?: string;
+}): Promise<{ ok: boolean; item: LessonPrepRecord; dynamicTokens: DynamicTokensPayload }> {
+  return apiRequest('/api/v1/lesson-preps', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateLessonPrep(
+  id: string,
+  patch: Partial<LessonPrepRecord>,
+): Promise<{ ok: boolean; item: LessonPrepRecord; dynamicTokens: DynamicTokensPayload }> {
+  return apiRequest(`/api/v1/lesson-preps/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteLessonPrep(
+  id: string,
+): Promise<{ ok: boolean; deleted: boolean; dynamicTokens: DynamicTokensPayload }> {
+  return apiRequest(`/api/v1/lesson-preps/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function downloadProtectedLibraryItem(
+  kind: 'lesson-preps' | 'exams',
+  id: string,
+  fallbackFileName: string,
+): Promise<void> {
+  const headers: Record<string, string> = {};
+  if (memoryAuthToken) {
+    headers.Authorization = `Bearer ${memoryAuthToken}`;
+  }
+  const res = await fetch(`/api/v1/library/${kind}/${encodeURIComponent(id)}/download`, { headers });
+  if (res.status === 401) {
+    notifySessionExpired('Vui lòng đăng nhập tài khoản Học viên/Phụ huynh để tải tài liệu chi tiết.');
+    throw new SessionExpiredError('Vui lòng đăng nhập tài khoản Học viên/Phụ huynh để tải tài liệu chi tiết.');
+  }
+  if (!res.ok) {
+    throw new Error('Không thể tải tài liệu học tập lúc này.');
+  }
+  const blob = await res.blob();
+  const disp = res.headers.get('content-disposition') || '';
+  const match = disp.match(/filename="?([^"]+)"?/i);
+  const fileName = match?.[1] || fallbackFileName;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 
 
 

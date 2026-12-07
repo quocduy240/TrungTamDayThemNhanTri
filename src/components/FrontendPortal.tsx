@@ -102,6 +102,7 @@ import { ResultsAndAiReportPreview } from './ResultsAndAiReportPreview';
 import {
   ParentTodayStatusDashboard,
   StudentDailyChecklistCard,
+  StudentDigitalPortfolioCard,
   TeacherQuickGroupReviewPanel,
 } from './RolePortalWidgets';
 import { SchoolGradebookAppView } from './SchoolGradebookAppView';
@@ -127,6 +128,8 @@ import { SoanTraBaiShowcase } from './SoanTraBaiShowcase';
 import { OnboardingStepsInfographic } from './OnboardingStepsInfographic';
 import { CoursePackagesShowcase } from './CoursePackagesShowcase';
 import { FacultyDirectoryShowcase } from './FacultyDirectoryShowcase';
+import { PublicLibraryPreviewSection } from './PublicLibraryPreviewSection';
+import { DEFAULT_PRICING_RULES } from '../lib/dynamicTokensEngine';
 import {
   ClassroomPortalFeatureShowcase,
   ParentPortalFeatureShowcase,
@@ -364,8 +367,10 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState('');
 
-  // Quick tuition estimator
+  // Quick tuition estimator (3 Cấp Văn hóa + 4 Khóa Công nghệ STEM Độc bản)
   const [calcLevel, setCalcLevel] = useState<'CAP_1' | 'CAP_2' | 'CAP_3'>('CAP_2');
+  const [calcMode, setCalcMode] = useState<'CAP_1' | 'CAP_2' | 'CAP_3' | 'STEM'>('CAP_2');
+  const [calcStemIds, setCalcStemIds] = useState<string[]>(['software_coding']);
   const [calcSubjectsCount, setCalcSubjectsCount] = useState(3);
   const [calcBoarding, setCalcBoarding] = useState(true);
   const [calcShuttle, setCalcShuttle] = useState(false);
@@ -478,9 +483,50 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
     });
   }, [liveTimetable, filterClass, filterPeriod]);
 
+  const livePricingRules = useMemo(
+    () => workspace?.pricingRules || bootstrap.pricingRules || DEFAULT_PRICING_RULES,
+    [workspace?.pricingRules, bootstrap.pricingRules],
+  );
+  const liveDynamicTokens = useMemo(
+    () => workspace?.dynamicTokens || bootstrap.dynamicTokens,
+    [workspace?.dynamicTokens, bootstrap.dynamicTokens],
+  );
+  const liveLessonPreps = useMemo(
+    () => workspace?.lessonPreps || bootstrap.lessonPreps || [],
+    [workspace?.lessonPreps, bootstrap.lessonPreps],
+  );
+  const stemCoursesList = useMemo(
+    () => visibleCourses.filter((c) => c.category === 'STEM_DOC_BAN'),
+    [visibleCourses],
+  );
+
   const estimatedFee = useMemo(() => {
+    const annualPct =
+      livePricingRules.annualDiscountPct ?? siteConfig.annualDiscountPercent ?? 10;
+
+    if (calcMode === 'STEM') {
+      const picked = stemCoursesList.filter((c) => calcStemIds.includes(c.id));
+      const activeList = picked.length > 0 ? picked : stemCoursesList.slice(0, 1);
+      const monthlyBase = activeList.reduce((acc, c) => acc + c.monthlyPrice, 0);
+      const breakdown = calculateTuitionBreakdown({
+        baseMonthly: monthlyBase,
+        boardingMonthly: 0,
+        shuttleMonthly: 0,
+        billingCycle: calcAnnual ? 'ANNUAL_12M' : 'MONTHLY',
+        siblingDiscountPercent: calcSiblingPct,
+        annualDiscountPercent: annualPct,
+      });
+      return {
+        monthlyBase,
+        monthlyBoarding: 0,
+        monthlyShuttle: 0,
+        ...breakdown,
+      };
+    }
+
+    const vanHoaList = visibleCourses.filter((c) => c.category !== 'STEM_DOC_BAN');
     const course =
-      visibleCourses.find((c) => c.level === calcLevel) || visibleCourses[0] || courses[0];
+      vanHoaList.find((c) => c.level === calcLevel) || vanHoaList[0] || courses[0];
     if (!course) {
       return {
         monthlyBase: 0,
@@ -504,11 +550,10 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
       course.billingModel === 'PER_SUBJECT'
         ? course.monthlyPrice * calcSubjectsCount
         : course.monthlyPrice;
-    const monthlyBoarding =
-      calcLevel !== 'CAP_3' && calcBoarding && course.boardingAddonPrice ? course.boardingAddonPrice : 0;
-    const monthlyShuttle =
-      calcLevel !== 'CAP_3' && calcShuttle && course.shuttleAddonPrice ? course.shuttleAddonPrice : 0;
-    const annualPct = siteConfig.annualDiscountPercent ?? course.annualDiscountPercent ?? 10;
+    const boardingUnit = livePricingRules.boardingFee ?? course.boardingAddonPrice ?? 0;
+    const shuttleUnit = livePricingRules.shuttleFee ?? course.shuttleAddonPrice ?? 0;
+    const monthlyBoarding = calcLevel !== 'CAP_3' && calcBoarding ? boardingUnit : 0;
+    const monthlyShuttle = calcLevel !== 'CAP_3' && calcShuttle ? shuttleUnit : 0;
     const breakdown = calculateTuitionBreakdown({
       baseMonthly: monthlyBase,
       boardingMonthly: monthlyBoarding,
@@ -525,6 +570,11 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
     };
   }, [
     courses,
+    visibleCourses,
+    stemCoursesList,
+    livePricingRules,
+    calcMode,
+    calcStemIds,
     calcLevel,
     calcSubjectsCount,
     calcBoarding,
@@ -679,31 +729,36 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   function handleCopyEstimateForZalo() {
     const activeGrades = getPublishedGradesForLevel(calcLevel, activeLevelVis);
     const rangeLabel = formatGradesShortRange(activeGrades);
+    const pickedStemTitles = stemCoursesList
+      .filter((c) => calcStemIds.includes(c.id))
+      .map((c) => c.title);
     const levelLabel =
-      calcLevel === 'CAP_1'
-        ? `Cấp 1 (Tiểu học Lớp ${rangeLabel})`
-        : calcLevel === 'CAP_2'
-          ? `Cấp 2 (THCS Trọn gói Lớp ${rangeLabel})`
-          : `Cấp 3 (THPT Lớp ${rangeLabel} · ${calcSubjectsCount} môn)`;
+      calcMode === 'STEM'
+        ? `Công nghệ STEM Độc bản (${pickedStemTitles.join(' + ') || 'Lập trình Phần mềm'})`
+        : calcLevel === 'CAP_1'
+          ? `Cấp 1 (Tiểu học Lớp ${rangeLabel})`
+          : calcLevel === 'CAP_2'
+            ? `Cấp 2 (THCS Trọn gói Lớp ${rangeLabel})`
+            : `Cấp 3 (THPT Lớp ${rangeLabel} · ${calcSubjectsCount} môn)`;
     const addons = [
-      calcLevel !== 'CAP_3' && calcBoarding ? 'Bán trú cơm nước' : null,
-      calcLevel !== 'CAP_3' && calcShuttle ? 'Đưa rước tận nơi' : null,
+      calcMode !== 'STEM' && calcLevel !== 'CAP_3' && calcBoarding ? 'Bán trú cơm nước' : null,
+      calcMode !== 'STEM' && calcLevel !== 'CAP_3' && calcShuttle ? 'Đưa rước tận nơi' : null,
       calcSiblingPct > 0 ? `Ưu đãi gia đình nhiều con (-${calcSiblingPct}% học phí chính)` : null,
       calcAnnual
-        ? `Đóng nguyên năm 12 tháng (-${siteConfig.annualDiscountPercent}% trên học phí chính)`
+        ? `Đóng nguyên năm 12 tháng (-${livePricingRules.annualDiscountPct}% trên học phí chính)`
         : 'Đóng theo tháng',
     ]
       .filter(Boolean)
       .join(' · ');
     const summaryText = [
       `[DỰ TOÁN HỌC PHÍ — ${siteConfig.shortName.toUpperCase()}]`,
-      `• Cấp học: ${levelLabel}`,
+      `• Chương trình: ${levelLabel}`,
       `• Tùy chọn: ${addons}`,
       `• Học phí quy đổi/tháng: ${formatVnd(estimatedFee.monthlyEquivalent)}/tháng`,
       calcAnnual
         ? `• Tổng đóng nguyên năm 12 tháng: ${formatVnd(estimatedFee.totalAmount)} (Tiết kiệm ${formatVnd(estimatedFee.discountAmount)})`
         : null,
-      `Nhờ Trung tâm Nhân Trí (${siteConfig.hotlineZalo || '0383 884 575 (Cô Mẫn)'}) tư vấn lịch học phù hợp cho bé giúp gia đình ạ!`,
+      `Nhờ Trung tâm Nhân Trí (${siteConfig.hotlineZalo || '0383.88.45.75 (Cô Mẫn)'}) tư vấn lịch học phù hợp cho bé giúp gia đình ạ!`,
     ]
       .filter(Boolean)
       .join('\n');
@@ -908,7 +963,35 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
     <section id="hoat-dong-nhantri" className="bg-white border-t border-slate-200 py-10 sm:py-14">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-10 sm:space-y-12">
         <FrontendBannerSlot banners={promoBanners} placement="MID_PAGE" mode={frontendMode} />
-        <FrontendEditorialFeed articles={editorialArticles} />
+        <FrontendEditorialFeed
+          articles={editorialArticles}
+          dynamicTokens={liveDynamicTokens}
+          onJumpToTarget={(courseId, linkedModule) => {
+            if (linkedModule === 'library' || linkedModule === 'exams') {
+              document.getElementById('thu-vien-de')?.scrollIntoView({ behavior: 'smooth' });
+              return;
+            }
+            if (courseId && stemCoursesList.some((c) => c.id === courseId)) {
+              setCalcMode('STEM');
+              setCalcStemIds([courseId]);
+              setShowTrialLeadForm(true);
+              document.getElementById('tu-van')?.scrollIntoView({ behavior: 'smooth' });
+              return;
+            }
+            if (courseId === 'cap1') {
+              setCalcLevel('CAP_1');
+              setCalcMode('CAP_1');
+            } else if (courseId === 'cap2') {
+              setCalcLevel('CAP_2');
+              setCalcMode('CAP_2');
+            } else if (courseId === 'cap3') {
+              setCalcLevel('CAP_3');
+              setCalcMode('CAP_3');
+            }
+            setShowTrialLeadForm(true);
+            document.getElementById('tu-van')?.scrollIntoView({ behavior: 'smooth' });
+          }}
+        />
         <SocialActivityLibrary channels={socialChannels} posts={socialPosts} />
       </div>
     </section>
@@ -1476,7 +1559,23 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                       checklists={workspace.studyChecklists || []}
                       attendance={workspace.attendance || []}
                       pedagogicalNotes={workspace.pedagogicalNotes || []}
+                      lessonPreps={liveLessonPreps}
+                      exams={liveExams}
+                      onStartExam={(exam) => {
+                        setActiveAssignmentId(null);
+                        setActiveExam(exam);
+                        setExamAnswers({});
+                        setExamResult(null);
+                        document
+                          .getElementById('luyen-de-gdpt')
+                          ?.scrollIntoView({ behavior: 'smooth' });
+                      }}
                       onRefresh={onRefreshWorkspace}
+                    />
+                    <StudentDigitalPortfolioCard
+                      student={workspace.students[0]}
+                      attendance={workspace.attendance || []}
+                      pedagogicalNotes={workspace.pedagogicalNotes || []}
                     />
                     <SchoolGradebookAppView
                       student={workspace.students[0]}
@@ -3054,9 +3153,11 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
               stats={{
                 levelsCount: publishedLevels.length || 3,
                 levelsHeadline: getPublishedLevelsHeadline(activeLevelVis),
+                stemCoursesCount: stemCoursesList.length || 4,
                 teachersCount: bootstrap.stats.teachersCount,
                 studentsCount: bootstrap.stats.activeStudents,
                 examsCount: bootstrap.stats.examsCount,
+                lessonPrepsCount: liveLessonPreps.length || bootstrap.stats.lessonPrepsCount || 10,
               }}
               onAction={(target) => {
                 if (target === 'TRIAL_REGISTER') {
@@ -3078,7 +3179,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             />
           </div>
 
-          {/* Step 2: 3 Standardized Course Packages (Tiểu học · THCS · THPT) */}
+          {/* Step 2: 3 Standardized Course Packages (Tiểu học · THCS · THPT) + 4 STEM Độc bản */}
           <section id="khoa-hoc" className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16 space-y-12 sm:space-y-14">
             <div id="danh-sach-khoa-hoc">
               <CoursePackagesShowcase
@@ -3090,7 +3191,13 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                 isEditingActive={isEditingActive}
                 onQuickSaveCourse={onQuickSaveCourse}
                 onOpenCourseModal={(course) => {
-                  setCalcLevel(course.level);
+                  if (course.category === 'STEM_DOC_BAN') {
+                    setCalcMode('STEM');
+                    setCalcStemIds([course.id]);
+                  } else {
+                    setCalcLevel(course.level);
+                    setCalcMode(course.level);
+                  }
                   setShowTrialLeadForm(true);
                   document.getElementById('tu-van')?.scrollIntoView({ behavior: 'smooth' });
                 }}
@@ -3130,26 +3237,21 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                 <div className="space-y-4 bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6">
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-2">
-                      Chọn cấp học (Đầy đủ 3 Cấp: Tiểu học · THCS · THPT)
+                      Chọn chương trình học (3 Cấp Văn hóa · 4 Khóa Công nghệ STEM Độc bản)
                     </label>
-                    <div
-                      className={`grid gap-2 ${
-                        publishedLevels.length === 1
-                          ? 'grid-cols-1'
-                          : publishedLevels.length === 2
-                            ? 'grid-cols-2'
-                            : 'grid-cols-3'
-                      }`}
-                    >
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {EDUCATION_LEVELS.filter((lv) => publishedLevels.includes(lv.code)).map((lv) => {
                         const activeGrades = getPublishedGradesForLevel(lv.code, activeLevelVis);
                         return (
                           <button
                             key={lv.code}
                             type="button"
-                            onClick={() => setCalcLevel(lv.code as EducationLevel)}
+                            onClick={() => {
+                              setCalcLevel(lv.code as EducationLevel);
+                              setCalcMode(lv.code as EducationLevel);
+                            }}
                             className={`py-2.5 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                              calcLevel === lv.code
+                              calcMode === lv.code
                                 ? 'bg-blue-700 text-white'
                                 : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                             }`}
@@ -3158,10 +3260,68 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                           </button>
                         );
                       })}
+                      {stemCoursesList.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setCalcMode('STEM')}
+                          className={`py-2.5 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                            calcMode === 'STEM'
+                              ? 'bg-amber-400 text-slate-950'
+                              : 'bg-slate-800 text-amber-300 hover:bg-slate-700 border border-amber-400/30'
+                          }`}
+                        >
+                          Công nghệ Độc bản ({stemCoursesList.length})
+                        </button>
+                      )}
                     </div>
                   </div>
 
-                  {calcLevel === 'CAP_3' && (
+                  {calcMode === 'STEM' && (
+                    <div className="space-y-2 pt-1">
+                      <p className="text-xs font-medium text-amber-300">
+                        Chọn 1 hoặc nhiều khóa Công nghệ STEM Độc bản (nhóm nhỏ 6–7 HS):
+                      </p>
+                      <div className="grid sm:grid-cols-2 gap-2">
+                        {stemCoursesList.map((sc) => {
+                          const checked = calcStemIds.includes(sc.id);
+                          return (
+                            <label
+                              key={sc.id}
+                              className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
+                                checked
+                                  ? 'bg-blue-900/40 border-blue-500 text-white'
+                                  : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setCalcStemIds((prev) => Array.from(new Set([...prev, sc.id])));
+                                  } else {
+                                    setCalcStemIds((prev) => {
+                                      const next = prev.filter((id) => id !== sc.id);
+                                      return next.length > 0 ? next : [sc.id];
+                                    });
+                                  }
+                                }}
+                                className="mt-0.5 rounded accent-amber-400"
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span className="font-bold block leading-snug">{sc.title}</span>
+                                <span className="font-mono-num text-amber-300">
+                                  {formatVnd(sc.monthlyPrice)} {sc.unitLabel || '/ tháng'}
+                                </span>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {calcMode === 'CAP_3' && (
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-2">
                         Số môn đăng ký: <span className="font-mono-num text-white">{calcSubjectsCount} môn</span>
@@ -3177,7 +3337,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                     </div>
                   )}
 
-                  {calcLevel !== 'CAP_3' && (
+                  {calcMode !== 'CAP_3' && calcMode !== 'STEM' && (
                     <div className="grid sm:grid-cols-2 gap-3 pt-1">
                       <label className="flex items-center gap-2.5 text-sm text-slate-200 cursor-pointer">
                         <input
@@ -3186,7 +3346,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                           onChange={(e) => setCalcBoarding(e.target.checked)}
                           className="rounded accent-blue-500"
                         />
-                        <span>Bán trú cơm nước</span>
+                        <span>Bán trú cơm nước (+{formatVnd(livePricingRules.boardingFee)})</span>
                       </label>
                       <label className="flex items-center gap-2.5 text-sm text-slate-200 cursor-pointer">
                         <input
@@ -3195,7 +3355,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                           onChange={(e) => setCalcShuttle(e.target.checked)}
                           className="rounded accent-blue-500"
                         />
-                        <span>Đưa rước học sinh</span>
+                        <span>Đưa rước học sinh (+{formatVnd(livePricingRules.shuttleFee)})</span>
                       </label>
                     </div>
                   )}
@@ -3209,16 +3369,21 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                         className="rounded accent-amber-400"
                       />
                       <span>
-                        Đóng trước nguyên năm 12 tháng (Ưu đãi -{siteConfig.annualDiscountPercent}% trên học phí chính)
+                        Đóng trước nguyên năm 12 tháng (Ưu đãi -{livePricingRules.annualDiscountPct}% trên học phí chính)
                       </span>
                     </label>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
                       <span>Gia đình gửi nhiều con (cộng dồn % trên học phí chính):</span>
                       <div className="inline-flex items-center gap-1">
-                        {[0, 5, 10, 15].map((pct) => (
+                        {[
+                          0,
+                          livePricingRules.sibling2Pct,
+                          livePricingRules.sibling3Pct,
+                          livePricingRules.sibling4Pct,
+                        ].map((pct, idx) => (
                           <button
-                            key={pct}
+                            key={`${pct}-${idx}`}
                             type="button"
                             onClick={() => setCalcSiblingPct(pct)}
                             className={`px-2 py-1 rounded font-mono-num font-semibold cursor-pointer ${
@@ -3227,7 +3392,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                                 : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                             }`}
                           >
-                            {pct === 0 ? '1 con' : `-${pct}%`}
+                            {idx === 0 ? '1 con' : `-${pct}%`}
                           </button>
                         ))}
                       </div>
@@ -3369,19 +3534,42 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                             try {
                               const lvMeta = EDUCATION_LEVELS.find((l) => l.code === calcLevel);
                               const siblingCount =
-                                calcSiblingPct === 0 ? 1 : calcSiblingPct === 5 ? 2 : 3;
+                                calcSiblingPct === 0
+                                  ? 1
+                                  : calcSiblingPct <= livePricingRules.sibling2Pct
+                                    ? 2
+                                    : 3;
+                              const pickedStemTitles = stemCoursesList
+                                .filter((c) => calcStemIds.includes(c.id))
+                                .map((c) => c.title);
                               const res = await submitTrialLead({
                                 source: 'ESTIMATOR_30S',
                                 parentOrStudentName: trialLeadForm.parentOrStudentName.trim(),
                                 phone: trialLeadForm.phone.trim(),
                                 school: trialLeadForm.school,
-                                level: calcLevel,
-                                levelLabel: lvMeta
-                                  ? `${lvMeta.shortLabel} (${lvMeta.defaultGradesRange})`
-                                  : calcLevel,
-                                subjectCount: calcLevel === 'CAP_3' ? calcSubjectsCount : undefined,
-                                hasBoarding: calcLevel !== 'CAP_3' ? calcBoarding : false,
-                                hasShuttle: calcLevel !== 'CAP_3' ? calcShuttle : false,
+                                level: calcMode === 'STEM' ? 'CAP_2' : calcLevel,
+                                levelLabel:
+                                  calcMode === 'STEM'
+                                    ? `Công nghệ STEM (${pickedStemTitles.join(' + ') || 'Lập trình'})`
+                                    : lvMeta
+                                      ? `${lvMeta.shortLabel} (${lvMeta.defaultGradesRange})`
+                                      : calcLevel,
+                                subjectCount:
+                                  calcMode === 'CAP_3'
+                                    ? calcSubjectsCount
+                                    : calcMode === 'STEM'
+                                      ? pickedStemTitles.length
+                                      : undefined,
+                                selectedSubjects:
+                                  calcMode === 'STEM' ? pickedStemTitles : undefined,
+                                hasBoarding:
+                                  calcMode !== 'CAP_3' && calcMode !== 'STEM'
+                                    ? calcBoarding
+                                    : false,
+                                hasShuttle:
+                                  calcMode !== 'CAP_3' && calcMode !== 'STEM'
+                                    ? calcShuttle
+                                    : false,
                                 annualPrepaid: calcAnnual,
                                 siblingCount,
                                 estimatedMonthlyFee: estimatedFee.monthlyEquivalent,
@@ -3486,9 +3674,10 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
 
                   <div className="flex flex-wrap gap-2">
                     {[
+                      'Học phí các khóa Công nghệ STEM Lập trình & Robotics bao nhiêu?',
+                      'Tiểu học theo Thông tư 29 Nhân Trí dạy những kỹ năng gì?',
                       'Gói lớp 7 trọn gói có bán trú cơm nước bao nhiêu?',
                       'Con bị trùng tiết Thể dục sáng thứ 4 thì học bù thế nào?',
-                      'Lớp 11 đăng ký Toán và Lý đóng nguyên năm có giảm không?',
                     ].map((q) => (
                       <button
                         key={q}
@@ -3575,7 +3764,24 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             }}
           />
 
-          {/* Step 7: News & Activity Gallery */}
+          {/* Step 7: Public Preview + Protected Full Access Exam & Lesson Prep Library */}
+          <PublicLibraryPreviewSection
+            exams={liveExams}
+            lessonPreps={liveLessonPreps}
+            currentUser={currentUser}
+            seasonTheme={seasonTheme}
+            onRequireLogin={onOpenRoleModal}
+            onStartExam={(exam) => {
+              setActiveExam(exam);
+              setExamAnswers({});
+              setExamResult(null);
+              setActiveAssignmentId(null);
+              onChangeFrontendMode('TEACHER_STUDENT');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+
+          {/* Step 8: 60-Article Ecosystem & Activity Gallery */}
           {fanpageFeedSection}
         </main>
       )}

@@ -71,6 +71,8 @@ interface SocialNotificationCmsProps {
   notificationConfig?: NotificationSystemConfig;
   dispatchLogs: ReminderDispatchLog[];
   timetable: TimetableSlot[];
+  dynamicTokens?: import('../types').DynamicTokensPayload;
+  courses?: import('../types').CoursePackage[];
   onRefresh: () => Promise<void>;
 }
 
@@ -93,6 +95,8 @@ export const SocialNotificationCms: React.FC<SocialNotificationCmsProps> = ({
   notificationConfig,
   dispatchLogs,
   timetable,
+  dynamicTokens,
+  courses = [],
   onRefresh,
 }) => {
   const isAdmin = user.role === 'SUPER_ADMIN' || user.role === 'ADMIN';
@@ -539,6 +543,8 @@ export const SocialNotificationCms: React.FC<SocialNotificationCmsProps> = ({
           user={user}
           articles={editorialArticles}
           reusableBlocks={reusableBlocks}
+          dynamicTokens={dynamicTokens}
+          courses={courses}
           onRefresh={onRefresh}
         />
       ) : subTab === 'BANNERS' ? (
