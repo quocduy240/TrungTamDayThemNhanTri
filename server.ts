@@ -75,12 +75,17 @@ import {
   DEFAULT_ACADEMIC_YEAR,
   ensureInitialSchoolScoresForStudent,
   importExcelGradebookSheetsInState,
+  buildAdminScoresGridResponse,
+  buildStudentCircular22GradebookResponse,
+  previewExcelGradebookSheets,
   reconcileSchoolReportInState,
   resolveSchoolScoreConflictInState,
   updateInterventionAlertInState,
   upsertManualSchoolScoreInState,
+  verifyPendingSchoolScoreInState,
   type ParsedExcelSheetInput,
 } from './src/lib/schoolGradebookEngine.ts';
+import { toAppSubjectCode } from './src/utils/gradeCalculator.ts';
 import { extractSchoolReportWithGeminiVision } from './server/schoolReportVision.ts';
 import {
   annotateSchoolScheduleConflicts,
@@ -11054,6 +11059,361 @@ app.patch('/api/v1/scores/interventions/:id', requireAuth(['TEACHER', 'MANAGER']
   }
   saveDb(db);
   res.json(result);
+});
+
+// ============================================================
+// CIRCULAR 22/2021 UPGRADE ROUTES (GRID, STUDENT VIEW, ENTRY, VERIFY, 2-STEP EXCEL, OCR PARSE)
+// ============================================================
+
+app.get('/api/admin/scores/grid', requireAuth(['TEACHER', 'MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const payload = buildAdminScoresGridResponse(db, {
+    schoolYear: typeof req.query.school_year === 'string' ? req.query.school_year : undefined,
+    centerClass: typeof req.query.center_class === 'string' ? req.query.center_class : undefined,
+    semester: typeof req.query.semester === 'string' ? req.query.semester : undefined,
+    subjectCode: typeof req.query.subject_code === 'string' ? req.query.subject_code : undefined,
+  });
+  res.json(payload);
+});
+
+app.post('/api/admin/scores/grid-save', requireAuth(['TEACHER', 'MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const body = (req.body || {}) as {
+    entries?: Array<{
+      studentId: string;
+      academicYear?: string;
+      schoolYear?: string;
+      semester: 'HK1' | 'HK2' | 1 | 2;
+      subjectCode: string;
+      dgtx?: Array<string | number | null>;
+      gkVal?: string | number | null;
+      ckVal?: string | number | null;
+      teacherNote?: string;
+    }>;
+  };
+  const entries = Array.isArray(body.entries) ? body.entries.slice(0, 200) : [];
+  if (entries.length === 0) {
+    res.status(400).json({ error: 'Chưa có dòng điểm nào để lưu.' });
+    return;
+  }
+  const savedRecords = [];
+  const interventionsCreated = [];
+  for (const item of entries) {
+    const appCode = toAppSubjectCode(String(item.subjectCode || ''));
+    if (!appCode) continue;
+    const sem = String(item.semester || 'HK1').toUpperCase() === 'HK2' || Number(item.semester) === 2 ? 'HK2' : 'HK1';
+    const out = upsertManualSchoolScoreInState(db, {
+      studentId: String(item.studentId || ''),
+      academicYear: item.academicYear || item.schoolYear,
+      semester: sem,
+      subjectCode: appCode,
+      dgtx: Array.isArray(item.dgtx) ? item.dgtx : [],
+      gkVal: item.gkVal ?? null,
+      ckVal: item.ckVal ?? null,
+      teacherNote: item.teacherNote,
+      sourcePriority: 'TEACHER_MANUAL',
+      verificationStatus: 'VERIFIED',
+      actorName: user.name,
+    });
+    if (out.ok) {
+      savedRecords.push(out.record);
+      if (out.intervention) interventionsCreated.push(out.intervention);
+    }
+  }
+  saveDb(db);
+  res.json({
+    savedCount: savedRecords.length,
+    interventionsCreated,
+    records: savedRecords,
+  });
+});
+
+app.get('/api/scores/student/:studentId', requireAuth(), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const studentKey = decodeURIComponent(String(req.params.studentId || '')).trim();
+  const targetStudent = db.students.find((s) => s.id === studentKey || s.code === studentKey);
+  if (!targetStudent) {
+    res.status(404).json({ error: 'Không tìm thấy hồ sơ học sinh.' });
+    return;
+  }
+  const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user.role);
+  if (!isStaff && !canUserAccessStudent(user, targetStudent.id)) {
+    res.status(403).json({ error: 'Bạn không có quyền xem bảng điểm của học sinh này.' });
+    return;
+  }
+  const payload = buildStudentCircular22GradebookResponse(db, targetStudent, {
+    schoolYear: typeof req.query.school_year === 'string' ? req.query.school_year : undefined,
+    semester: typeof req.query.semester === 'string' ? req.query.semester : undefined,
+  });
+  res.json(payload);
+});
+
+app.post('/api/scores/entry', requireAuth(), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user.role);
+  const body = (req.body || {}) as {
+    studentId?: string;
+    academicYear?: string;
+    schoolYear?: string;
+    semester?: 'HK1' | 'HK2' | 1 | 2;
+    sourcePriority?: 'TEACHER_MANUAL' | 'SCHOOL_OCR';
+    evidenceR2Key?: string;
+    evidenceImageUrl?: string;
+    entries?: Array<{
+      subjectCode: string;
+      dgtx?: Array<string | number | null>;
+      gkVal?: string | number | null;
+      ckVal?: string | number | null;
+      teacherNote?: string;
+    }>;
+    // Also support single-subject flat body
+    subjectCode?: string;
+    dgtx?: Array<string | number | null>;
+    gkVal?: string | number | null;
+    ckVal?: string | number | null;
+    teacherNote?: string;
+  };
+
+  const requestedStudentKey = String(body.studentId || user.linkedStudentId || '').trim();
+  const targetStudent = db.students.find(
+    (s) => s.id === requestedStudentKey || s.code === requestedStudentKey,
+  );
+  if (!targetStudent) {
+    res.status(404).json({ error: 'Không tìm thấy hồ sơ học sinh.' });
+    return;
+  }
+  if (!isStaff && !canUserAccessStudent(user, targetStudent.id)) {
+    res.status(403).json({ error: 'Bạn không có quyền nhập điểm cho học sinh này.' });
+    return;
+  }
+
+  const sem = String(body.semester || 'HK1').toUpperCase() === 'HK2' || Number(body.semester) === 2 ? 'HK2' : 'HK1';
+  const rawList = Array.isArray(body.entries) && body.entries.length > 0
+    ? body.entries.slice(0, 20)
+    : body.subjectCode
+      ? [
+          {
+            subjectCode: body.subjectCode,
+            dgtx: body.dgtx,
+            gkVal: body.gkVal,
+            ckVal: body.ckVal,
+            teacherNote: body.teacherNote,
+          },
+        ]
+      : [];
+
+  if (rawList.length === 0) {
+    res.status(400).json({ error: 'Vui lòng nhập ít nhất 1 môn học hợp lệ.' });
+    return;
+  }
+
+  // Server-enforced verification status: never trust client-submitted verification flag
+  const verificationStatus: 'VERIFIED' | 'PENDING_VERIFY' = isStaff ? 'VERIFIED' : 'PENDING_VERIFY';
+  const sourcePriority = body.sourcePriority === 'SCHOOL_OCR' ? 'SCHOOL_OCR' : 'TEACHER_MANUAL';
+  const savedRecords = [];
+  const interventionsCreated = [];
+
+  for (const item of rawList) {
+    const appCode = toAppSubjectCode(String(item.subjectCode || ''));
+    if (!appCode) continue;
+    const out = upsertManualSchoolScoreInState(db, {
+      studentId: targetStudent.id,
+      academicYear: body.academicYear || body.schoolYear,
+      semester: sem,
+      subjectCode: appCode,
+      dgtx: Array.isArray(item.dgtx) ? item.dgtx : [],
+      gkVal: item.gkVal ?? null,
+      ckVal: item.ckVal ?? null,
+      teacherNote: item.teacherNote,
+      sourcePriority,
+      verificationStatus,
+      evidenceR2Key: typeof body.evidenceR2Key === 'string' ? body.evidenceR2Key.slice(0, 220) : undefined,
+      evidenceImageUrl:
+        typeof body.evidenceImageUrl === 'string'
+          ? sanitizeSafeUrl(body.evidenceImageUrl, true)
+          : undefined,
+      actorName: user.name,
+    });
+    if (out.ok) {
+      savedRecords.push(out.record);
+      if (out.intervention) interventionsCreated.push(out.intervention);
+    }
+  }
+
+  saveDb(db);
+  const gradebook = buildStudentCircular22GradebookResponse(db, targetStudent, {
+    schoolYear: body.academicYear || body.schoolYear,
+    semester: sem,
+  });
+  res.json({
+    savedCount: savedRecords.length,
+    verificationStatus,
+    interventionsCreated,
+    records: savedRecords,
+    summary: gradebook.summary,
+  });
+});
+
+app.patch('/api/admin/scores/:id/verify', requireAuth(['TEACHER', 'MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const body = (req.body || {}) as { teacherNote?: string };
+  const result = verifyPendingSchoolScoreInState(
+    db,
+    decodeURIComponent(String(req.params.id || '')),
+    user.name,
+    body.teacherNote,
+  );
+  if (!result.ok) {
+    res.status(404).json({ error: result.error });
+    return;
+  }
+  saveDb(db);
+  res.json(result);
+});
+
+app.post('/api/admin/scores/import-excel', requireAuth(['TEACHER', 'MANAGER']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const body = (req.body || {}) as {
+    mode?: 'preview' | 'commit';
+    sheets?: ParsedExcelSheetInput[];
+    academicYear?: string;
+    schoolYear?: string;
+    semester?: 'HK1' | 'HK2' | 1 | 2;
+  };
+  const sheets = Array.isArray(body.sheets) ? body.sheets.slice(0, 30) : [];
+  if (sheets.length === 0) {
+    res.status(400).json({ error: 'Không tìm thấy dữ liệu sheet trong file Excel.' });
+    return;
+  }
+  const academicYear = body.academicYear || body.schoolYear;
+  const semester = String(body.semester || 'HK1').toUpperCase() === 'HK2' || Number(body.semester) === 2 ? 'HK2' : 'HK1';
+
+  if (body.mode === 'preview') {
+    const preview = previewExcelGradebookSheets(db, sheets, { academicYear, semester });
+    res.json(preview);
+    return;
+  }
+
+  const result = importExcelGradebookSheetsInState(db, sheets, {
+    academicYear,
+    semester,
+    actorName: user.name,
+  });
+  saveDb(db);
+  res.json({ mode: 'commit', ...result });
+});
+
+app.post('/api/scores/ocr-parse', requireAuth(), async (req: AuthedRequest, res) => {
+  const clientIp = req.ip || 'local';
+  if (isRateLimited(clientIp, 'scores-ocr-parse', 15, 5 * 60_000)) {
+    res.status(429).json({ error: 'Bạn quét ảnh bảng điểm quá nhanh. Vui lòng thử lại sau ít phút.' });
+    return;
+  }
+  const db = loadDb();
+  const user = req.user!;
+  const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user.role);
+  const body = (req.body || {}) as {
+    studentId?: string;
+    academicYear?: string;
+    semester?: 'HK1' | 'HK2';
+    imageBase64?: string;
+    mimeType?: string;
+    ocrText?: string;
+  };
+
+  const requestedKey = String(body.studentId || user.linkedStudentId || '').trim();
+  const targetStudent = requestedKey
+    ? db.students.find((s) => s.id === requestedKey || s.code === requestedKey)
+    : undefined;
+
+  if (targetStudent && !isStaff && !canUserAccessStudent(user, targetStudent.id)) {
+    res.status(403).json({ error: 'Bạn không có quyền quét bảng điểm cho học sinh này.' });
+    return;
+  }
+
+  const academicYear = String(body.academicYear || DEFAULT_ACADEMIC_YEAR).trim().slice(0, 20);
+  const semester = String(body.semester || 'HK1').toUpperCase() === 'HK2' ? 'HK2' : 'HK1';
+  const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64 : '';
+  const mimeType = typeof body.mimeType === 'string' ? body.mimeType : 'image/jpeg';
+
+  let evidenceR2Key = '';
+  let evidenceImageUrl = '';
+  if (imageBase64) {
+    try {
+      const savedMedia = saveLocalMediaImage(imageBase64, mimeType);
+      const safeCode = (targetStudent?.code || 'UNMATCHED').replace(/[^A-Za-z0-9_-]/g, '');
+      evidenceR2Key = `private/gradebooks/${safeCode}/${academicYear}_${semester}_${Date.now()}.webp`;
+      evidenceImageUrl = savedMedia.url;
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Ảnh bảng điểm không hợp lệ hoặc vượt quá dung lượng.',
+      });
+      return;
+    }
+  }
+
+  const rawApiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const effectiveApiKey = rawApiKey && rawApiKey !== 'MY_GEMINI_API_KEY' ? rawApiKey : '';
+
+  const visionRes = await extractSchoolReportWithGeminiVision({
+    imageBase64: imageBase64 || undefined,
+    mimeType,
+    ocrText: typeof body.ocrText === 'string' ? body.ocrText : undefined,
+    apiKey: effectiveApiKey,
+  });
+
+  if (!visionRes.ok) {
+    res.status(visionRes.reason === 'INVALID_IMAGE' ? 400 : 202).json({
+      ok: false,
+      status: visionRes.reason,
+      error: visionRes.error,
+      evidenceImageUrl,
+      evidenceR2Key,
+    });
+    return;
+  }
+
+  const extracted = visionRes.extracted;
+  const subjects = [
+    ...extracted.numeric_subjects.map((s) => ({
+      subject_code: s.subject_code,
+      eval_type: 'SCORE' as const,
+      tx_scores: Array.isArray(s.dgtx) ? s.dgtx : [],
+      gk_score: s.gk ?? null,
+      ck_score: s.ck ?? null,
+      tbm_score: s.tbm ?? null,
+      comment_rating: null as string | null,
+      confidence: s.confidence ?? extracted.confidence_overall,
+    })),
+    ...extracted.qualitative_subjects.map((s) => ({
+      subject_code: s.subject_code,
+      eval_type: 'COMMENT' as const,
+      tx_scores: [] as number[],
+      gk_score: null as number | null,
+      ck_score: null as number | null,
+      tbm_score: null as number | null,
+      comment_rating: s.tbm || s.ck || s.gk || s.dgtx?.[0] || null,
+      confidence: extracted.confidence_overall,
+    })),
+  ];
+
+  res.json({
+    ok: true,
+    provider: visionRes.provider,
+    student_name: extracted.detected_student_name || targetStudent?.fullName || '',
+    school_class: extracted.detected_class || targetStudent?.schoolClass || '',
+    school_year: academicYear,
+    semester: extracted.detected_semester === 'HK2' ? 'HK2' : semester,
+    confidence_overall: extracted.confidence_overall,
+    subjects,
+    evidenceImageUrl,
+    evidenceR2Key,
+  });
 });
 
 // Global JSON body syntax error & unexpected API error handler (never leaks HTML stack traces)

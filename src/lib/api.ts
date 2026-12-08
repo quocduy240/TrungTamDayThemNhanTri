@@ -1667,6 +1667,157 @@ export async function downloadProtectedLibraryItem(
   URL.revokeObjectURL(url);
 }
 
+// ============================================================
+// CIRCULAR 22/2021 UPGRADE API HELPERS
+// ============================================================
+
+export interface OcrParsedSubjectPreview {
+  subject_code: string;
+  eval_type: 'SCORE' | 'COMMENT';
+  tx_scores: number[];
+  gk_score: number | null;
+  ck_score: number | null;
+  tbm_score: number | null;
+  comment_rating: string | null;
+  confidence: number;
+}
+
+export interface ScoreOcrParseResponse {
+  ok: boolean;
+  status?: string;
+  error?: string;
+  provider?: 'GEMINI_VISION' | 'STRUCTURED_TEXT';
+  student_name?: string;
+  school_class?: string;
+  school_year?: string;
+  semester?: 'HK1' | 'HK2';
+  confidence_overall?: number;
+  subjects?: OcrParsedSubjectPreview[];
+  evidenceImageUrl?: string;
+  evidenceR2Key?: string;
+}
+
+export interface ExcelPreviewSheetItem {
+  sheetName: string;
+  inferredCenterClass: string;
+  detectedSubjects: Array<{ code: string; name: string }>;
+  totalRows: number;
+  studentsMatched: number;
+  studentsNew: number;
+  scoreEntriesCount: number;
+  warnings: string[];
+  sampleRows: Array<{
+    studentName: string;
+    schoolClass: string;
+    school: string;
+    status: 'MATCHED' | 'NEW';
+    subjectSummary: string;
+  }>;
+}
+
+export interface ExcelTwoStepResponse {
+  mode: 'preview' | 'commit';
+  academicYear?: string;
+  semester?: 'HK1' | 'HK2';
+  totalSheets?: number;
+  totalScoreEntries?: number;
+  studentsMatched: number;
+  studentsCreated: number;
+  warnings?: string[];
+  sheets?: ExcelPreviewSheetItem[];
+  importedRows?: number;
+  interventionsTriggered?: number;
+  sheetsProcessed?: string[];
+  summary?: string;
+}
+
+export async function saveAdminScoresGrid(payload: {
+  entries: Array<{
+    studentId: string;
+    academicYear?: string;
+    semester: 'HK1' | 'HK2';
+    subjectCode: string;
+    dgtx: Array<string | number | null>;
+    gkVal: string | number | null;
+    ckVal: string | number | null;
+    teacherNote?: string;
+  }>;
+}): Promise<{
+  savedCount: number;
+  interventionsCreated: InterventionAlertRecord[];
+  records: SchoolScoreRecord[];
+}> {
+  return apiRequest('/api/admin/scores/grid-save', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function submitManualScoreEntry(payload: {
+  studentId: string;
+  academicYear?: string;
+  semester: 'HK1' | 'HK2';
+  sourcePriority?: 'TEACHER_MANUAL' | 'SCHOOL_OCR';
+  evidenceR2Key?: string;
+  evidenceImageUrl?: string;
+  entries: Array<{
+    subjectCode: string;
+    dgtx?: Array<string | number | null>;
+    gkVal?: string | number | null;
+    ckVal?: string | number | null;
+    teacherNote?: string;
+  }>;
+}): Promise<{
+  savedCount: number;
+  verificationStatus: 'VERIFIED' | 'PENDING_VERIFY';
+  interventionsCreated: InterventionAlertRecord[];
+  records: SchoolScoreRecord[];
+}> {
+  return apiRequest('/api/scores/entry', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function verifyPendingScoreRecord(
+  scoreId: string,
+  teacherNote?: string,
+): Promise<{ ok: boolean; record: SchoolScoreRecord }> {
+  return apiRequest(`/api/admin/scores/${encodeURIComponent(scoreId)}/verify`, {
+    method: 'PATCH',
+    body: JSON.stringify({ teacherNote }),
+  });
+}
+
+export async function importAdminExcelScoresTwoStep(payload: {
+  mode: 'preview' | 'commit';
+  sheets: Array<{
+    sheetName: string;
+    rows: Array<Array<string | number | null | undefined>>;
+  }>;
+  academicYear?: string;
+  semester?: 'HK1' | 'HK2';
+}): Promise<ExcelTwoStepResponse> {
+  return apiRequest('/api/admin/scores/import-excel', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function parseSchoolScoreOcrPreview(payload: {
+  studentId?: string;
+  academicYear?: string;
+  semester?: 'HK1' | 'HK2';
+  imageBase64?: string;
+  mimeType?: string;
+  ocrText?: string;
+}): Promise<ScoreOcrParseResponse> {
+  return apiRequest('/api/scores/ocr-parse', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 
 
 

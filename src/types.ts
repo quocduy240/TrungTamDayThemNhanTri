@@ -474,6 +474,8 @@ export interface Student {
   /** Lớp chính khóa tại trường học (Học sinh, Phụ huynh hoặc Quản lý tự nhập) */
   schoolClass: string;
   school: string;
+  /** Thời điểm bắt đầu học tại Nhân Trí (VD: "Đầu năm", "Đầu HK2") */
+  enrollmentTiming?: string;
   homeroomTeacherId?: string;
   homeroomTeacher: string;
   roomId?: string;
@@ -1480,6 +1482,8 @@ export interface SchoolScoreRecord {
   provisionalTbm?: string | null;
   tbmIsProvisional: boolean;
   sourcePriority: SchoolScoreSourcePriority;
+  verificationStatus?: 'VERIFIED' | 'PENDING_VERIFY';
+  teacherNote?: string;
   hasConflict: boolean;
   conflictSummary?: string;
   evidenceR2Key?: string;

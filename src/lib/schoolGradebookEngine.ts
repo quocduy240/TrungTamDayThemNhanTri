@@ -15,6 +15,12 @@ import type {
   StudentPedagogicalNote,
   UserRole,
 } from '../types.ts';
+import {
+  summarizeStudentCircular22,
+  toAppSubjectCode,
+  toDbSubjectCode,
+  type Circular22TermSummary,
+} from '../utils/gradeCalculator.ts';
 
 // ============================================================================
 // BƯỚC 1: TỪ ĐIỂN ÁNH XẠ 12 MÔN CHUẨN THÔNG TƯ 22/2021/TT-BGDĐT
@@ -1016,6 +1022,10 @@ export function upsertManualSchoolScoreInState(
     gkVal: string | number | null;
     ckVal: string | number | null;
     sourcePriority?: SchoolScoreSourcePriority;
+    verificationStatus?: 'VERIFIED' | 'PENDING_VERIFY';
+    teacherNote?: string;
+    evidenceR2Key?: string;
+    evidenceImageUrl?: string;
     actorName: string;
   },
 ): { ok: true; record: SchoolScoreRecord; intervention: InterventionAlertRecord | null } | { ok: false; error: string } {
@@ -1101,10 +1111,15 @@ export function upsertManualSchoolScoreInState(
     provisionalTbm: sanitized.provisionalTbm,
     tbmIsProvisional: sanitized.tbmIsProvisional,
     sourcePriority: source,
+    verificationStatus: params.verificationStatus || 'VERIFIED',
+    teacherNote:
+      params.teacherNote !== undefined
+        ? String(params.teacherNote).trim().slice(0, 400)
+        : existing?.teacherNote,
     hasConflict: false,
     conflictSummary: undefined,
-    evidenceR2Key: existing?.evidenceR2Key,
-    evidenceImageUrl: existing?.evidenceImageUrl,
+    evidenceR2Key: params.evidenceR2Key || existing?.evidenceR2Key,
+    evidenceImageUrl: params.evidenceImageUrl || existing?.evidenceImageUrl,
     ocrConfidence: existing?.ocrConfidence,
     updatedAt: nowIso,
     updatedBy: params.actorName,
@@ -1726,3 +1741,398 @@ export function ensureInitialSchoolScoresForStudent(
   }
   return derived;
 }
+
+// ============================================================================
+// CIRCULAR 22 UPGRADE: VERIFY PENDING SCORE, EXCEL 2-STEP PREVIEW, GRID & STUDENT VIEW
+// ============================================================================
+
+export function verifyPendingSchoolScoreInState(
+  db: DatabaseState,
+  scoreId: string,
+  actorName: string,
+  teacherNote?: string,
+): { ok: true; record: SchoolScoreRecord } | { ok: false; error: string } {
+  if (!Array.isArray(db.schoolScores)) db.schoolScores = [];
+  const idx = db.schoolScores.findIndex((s) => s.id === scoreId);
+  if (idx < 0) return { ok: false, error: 'Không tìm thấy bản ghi điểm cần duyệt.' };
+  const curr = db.schoolScores[idx];
+  const nowIso = new Date().toISOString();
+  const next: SchoolScoreRecord = {
+    ...curr,
+    verificationStatus: 'VERIFIED',
+    teacherNote: teacherNote !== undefined ? String(teacherNote).trim().slice(0, 400) : curr.teacherNote,
+    updatedAt: nowIso,
+    updatedBy: actorName,
+  };
+  db.schoolScores[idx] = next;
+  return { ok: true, record: next };
+}
+
+export interface ExcelPreviewSheetSummary {
+  sheetName: string;
+  inferredCenterClass: string;
+  detectedSubjects: Array<{ code: SchoolSubjectCode; name: string }>;
+  totalRows: number;
+  studentsMatched: number;
+  studentsNew: number;
+  scoreEntriesCount: number;
+  warnings: string[];
+  sampleRows: Array<{
+    studentName: string;
+    schoolClass: string;
+    school: string;
+    status: 'MATCHED' | 'NEW';
+    subjectSummary: string;
+  }>;
+}
+
+export interface ExcelPreviewResult {
+  mode: 'preview';
+  academicYear: string;
+  semester: SchoolScoreSemester;
+  totalSheets: number;
+  totalScoreEntries: number;
+  studentsMatched: number;
+  studentsCreated: number;
+  warnings: string[];
+  sheets: ExcelPreviewSheetSummary[];
+}
+
+export function previewExcelGradebookSheets(
+  db: DatabaseState,
+  sheets: ParsedExcelSheetInput[],
+  options: { academicYear?: string; semester?: SchoolScoreSemester },
+): ExcelPreviewResult {
+  const academicYear = (options.academicYear || DEFAULT_ACADEMIC_YEAR).trim();
+  const semester: SchoolScoreSemester = options.semester === 'HK2' ? 'HK2' : 'HK1';
+  const existingStudents = Array.isArray(db.students) ? db.students : [];
+  const sheetSummaries: ExcelPreviewSheetSummary[] = [];
+  const allWarnings: string[] = [];
+  let totalScoreEntries = 0;
+  let totalMatched = 0;
+  let totalNew = 0;
+
+  for (const sheet of sheets) {
+    const sheetName = String(sheet.sheetName || '').trim();
+    const rows = Array.isArray(sheet.rows) ? sheet.rows : [];
+    if (rows.length < 2) continue;
+
+    const classMatch = sheetName.match(/(?:lớp\s*)?(\d{1,2}\s*[a-zA-Z]\d*)/i);
+    const inferredCenterClass = classMatch
+      ? `Lớp ${classMatch[1].replace(/\s+/g, '').toUpperCase()}`
+      : sheetName || 'Lớp 6A1';
+
+    let nameColIdx = -1;
+    let schoolClassColIdx = -1;
+    let schoolColIdx = -1;
+    let headerRowIdx = -1;
+    let subHeaderRowIdx = -1;
+    const sheetWarnings: string[] = [];
+
+    const subjectMappings: Array<{
+      subjectCode: SchoolSubjectCode;
+      dgtxCols: number[];
+      gkCol: number;
+      ckCol: number;
+    }> = [];
+
+    for (let r = 0; r < Math.min(rows.length, 7); r++) {
+      const row = rows[r] || [];
+      let foundSubjectsInRow = 0;
+      for (let c = 0; c < row.length; c++) {
+        const cell = stripVietnameseDiacritics(String(row[c] ?? ''));
+        if (!cell) continue;
+        if (
+          nameColIdx < 0 &&
+          (cell.includes('ho va ten') || cell === 'ho ten' || cell === 'ten hoc sinh')
+        ) {
+          nameColIdx = c;
+          headerRowIdx = r;
+        }
+        if (schoolClassColIdx < 0 && (cell === 'lop' || cell.includes('lop truong'))) {
+          schoolClassColIdx = c;
+        }
+        if (schoolColIdx < 0 && (cell === 'truong' || cell.includes('ten truong'))) {
+          schoolColIdx = c;
+        }
+        const subjectCode = normalizeSubjectCode(cell);
+        if (subjectCode && (cell.includes('mon') || r <= 3)) {
+          foundSubjectsInRow++;
+        }
+      }
+      if (foundSubjectsInRow >= 2 && headerRowIdx < 0) headerRowIdx = r;
+    }
+
+    if (headerRowIdx < 0) {
+      sheetWarnings.push(`Sheet "${sheetName}": Không tìm thấy dòng tiêu đề cột Họ và tên / Môn học.`);
+      allWarnings.push(...sheetWarnings);
+      sheetSummaries.push({
+        sheetName,
+        inferredCenterClass,
+        detectedSubjects: [],
+        totalRows: 0,
+        studentsMatched: 0,
+        studentsNew: 0,
+        scoreEntriesCount: 0,
+        warnings: sheetWarnings,
+        sampleRows: [],
+      });
+      continue;
+    }
+
+    subHeaderRowIdx = Math.min(rows.length - 1, headerRowIdx + 1);
+    const headerRow = rows[headerRowIdx] || [];
+    const subRow = rows[subHeaderRowIdx] || [];
+
+    // Locate subject ranges across the header row (handles merged columns in 117-col Excel)
+    const subjectStarts: Array<{ col: number; code: SchoolSubjectCode }> = [];
+    for (let c = 0; c < headerRow.length; c++) {
+      const rawCell = String(headerRow[c] ?? '').trim();
+      if (!rawCell) continue;
+      const code = normalizeSubjectCode(rawCell);
+      if (code && !subjectStarts.some((s) => s.code === code && Math.abs(s.col - c) <= 6)) {
+        subjectStarts.push({ col: c, code });
+      }
+    }
+
+    for (let i = 0; i < subjectStarts.length; i++) {
+      const startCol = subjectStarts[i].col;
+      const endCol = i + 1 < subjectStarts.length ? subjectStarts[i + 1].col : Math.min(subRow.length, startCol + 12);
+      const dgtxCols: number[] = [];
+      let gkCol = -1;
+      let ckCol = -1;
+      for (let c = startCol; c < endCol; c++) {
+        const sub = stripVietnameseDiacritics(String(subRow[c] ?? ''));
+        if (!sub) continue;
+        if (sub.includes('tx') || sub.includes('dgtx') || sub.includes('mieng') || sub.includes('15p')) {
+          dgtxCols.push(c);
+        } else if (sub === 'gk' || sub.includes('giua')) {
+          gkCol = c;
+        } else if (sub === 'ck' || sub.includes('cuoi')) {
+          ckCol = c;
+        }
+      }
+      if (dgtxCols.length === 0 && gkCol < 0 && ckCol < 0) {
+        dgtxCols.push(startCol, startCol + 1);
+        gkCol = startCol + 2;
+        ckCol = startCol + 3;
+      }
+      subjectMappings.push({ subjectCode: subjectStarts[i].code, dgtxCols, gkCol, ckCol });
+    }
+
+    if (subjectMappings.length === 0) {
+      sheetWarnings.push(`Sheet "${sheetName}": Không ánh xạ được cột môn học nào.`);
+    }
+
+    const dataStart = subHeaderRowIdx + 1;
+    let sheetMatched = 0;
+    let sheetNew = 0;
+    let sheetEntries = 0;
+    let studentRows = 0;
+    const sampleRows: ExcelPreviewSheetSummary['sampleRows'] = [];
+
+    for (let r = dataStart; r < rows.length; r++) {
+      const row = rows[r] || [];
+      const rawName = String(nameColIdx >= 0 ? row[nameColIdx] ?? '' : '').trim();
+      if (!rawName || rawName.length < 2) continue;
+      const normName = stripVietnameseDiacritics(rawName);
+      if (normName.includes('ho va ten') || normName === 'tong' || normName === 'trung binh') continue;
+
+      studentRows++;
+      const matched = existingStudents.find(
+        (st) => stripVietnameseDiacritics(st.fullName) === normName,
+      );
+      if (matched) sheetMatched++;
+      else sheetNew++;
+
+      const rawSchoolClass = schoolClassColIdx >= 0 ? String(row[schoolClassColIdx] ?? '').trim() : '';
+      const rawSchool = schoolColIdx >= 0 ? String(row[schoolColIdx] ?? '').trim() : '';
+      const subjectBits: string[] = [];
+
+      for (const m of subjectMappings) {
+        const dgtxRaw = m.dgtxCols
+          .map((c) => row[c])
+          .filter((v) => v !== null && v !== undefined && String(v).trim() !== '');
+        const gkRaw = m.gkCol >= 0 ? row[m.gkCol] : null;
+        const ckRaw = m.ckCol >= 0 ? row[m.ckCol] : null;
+
+        // Validate out-of-range numeric format warnings
+        for (const v of [...dgtxRaw, gkRaw, ckRaw]) {
+          if (v === null || v === undefined || String(v).trim() === '') continue;
+          const str = String(v).trim();
+          if (SCHOOL_SUBJECT_MAP[m.subjectCode]?.evalType === 'NUMERIC') {
+            if (parseVnScore(str) === null && str !== '-' && str !== '--') {
+              if (sheetWarnings.length < 12) {
+                sheetWarnings.push(
+                  `Sheet "${sheetName}" dòng ${r + 1} (${rawName} · ${SCHOOL_SUBJECT_MAP[m.subjectCode].displayName}): giá trị "${str}" không hợp lệ (cần 0.0–10.0).`,
+                );
+              }
+            }
+          }
+        }
+
+        const hasVal =
+          dgtxRaw.length > 0 ||
+          (gkRaw !== null && gkRaw !== undefined && String(gkRaw).trim() !== '') ||
+          (ckRaw !== null && ckRaw !== undefined && String(ckRaw).trim() !== '');
+        if (hasVal) {
+          sheetEntries++;
+          if (subjectBits.length < 4) {
+            subjectBits.push(SCHOOL_SUBJECT_MAP[m.subjectCode]?.displayName || m.subjectCode);
+          }
+        }
+      }
+
+      if (sampleRows.length < 6) {
+        sampleRows.push({
+          studentName: rawName,
+          schoolClass: rawSchoolClass || '—',
+          school: rawSchool ? normalizeSchoolAbbreviation(rawSchool) : '—',
+          status: matched ? 'MATCHED' : 'NEW',
+          subjectSummary: subjectBits.length > 0 ? subjectBits.join(', ') : 'Chưa có điểm',
+        });
+      }
+    }
+
+    totalScoreEntries += sheetEntries;
+    totalMatched += sheetMatched;
+    totalNew += sheetNew;
+    allWarnings.push(...sheetWarnings);
+
+    sheetSummaries.push({
+      sheetName,
+      inferredCenterClass,
+      detectedSubjects: subjectMappings.map((m) => ({
+        code: m.subjectCode,
+        name: SCHOOL_SUBJECT_MAP[m.subjectCode]?.displayName || m.subjectCode,
+      })),
+      totalRows: studentRows,
+      studentsMatched: sheetMatched,
+      studentsNew: sheetNew,
+      scoreEntriesCount: sheetEntries,
+      warnings: sheetWarnings,
+      sampleRows,
+    });
+  }
+
+  return {
+    mode: 'preview',
+    academicYear,
+    semester,
+    totalSheets: sheetSummaries.length,
+    totalScoreEntries,
+    studentsMatched: totalMatched,
+    studentsCreated: totalNew,
+    warnings: allWarnings.slice(0, 30),
+    sheets: sheetSummaries,
+  };
+}
+
+export function buildAdminScoresGridResponse(
+  db: DatabaseState,
+  params: {
+    schoolYear?: string;
+    centerClass?: string;
+    semester?: string;
+    subjectCode?: string;
+  },
+) {
+  const academicYear = (params.schoolYear || DEFAULT_ACADEMIC_YEAR).trim();
+  const semester: SchoolScoreSemester =
+    String(params.semester || 'HK1').toUpperCase() === 'HK2' || String(params.semester) === '2'
+      ? 'HK2'
+      : 'HK1';
+  const subjectCode: SchoolSubjectCode =
+    toAppSubjectCode(String(params.subjectCode || 'TOAN')) || 'TOAN';
+  const centerClass = String(params.centerClass || '').trim();
+  const schoolScores = Array.isArray(db.schoolScores) ? db.schoolScores : [];
+
+  const students = (db.students || [])
+    .filter((s) => (!centerClass || centerClass === 'ALL' ? true : s.centerClass === centerClass))
+    .sort((a, b) => a.fullName.localeCompare(b.fullName, 'vi'));
+
+  const rows = students.map((st) => {
+    const studentYearScores = schoolScores.filter(
+      (r) =>
+        (r.studentId === st.id || r.studentCode === st.code) &&
+        r.academicYear === academicYear,
+    );
+    const rec = studentYearScores.find(
+      (r) => r.subjectCode === subjectCode && r.semester === semester,
+    );
+    const termSummary = summarizeStudentCircular22(studentYearScores, semester);
+    return {
+      studentId: st.id,
+      studentCode: st.code,
+      studentName: st.fullName,
+      centerClass: st.centerClass,
+      schoolClass: st.schoolClass || '',
+      school: st.school || '',
+      enrollmentTiming: st.enrollmentTiming || 'Đầu năm',
+      recordId: rec?.id || null,
+      dgtx: rec?.dgtx || [],
+      gkVal: rec?.gkVal ?? null,
+      ckVal: rec?.ckVal ?? null,
+      tbmVal: rec?.tbmVal ?? null,
+      provisionalTbm: rec?.provisionalTbm ?? null,
+      tbmIsProvisional: Boolean(rec?.tbmIsProvisional),
+      verificationStatus: rec?.verificationStatus || 'VERIFIED',
+      teacherNote: rec?.teacherNote || '',
+      termSummary,
+    };
+  });
+
+  const pendingVerifyRecords = schoolScores.filter((r) => r.verificationStatus === 'PENDING_VERIFY');
+
+  return {
+    schoolYear: academicYear,
+    centerClass: centerClass || 'ALL',
+    semester,
+    subjectCode,
+    dbSubjectCode: toDbSubjectCode(subjectCode),
+    rows,
+    pendingVerifyCount: pendingVerifyRecords.length,
+    pendingVerifyRecords: pendingVerifyRecords.slice(0, 60),
+  };
+}
+
+export function buildStudentCircular22GradebookResponse(
+  db: DatabaseState,
+  student: Student,
+  params: { schoolYear?: string; semester?: string },
+) {
+  const academicYear = (params.schoolYear || DEFAULT_ACADEMIC_YEAR).trim();
+  const semRaw = String(params.semester || 'HK1').toUpperCase();
+  const term: 'HK1' | 'HK2' | 'CA_NAM' =
+    semRaw === 'CA_NAM' || semRaw === 'YEAR' || semRaw === 'FULL'
+      ? 'CA_NAM'
+      : semRaw === 'HK2' || semRaw === '2'
+        ? 'HK2'
+        : 'HK1';
+
+  const allScores = (db.schoolScores || []).filter(
+    (s) =>
+      (s.studentId === student.id || s.studentCode === student.code) &&
+      s.academicYear === academicYear,
+  );
+
+  const summary: Circular22TermSummary = summarizeStudentCircular22(allScores, term);
+
+  return {
+    student: {
+      id: student.id,
+      code: student.code,
+      fullName: student.fullName,
+      centerClass: student.centerClass,
+      schoolClass: student.schoolClass || '',
+      school: student.school || '',
+      enrollmentTiming: student.enrollmentTiming || 'Đầu năm',
+      avatarUrl: student.avatarUrl || '',
+    },
+    schoolYear: academicYear,
+    term,
+    scores: allScores,
+    summary,
+  };
+}
+

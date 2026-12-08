@@ -2,13 +2,17 @@ import React, { useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
+  Camera,
   Check,
   CheckCircle2,
+  ClipboardList,
   Download,
+  Edit3,
   Eye,
   FileSpreadsheet,
   History,
   Save,
+  Search,
   ShieldAlert,
   UserCheck,
   X,
@@ -24,19 +28,30 @@ import type {
 import {
   calculateCircular22Tbm,
   DEFAULT_ACADEMIC_YEAR,
+  NUMERIC_SUBJECT_SPECS,
   parseVnScore,
+  QUALITATIVE_SUBJECT_SPECS,
   SCHOOL_SUBJECT_CATALOG,
   SCHOOL_SUBJECT_MAP,
   type ParsedExcelSheetInput,
 } from '../lib/schoolGradebookEngine';
 import {
-  importExcelGradebookSheets,
+  importAdminExcelScoresTwoStep,
   reconcileSchoolScoreRecord,
-  saveSchoolGradebookBatch,
+  saveAdminScoresGrid,
+  submitManualScoreEntry,
   updateInterventionAlertStatus,
+  verifyPendingScoreRecord,
+  type ExcelTwoStepResponse,
   type WorkspacePayload,
 } from '../lib/api';
+import {
+  calculateTermSubjectTbm,
+  parseDgtxScores,
+  summarizeStudentCircular22,
+} from '../utils/gradeCalculator';
 import { SchoolGradebookAppView } from './SchoolGradebookAppView';
+import { SchoolScoreOcrWorkspace } from './SchoolScoreOcrWorkspace';
 
 interface SchoolScoresBackendHubProps {
   workspace: WorkspacePayload;
@@ -46,7 +61,13 @@ interface SchoolScoresBackendHubProps {
   onNotify: (msg: string) => void;
 }
 
-type HubViewMode = 'CLASS_EXCEL_GRID' | 'STUDENT_PROFILE' | 'CONFLICTS' | 'INTERVENTIONS';
+type HubViewMode =
+  | 'CLASS_EXCEL_GRID'
+  | 'STUDENT_PROFILE'
+  | 'EXCEL_IMPORT'
+  | 'OCR_SCAN'
+  | 'CONFLICTS'
+  | 'INTERVENTIONS';
 
 interface GridDraftRow {
   dgtx: [string, string, string, string];
@@ -87,10 +108,22 @@ export const SchoolScoresBackendHub: React.FC<SchoolScoresBackendHubProps> = ({
   const [drafts, setDrafts] = useState<Record<string, GridDraftRow>>({});
   const [savingBatch, setSavingBatch] = useState(false);
 
-  // Excel 1-touch import state
+  // Excel 2-step import (Preview -> Commit) state
   const excelInputRef = useRef<HTMLInputElement | null>(null);
   const [importingExcel, setImportingExcel] = useState(false);
+  const [stagedExcelFileName, setStagedExcelFileName] = useState('');
+  const [stagedExcelSheets, setStagedExcelSheets] = useState<ParsedExcelSheetInput[]>([]);
+  const [excelPreview, setExcelPreview] = useState<ExcelTwoStepResponse | null>(null);
+  const [committingExcel, setCommittingExcel] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  // Sub-tab 2: Manual Student Entry + 1-click Verify Queue state
+  const [studentSearchQuery, setStudentSearchQuery] = useState('');
+  const [manualDrafts, setManualDrafts] = useState<
+    Record<string, { dgtxText: string; gkVal: string; ckVal: string; commentVal: string; teacherNote: string }>
+  >({});
+  const [savingStudentManual, setSavingStudentManual] = useState(false);
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
 
   // 3-Column Side-by-Side Reconciliation Modal state
   const [reconcileTarget, setReconcileTarget] = useState<SchoolScoreRecord | null>(null);
@@ -105,6 +138,11 @@ export const SchoolScoresBackendHub: React.FC<SchoolScoresBackendHubProps> = ({
 
   const conflictRecords = useMemo(
     () => schoolScores.filter((s) => s.hasConflict),
+    [schoolScores],
+  );
+
+  const pendingVerifyRecords = useMemo(
+    () => schoolScores.filter((s) => s.verificationStatus === 'PENDING_VERIFY'),
     [schoolScores],
   );
 
@@ -219,7 +257,7 @@ export const SchoolScoresBackendHub: React.FC<SchoolScoresBackendHubProps> = ({
         return;
       }
 
-      const res = await saveSchoolGradebookBatch({ entries });
+      const res = await saveAdminScoresGrid({ entries });
       setDrafts({});
       await onRefresh();
       const alertInfo =
@@ -236,9 +274,60 @@ export const SchoolScoresBackendHub: React.FC<SchoolScoresBackendHubProps> = ({
     }
   }
 
-  async function handleImportExcelFile(file: File) {
+  function handleExportClassExcel() {
+    const wb = XLSX.utils.book_new();
+    const header1: string[] = ['STT', 'Họ và tên', 'Lớp trường', 'Trường', 'Vào học'];
+    const header2: string[] = ['', '', '', '', ''];
+    for (const sub of NUMERIC_SUBJECT_SPECS) {
+      header1.push(sub.excelHeader, '', '', '', '', '', '');
+      header2.push('ĐGTX1', 'ĐGTX2', 'ĐGTX3', 'ĐGTX4', 'GK', 'CK', 'TBM');
+    }
+    header1.push('ĐTB Chung', 'Xếp loại (TT22)');
+    header2.push(semester, semester);
+
+    const dataRows = classStudents.map((st, idx) => {
+      const stYearScores = schoolScores.filter(
+        (r) =>
+          (r.studentId === st.id || r.studentCode === st.code) &&
+          r.academicYear === academicYear,
+      );
+      const summary = summarizeStudentCircular22(stYearScores, semester);
+      const row: Array<string | number> = [
+        idx + 1,
+        st.fullName,
+        st.schoolClass || '',
+        st.school || '',
+        st.enrollmentTiming || 'Đầu năm',
+      ];
+      for (const sub of NUMERIC_SUBJECT_SPECS) {
+        const rec = stYearScores.find(
+          (r) => r.subjectCode === sub.code && r.semester === semester,
+        );
+        row.push(
+          rec?.dgtx[0] || '',
+          rec?.dgtx[1] || '',
+          rec?.dgtx[2] || '',
+          rec?.dgtx[3] || '',
+          rec?.gkVal || '',
+          rec?.ckVal || '',
+          rec?.tbmVal || '',
+        );
+      }
+      row.push(summary.gpaOfficial !== null ? summary.gpaOfficial.toFixed(1) : '', summary.academicRank);
+      return row;
+    });
+
+    const ws = XLSX.utils.aoa_to_sheet([header1, header2, ...dataRows]);
+    const sheetTitle = selectedClass.replace(/[\\/?*[\]]/g, '').slice(0, 31) || 'LOP_NHAN_TRI';
+    XLSX.utils.book_append_sheet(wb, ws, sheetTitle);
+    XLSX.writeFile(wb, `Bang_diem_${sheetTitle.replace(/\s+/g, '_')}_${semester}_${academicYear}.xlsx`);
+    onNotify(`Đã xuất sổ điểm lớp ${selectedClass} (${semester} · ${academicYear}) chuẩn mẫu Nhân Trí.`);
+  }
+
+  async function handlePreviewExcelFile(file: File) {
     setImportingExcel(true);
     setErrorMsg('');
+    setExcelPreview(null);
     try {
       const buf = await file.arrayBuffer();
       const wb = XLSX.read(buf, { type: 'array' });
@@ -251,22 +340,147 @@ export const SchoolScoresBackendHub: React.FC<SchoolScoresBackendHubProps> = ({
         });
         return { sheetName: name, rows };
       });
-      const res = await importExcelGradebookSheets({
+      setStagedExcelFileName(file.name);
+      setStagedExcelSheets(sheets);
+      const previewRes = await importAdminExcelScoresTwoStep({
+        mode: 'preview',
         sheets,
         academicYear,
         semester,
       });
-      await onRefresh();
-      onNotify(res.summary);
+      setExcelPreview(previewRes);
+      setViewMode('EXCEL_IMPORT');
     } catch (err) {
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : 'Không thể đọc file Excel. Vui lòng kiểm tra định dạng .xlsx.',
+          : 'Không thể đọc file Excel. Vui lòng kiểm tra định dạng .xlsx / .csv.',
       );
     } finally {
       setImportingExcel(false);
       if (excelInputRef.current) excelInputRef.current.value = '';
+    }
+  }
+
+  async function handleCommitExcelImport() {
+    if (stagedExcelSheets.length === 0) return;
+    setCommittingExcel(true);
+    setErrorMsg('');
+    try {
+      const res = await importAdminExcelScoresTwoStep({
+        mode: 'commit',
+        sheets: stagedExcelSheets,
+        academicYear,
+        semester,
+      });
+      setExcelPreview(null);
+      setStagedExcelSheets([]);
+      setStagedExcelFileName('');
+      await onRefresh();
+      onNotify(
+        res.summary ||
+          `Đã nạp đồng loạt ${res.importedRows || 0} bản ghi điểm (${res.studentsMatched} HS khớp, ${res.studentsCreated} HS mới).`,
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể ghi dữ liệu Excel vào hệ thống.');
+    } finally {
+      setCommittingExcel(false);
+    }
+  }
+
+  function getManualSubjectDraft(student: Student, code: SchoolSubjectCode) {
+    const k = `${student.id}:${code}:${semester}:${academicYear}`;
+    if (manualDrafts[k]) return manualDrafts[k];
+    const existing = schoolScores.find(
+      (r) =>
+        (r.studentId === student.id || r.studentCode === student.code) &&
+        r.subjectCode === code &&
+        r.semester === semester &&
+        r.academicYear === academicYear,
+    );
+    return {
+      dgtxText: existing?.dgtx?.join(' ') || '',
+      gkVal: existing?.gkVal || '',
+      ckVal: existing?.ckVal || '',
+      commentVal: existing?.tbmVal || existing?.ckVal || existing?.gkVal || existing?.dgtx?.[0] || '',
+      teacherNote: existing?.teacherNote || '',
+    };
+  }
+
+  function updateManualSubjectDraft(
+    student: Student,
+    code: SchoolSubjectCode,
+    patch: Partial<{ dgtxText: string; gkVal: string; ckVal: string; commentVal: string; teacherNote: string }>,
+  ) {
+    const k = `${student.id}:${code}:${semester}:${academicYear}`;
+    const curr = getManualSubjectDraft(student, code);
+    setManualDrafts((prev) => ({ ...prev, [k]: { ...curr, ...patch } }));
+  }
+
+  async function handleSaveSingleStudentManual(student: Student) {
+    setSavingStudentManual(true);
+    setErrorMsg('');
+    try {
+      const entries = SCHOOL_SUBJECT_CATALOG.map((spec) => {
+        const d = getManualSubjectDraft(student, spec.code);
+        if (spec.evalType === 'QUALITATIVE') {
+          const val = d.commentVal.trim();
+          if (!val && !d.teacherNote.trim()) return null;
+          return {
+            subjectCode: spec.code,
+            dgtx: val ? [val] : [],
+            gkVal: val || null,
+            ckVal: val || null,
+            teacherNote: d.teacherNote.trim(),
+          };
+        }
+        const dgtxNums = parseDgtxScores(d.dgtxText);
+        const gk = d.gkVal.trim() || null;
+        const ck = d.ckVal.trim() || null;
+        if (dgtxNums.length === 0 && !gk && !ck && !d.teacherNote.trim()) return null;
+        return {
+          subjectCode: spec.code,
+          dgtx: dgtxNums,
+          gkVal: gk,
+          ckVal: ck,
+          teacherNote: d.teacherNote.trim(),
+        };
+      }).filter((x): x is NonNullable<typeof x> => x !== null);
+
+      if (entries.length === 0) {
+        setErrorMsg('Chưa nhập điểm cho môn nào.');
+        return;
+      }
+
+      const res = await submitManualScoreEntry({
+        studentId: student.id,
+        academicYear,
+        semester,
+        entries,
+      });
+      setManualDrafts({});
+      await onRefresh();
+      onNotify(
+        `Đã lưu toàn bộ ${res.savedCount} môn học cho ${student.fullName} (${semester} · ${academicYear}) ở trạng thái Đã xác thực (VERIFIED).`,
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể lưu điểm học sinh.');
+    } finally {
+      setSavingStudentManual(false);
+    }
+  }
+
+  async function handleQuickVerifyScore(scoreId: string, studentName: string, subjectName: string) {
+    setVerifyingId(scoreId);
+    setErrorMsg('');
+    try {
+      await verifyPendingScoreRecord(scoreId);
+      await onRefresh();
+      onNotify(`Đã duyệt 1 chạm điểm môn ${subjectName} của ${studentName} (VERIFIED).`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể duyệt điểm.');
+    } finally {
+      setVerifyingId(null);
     }
   }
 
@@ -412,120 +626,110 @@ export const SchoolScoresBackendHub: React.FC<SchoolScoresBackendHubProps> = ({
 
   return (
     <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-      {/* 1. Top Action Bar: Conflict Alert + Closed-Loop Intervention Queue + 1-Touch Excel Import */}
-      <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      {/* 1. Top Action Bar: Pending Verify + Conflict Alert + Closed-Loop Intervention Queue */}
+      <div className="px-5 py-4 bg-[#0F2942] text-white border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-bold text-slate-950">
-            Đồng bộ Học bạ Trường Chính quy (Thông tư 22/2021) &amp; Đối soát Sai lệch
+          <h2 className="text-base font-extrabold tracking-tight">
+            Quản lý Điểm &amp; Học bạ Online Chuẩn Thông tư 22/2021/TT-BGDĐT
           </h2>
-          <p className="text-xs text-slate-600 mt-0.5">
-            Ưu tiên điểm thật từ ảnh app trường · Lưu vết audit log · Tự động kích hoạt kèm bù khi điểm &lt; 5.0 hoặc tụt ≥ 1.5 điểm.
+          <p className="text-xs text-sky-200 mt-0.5">
+            4 chế độ nhập điểm đồng bộ (Lưới lớp · Từng học sinh · Excel 2 bước · Quét ảnh AI OCR) · Tự tính TBM &amp; Xếp loại Tốt/Khá/Đạt/Chưa đạt.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {pendingVerifyRecords.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setViewMode('STUDENT_PROFILE')}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-extrabold rounded-lg bg-amber-400 text-[#0F2942] hover:bg-amber-300 cursor-pointer whitespace-nowrap"
+            >
+              <UserCheck className="w-4 h-4 shrink-0" />
+              <span className="font-mono tabular-nums">{pendingVerifyRecords.length}</span>
+              <span>Điểm HS chờ duyệt</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setViewMode('CONFLICTS')}
-            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+            className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
               conflictRecords.length + pendingUploads.length > 0
-                ? 'bg-red-50 text-red-800 border-red-300 hover:bg-red-100'
-                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                ? 'bg-rose-500/20 text-rose-100 border-rose-300/40 hover:bg-rose-500/30'
+                : 'bg-white/10 text-white border-white/20 hover:bg-white/15'
             }`}
           >
             <ShieldAlert className="w-4 h-4 shrink-0" />
             <span className="font-mono tabular-nums">{conflictRecords.length + pendingUploads.length}</span>
-            <span>Sai lệch / Ảnh chờ đối soát</span>
+            <span>Sai lệch</span>
           </button>
 
           <button
             type="button"
             onClick={() => setViewMode('INTERVENTIONS')}
-            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+            className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
               openInterventions.length > 0
-                ? 'bg-violet-50 text-violet-900 border-violet-300 hover:bg-violet-100'
-                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                ? 'bg-amber-500/25 text-amber-100 border-amber-300/40 hover:bg-amber-500/35'
+                : 'bg-white/10 text-white border-white/20 hover:bg-white/15'
             }`}
           >
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span className="font-mono tabular-nums">{openInterventions.length}</span>
-            <span>Học sinh &lt; 5.0 cần xếp ca kèm bù</span>
-          </button>
-
-          <label className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer whitespace-nowrap">
-            <FileSpreadsheet className="w-4 h-4 shrink-0" />
-            <span>{importingExcel ? 'Đang nạp Excel...' : 'Import Excel 1 chạm (.xlsx)'}</span>
-            <input
-              ref={excelInputRef}
-              type="file"
-              accept=".xlsx,.xls,.csv"
-              disabled={importingExcel}
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) void handleImportExcelFile(file);
-              }}
-            />
-          </label>
-
-          <button
-            type="button"
-            onClick={handleDownloadSampleExcel}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:border-blue-900 rounded-lg cursor-pointer whitespace-nowrap"
-            title="Tải file Excel mẫu đúng cấu trúc sổ điểm Nhân Trí 2026-2027"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Mẫu Excel</span>
+            <span>Kèm bù &lt; 5.0</span>
           </button>
         </div>
       </div>
 
-      {/* 2. Mode Switcher Bar */}
-      <div className="px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+      {/* 2. Mode Switcher Bar: 4 Primary Input Sub-tabs */}
+      <div className="px-5 py-3 border-b border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setViewMode('CLASS_EXCEL_GRID')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl transition-colors cursor-pointer whitespace-nowrap ${
               viewMode === 'CLASS_EXCEL_GRID'
-                ? 'bg-white text-slate-950 shadow-sm'
-                : 'text-slate-600 hover:text-slate-950'
+                ? 'bg-[#0F2942] text-white shadow-xs'
+                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
             }`}
           >
-            Bảng lớp kiểu Excel
+            <ClipboardList className="w-3.5 h-3.5" />
+            <span>1. Nhập theo Danh sách Lớp</span>
           </button>
           <button
             type="button"
             onClick={() => setViewMode('STUDENT_PROFILE')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl transition-colors cursor-pointer whitespace-nowrap ${
               viewMode === 'STUDENT_PROFILE'
-                ? 'bg-white text-slate-950 shadow-sm'
-                : 'text-slate-600 hover:text-slate-950'
+                ? 'bg-[#0F2942] text-white shadow-xs'
+                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
             }`}
           >
-            Hồ sơ Học bạ 1 học sinh
+            <Edit3 className="w-3.5 h-3.5" />
+            <span>2. Nhập tay 1 HS &amp; Duyệt ({pendingVerifyRecords.length})</span>
           </button>
           <button
             type="button"
-            onClick={() => setViewMode('CONFLICTS')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap ${
-              viewMode === 'CONFLICTS'
-                ? 'bg-white text-slate-950 shadow-sm'
-                : 'text-slate-600 hover:text-slate-950'
+            onClick={() => setViewMode('EXCEL_IMPORT')}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl transition-colors cursor-pointer whitespace-nowrap ${
+              viewMode === 'EXCEL_IMPORT'
+                ? 'bg-[#0F2942] text-white shadow-xs'
+                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
             }`}
           >
-            Đối soát sai lệch ({conflictRecords.length + pendingUploads.length})
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>3. Nhập Excel đồng loạt</span>
           </button>
           <button
             type="button"
-            onClick={() => setViewMode('INTERVENTIONS')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap ${
-              viewMode === 'INTERVENTIONS'
-                ? 'bg-white text-slate-950 shadow-sm'
-                : 'text-slate-600 hover:text-slate-950'
+            onClick={() => setViewMode('OCR_SCAN')}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl transition-colors cursor-pointer whitespace-nowrap ${
+              viewMode === 'OCR_SCAN'
+                ? 'bg-[#0F2942] text-white shadow-xs'
+                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
             }`}
           >
-            Hàng đợi kèm bù ({openInterventions.length})
+            <Camera className="w-3.5 h-3.5" />
+            <span>4. Chụp ảnh App Trường (AI OCR)</span>
           </button>
         </div>
 
@@ -593,15 +797,26 @@ export const SchoolScoresBackendHub: React.FC<SchoolScoresBackendHubProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              disabled={savingBatch || classStudents.length === 0}
-              onClick={() => void handleSaveClassGrid()}
-              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-blue-900 hover:bg-blue-800 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
-            >
-              <Save className="w-4 h-4" />
-              <span>{savingBatch ? 'Đang lưu bảng điểm...' : `Lưu bảng điểm ${selectedClass}`}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={classStudents.length === 0}
+                onClick={handleExportClassExcel}
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#0F2942] bg-white border border-slate-300 hover:border-[#0F2942] disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-4 h-4" />
+                <span>Xuất Excel mẫu Nhân Trí</span>
+              </button>
+              <button
+                type="button"
+                disabled={savingBatch || classStudents.length === 0}
+                onClick={() => void handleSaveClassGrid()}
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#0F2942] hover:bg-blue-900 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                <Save className="w-4 h-4" />
+                <span>{savingBatch ? 'Đang lưu toàn bộ lớp...' : `Lưu toàn bộ lớp (${selectedClass})`}</span>
+              </button>
+            </div>
           </div>
 
           <div className="overflow-x-auto border border-slate-200 rounded-xl">
@@ -678,7 +893,9 @@ export const SchoolScoresBackendHub: React.FC<SchoolScoresBackendHubProps> = ({
                         </td>
                         <td className="py-2 px-2.5 text-slate-600">
                           <span className="font-semibold text-slate-800">{st.schoolClass || '—'}</span>
-                          <p className="text-[11px] truncate max-w-[130px]">{st.school || ''}</p>
+                          <p className="text-[11px] truncate max-w-[130px]">
+                            {st.school || ''} · <span className="text-blue-800 font-semibold">{st.enrollmentTiming || 'Đầu năm'}</span>
+                          </p>
                         </td>
                         {cells.map((cell, colIdx) => {
                           const num = subjectSpec.evalType === 'NUMERIC' ? parseVnScore(cell.value) : null;
@@ -754,23 +971,209 @@ export const SchoolScoresBackendHub: React.FC<SchoolScoresBackendHubProps> = ({
         </div>
       )}
 
-      {/* VIEW 2: SINGLE STUDENT FULL 2-TABLE SCHOOL APP PROFILE + AUDIT LOGS */}
+      {/* VIEW 2: MANUAL ENTRY FOR 1 STUDENT (ALL 8 NUMERIC + 4 COMMENT) + PENDING_VERIFY APPROVAL QUEUE */}
       {viewMode === 'STUDENT_PROFILE' && focusedStudent && (
-        <div className="p-5 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs">
-              <span className="font-semibold text-slate-600">Chọn học sinh:</span>
+        <div className="p-5 space-y-6">
+          {/* Pending Verification Queue (Student/Parent self-entries awaiting 1-click teacher verification) */}
+          {pendingVerifyRecords.length > 0 && (
+            <div className="rounded-2xl border border-amber-300 bg-amber-50/80 overflow-hidden">
+              <div className="px-4 py-3 bg-amber-100/80 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-extrabold text-amber-950">
+                  <UserCheck className="w-4 h-4 text-amber-800" />
+                  <span>Hàng đợi điểm Học sinh / Phụ huynh tự nhập — Chờ thầy cô đối chiếu ({pendingVerifyRecords.length})</span>
+                </div>
+              </div>
+              <div className="divide-y divide-amber-200/70">
+                {pendingVerifyRecords.slice(0, 20).map((rec) => {
+                  const subName = SCHOOL_SUBJECT_MAP[rec.subjectCode]?.displayName || rec.subjectCode;
+                  return (
+                    <div key={rec.id} className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div>
+                        <p className="font-extrabold text-slate-900">
+                          {rec.studentName} <span className="font-mono text-slate-500">({rec.centerClass} · {rec.schoolClass || rec.studentCode})</span> —{' '}
+                          <span className="text-[#0F2942]">{subName} ({rec.semester})</span>
+                        </p>
+                        <p className="text-[11px] text-slate-700 font-mono mt-0.5">
+                          ĐGTX: [{rec.dgtx.join(' ') || '—'}] · GK: {rec.gkVal || '—'} · CK: {rec.ckVal || '—'} · TBM: <strong>{rec.tbmVal || '—'}</strong>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={verifyingId === rec.id}
+                        onClick={() => void handleQuickVerifyScore(rec.id, rec.studentName, subName)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-1.5 text-xs font-extrabold text-white disabled:opacity-60 cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>{verifyingId === rec.id ? 'Đang duyệt...' : 'Duyệt 1 chạm'}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Quick Search & Student Picker */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs flex-1 min-w-[260px]">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={studentSearchQuery}
+                  onChange={(e) => setStudentSearchQuery(e.target.value)}
+                  placeholder="Tìm tên hoặc mã HS..."
+                  className="pl-8 pr-2.5 py-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 w-44"
+                />
+              </div>
               <select
                 value={focusedStudent.id}
                 onChange={(e) => onSelectStudentId(e.target.value)}
-                className="min-h-[38px] px-3 py-1.5 border border-slate-300 rounded-lg bg-white font-bold text-slate-900"
+                className="min-h-[38px] px-3 py-1.5 border border-slate-300 rounded-lg bg-white font-bold text-slate-900 flex-1 min-w-[220px]"
               >
-                {workspace.students.map((st) => (
-                  <option key={st.id} value={st.id}>
-                    {st.fullName} ({st.centerClass} · {st.schoolClass || st.code})
-                  </option>
-                ))}
+                {workspace.students
+                  .filter((st) => {
+                    const q = studentSearchQuery.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      st.fullName.toLowerCase().includes(q) ||
+                      st.code.toLowerCase().includes(q) ||
+                      st.centerClass.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.fullName} ({st.centerClass} · {st.schoolClass || st.code} · {st.enrollmentTiming || 'Đầu năm'})
+                    </option>
+                  ))}
               </select>
+            </div>
+            <button
+              type="button"
+              disabled={savingStudentManual}
+              onClick={() => void handleSaveSingleStudentManual(focusedStudent)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2942] hover:bg-blue-900 px-4 py-2 text-xs font-extrabold text-white disabled:opacity-60 cursor-pointer"
+            >
+              <Save className="w-4 h-4" />
+              <span>{savingStudentManual ? 'Đang lưu...' : `Lưu điểm ${focusedStudent.fullName} (${semester})`}</span>
+            </button>
+          </div>
+
+          {/* Fast All-in-One 8 Numeric + 4 Comment Form for Focused Student */}
+          <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+            <div className="px-4 py-3 bg-[#0F2942] text-white flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-extrabold">
+                Nhập nhanh đủ 8 môn điểm số + 4 môn nhận xét — {focusedStudent.fullName} ({semester} · {academicYear})
+              </div>
+              {(() => {
+                const stYearScores = schoolScores.filter(
+                  (r) =>
+                    (r.studentId === focusedStudent.id || r.studentCode === focusedStudent.code) &&
+                    r.academicYear === academicYear,
+                );
+                const liveSummary = summarizeStudentCircular22(stYearScores, semester);
+                return (
+                  <div className="flex items-center gap-2 text-[11px] font-bold">
+                    <span className="px-2 py-0.5 rounded bg-white/15">
+                      ĐTB: {liveSummary.gpaOfficial !== null ? liveSummary.gpaOfficial.toFixed(1) : '—'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-amber-400 text-[#0F2942]">
+                      Xếp loại TT22: {liveSummary.academicRank}
+                    </span>
+                  </div>
+                );
+              })()}
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 text-[11px] uppercase">
+                    <th className="py-2 px-3 text-left font-bold">Môn học</th>
+                    <th className="py-2 px-2 text-left font-bold">ĐGTX (VD: 10 8.5)</th>
+                    <th className="py-2 px-2 text-center font-bold w-16">GK</th>
+                    <th className="py-2 px-2 text-center font-bold w-16">CK</th>
+                    <th className="py-2 px-2 text-center font-bold w-16">TBM</th>
+                    <th className="py-2 px-3 text-left font-bold">Ghi chú điểm yếu / Kèm bù</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {NUMERIC_SUBJECT_SPECS.map((spec) => {
+                    const d = getManualSubjectDraft(focusedStudent, spec.code);
+                    const calc = calculateTermSubjectTbm(parseDgtxScores(d.dgtxText), d.gkVal, d.ckVal);
+                    return (
+                      <tr key={spec.code} className="hover:bg-slate-50">
+                        <td className="py-2 px-3 font-bold text-slate-900 whitespace-nowrap">{spec.displayName}</td>
+                        <td className="py-1.5 px-2">
+                          <input
+                            type="text"
+                            value={d.dgtxText}
+                            onChange={(e) => updateManualSubjectDraft(focusedStudent, spec.code, { dgtxText: e.target.value })}
+                            placeholder="VD: 9.0 8.5"
+                            className="w-full rounded-lg border border-slate-300 px-2 py-1 text-xs font-mono text-slate-900"
+                          />
+                        </td>
+                        <td className="py-1.5 px-1.5">
+                          <input
+                            type="text"
+                            value={d.gkVal}
+                            onChange={(e) => updateManualSubjectDraft(focusedStudent, spec.code, { gkVal: e.target.value })}
+                            placeholder="—"
+                            className="w-full rounded-lg border border-slate-300 px-1.5 py-1 text-center text-xs font-mono font-bold text-slate-900"
+                          />
+                        </td>
+                        <td className="py-1.5 px-1.5">
+                          <input
+                            type="text"
+                            value={d.ckVal}
+                            onChange={(e) => updateManualSubjectDraft(focusedStudent, spec.code, { ckVal: e.target.value })}
+                            placeholder="—"
+                            className="w-full rounded-lg border border-slate-300 px-1.5 py-1 text-center text-xs font-mono font-bold text-slate-900"
+                          />
+                        </td>
+                        <td className="py-1.5 px-2 text-center font-mono font-extrabold">
+                          {calc.tbmOfficial !== null ? (
+                            <span className={calc.tbmOfficial < 5 ? 'text-rose-700' : 'text-[#0F2942]'}>
+                              {calc.tbmOfficial.toFixed(1)}
+                            </span>
+                          ) : calc.tbmProvisional !== null ? (
+                            <span className="text-slate-400">~{calc.tbmProvisional.toFixed(1)}</span>
+                          ) : (
+                            <span className="text-slate-300">—</span>
+                          )}
+                        </td>
+                        <td className="py-1.5 px-3">
+                          <input
+                            type="text"
+                            value={d.teacherNote}
+                            onChange={(e) => updateManualSubjectDraft(focusedStudent, spec.code, { teacherNote: e.target.value })}
+                            placeholder="VD: Cần ôn hình học không gian..."
+                            className="w-full rounded-lg border border-slate-200 px-2 py-1 text-xs text-slate-700"
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="p-3.5 border-t border-slate-200 bg-slate-50 grid grid-cols-2 md:grid-cols-4 gap-2.5">
+              {QUALITATIVE_SUBJECT_SPECS.map((spec) => {
+                const d = getManualSubjectDraft(focusedStudent, spec.code);
+                return (
+                  <div key={spec.code} className="rounded-xl border border-slate-200 bg-white p-2.5 space-y-1">
+                    <p className="text-[11px] font-bold text-slate-800 truncate">{spec.displayName}</p>
+                    <select
+                      value={d.commentVal}
+                      onChange={(e) => updateManualSubjectDraft(focusedStudent, spec.code, { commentVal: e.target.value })}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-900"
+                    >
+                      <option value="">Chưa đánh giá</option>
+                      <option value="Đ">Đ (Đạt)</option>
+                      <option value="CĐ">CĐ (Chưa đạt)</option>
+                    </select>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -834,6 +1237,162 @@ export const SchoolScoresBackendHub: React.FC<SchoolScoresBackendHubProps> = ({
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 3: 2-STEP EXCEL / CSV BULK IMPORT (PREVIEW -> COMMIT) */}
+      {viewMode === 'EXCEL_IMPORT' && (
+        <div className="p-5 space-y-5">
+          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <h3 className="text-sm sm:text-base font-extrabold text-[#0F2942]">
+                Nhập đồng loạt từ File Excel Sổ điểm Trung tâm (.xlsx / .csv) — Quy trình 2 bước an toàn
+              </h3>
+              <p className="text-xs text-slate-600">
+                Tự động đọc nhiều sheet cùng lúc (<code>LỚP 6A1</code> → <code>LỚP 9A1</code>), ánh xạ 117 cột về 8 môn chuẩn, chuyển dấu phẩy <code>8,5</code> → <code>8.5</code> và kiểm tra lỗi trước khi ghi dữ liệu.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <label className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-extrabold text-white bg-[#0F2942] hover:bg-blue-900 rounded-xl cursor-pointer">
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>{importingExcel ? 'Đang phân tích file...' : 'Bước 1: Chọn file Excel / CSV'}</span>
+                <input
+                  ref={excelInputRef}
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  disabled={importingExcel}
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void handlePreviewExcelFile(file);
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={handleDownloadSampleExcel}
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#0F2942] bg-white border border-slate-300 hover:border-[#0F2942] rounded-xl cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>Tải mẫu Excel Nhân Trí</span>
+              </button>
+            </div>
+          </div>
+
+          {excelPreview && (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-emerald-300 bg-emerald-50/70 p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="space-y-1 text-xs">
+                  <p className="font-extrabold text-emerald-950 text-sm">
+                    Xem trước file: {stagedExcelFileName} ({excelPreview.academicYear} · {excelPreview.semester})
+                  </p>
+                  <p className="text-emerald-900">
+                    Phát hiện <strong>{excelPreview.totalSheets || 0} sheet lớp</strong> ·{' '}
+                    <strong>{excelPreview.totalScoreEntries || 0} bảng điểm môn</strong> ·{' '}
+                    <strong>{excelPreview.studentsMatched} học sinh cập nhật</strong> ·{' '}
+                    <strong>{excelPreview.studentsCreated} học sinh tạo mới</strong>.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExcelPreview(null);
+                      setStagedExcelSheets([]);
+                      setStagedExcelFileName('');
+                    }}
+                    className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={committingExcel || (excelPreview.totalScoreEntries || 0) === 0}
+                    onClick={() => void handleCommitExcelImport()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 px-5 py-2 text-xs font-extrabold text-white shadow-xs disabled:opacity-60 cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>{committingExcel ? 'Đang ghi dữ liệu...' : 'Bước 2: Xác nhận Ghi Dữ liệu (Commit)'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {excelPreview.warnings && excelPreview.warnings.length > 0 && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-1">
+                  <p className="font-extrabold flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 text-amber-700" />
+                    Cảnh báo định dạng phát hiện khi kiểm tra ({excelPreview.warnings.length}):
+                  </p>
+                  <ul className="list-disc pl-5 space-y-0.5 text-[11px]">
+                    {excelPreview.warnings.slice(0, 8).map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {(excelPreview.sheets || []).map((sh) => (
+                  <div key={sh.sheetName} className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                    <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
+                      <span className="font-extrabold text-[#0F2942]">
+                        Sheet: {sh.sheetName} → {sh.inferredCenterClass}
+                      </span>
+                      <span className="font-mono text-slate-600">
+                        {sh.scoreEntriesCount} môn · {sh.studentsMatched} cũ / {sh.studentsNew} mới
+                      </span>
+                    </div>
+                    <div className="p-3.5 space-y-2 text-xs">
+                      <div className="flex flex-wrap gap-1">
+                        {sh.detectedSubjects.map((sub) => (
+                          <span
+                            key={sub.code}
+                            className="px-2 py-0.5 rounded bg-blue-50 text-[#0F2942] border border-blue-200 text-[11px] font-bold"
+                          >
+                            {sub.name}
+                          </span>
+                        ))}
+                      </div>
+                      {sh.sampleRows.length > 0 && (
+                        <div className="divide-y divide-slate-100 border border-slate-100 rounded-lg">
+                          {sh.sampleRows.map((row, idx) => (
+                            <div key={idx} className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                              <span className="font-bold text-slate-800 truncate">
+                                {row.studentName} ({row.schoolClass})
+                              </span>
+                              <span
+                                className={`shrink-0 px-1.5 py-0.5 rounded font-bold ${
+                                  row.status === 'MATCHED'
+                                    ? 'bg-emerald-50 text-emerald-800'
+                                    : 'bg-blue-50 text-blue-800'
+                                }`}
+                              >
+                                {row.status === 'MATCHED' ? 'Cập nhật' : 'Tạo mới'}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SUB-TAB 4: AI OCR 2-COLUMN VERIFICATION WORKSPACE */}
+      {viewMode === 'OCR_SCAN' && (
+        <div className="p-5">
+          <SchoolScoreOcrWorkspace
+            students={workspace.students}
+            defaultAcademicYear={academicYear}
+            defaultSemester={semester}
+            viewerRole="STAFF"
+            onSaved={onRefresh}
+            onNotify={onNotify}
+          />
         </div>
       )}
 
