@@ -7,6 +7,7 @@ import {
   DYNAMIC_TOKEN_CATALOG,
   resolveDynamicTokens,
 } from '../lib/dynamicTokensEngine';
+import { CoursePackagesCrudManager } from './CoursePackagesCrudManager';
 
 interface DynamicPricingConfigPanelProps {
   courses: CoursePackage[];
@@ -129,7 +130,7 @@ export const DynamicPricingConfigPanel: React.FC<DynamicPricingConfigPanelProps>
         />
         <p className="text-[11px] text-slate-500 mt-1 truncate">
           {item.grades}
-          {item.courseKey ? ` · {{course.${item.courseKey}.price}}` : ''}
+          {item.courseKey ? ` · {{courses.${item.courseKey}.price}}` : ` · {{courses.${item.id}.price}}`}
         </p>
       </div>
       <div className="md:col-span-3">
@@ -184,7 +185,16 @@ export const DynamicPricingConfigPanel: React.FC<DynamicPricingConfigPanelProps>
   );
 
   return (
-    <div className="bg-white border border-blue-200 rounded-2xl p-4 sm:p-6 space-y-6 shadow-xs">
+    <div className="space-y-5">
+      {/* Full Detailed CRUD Manager for Every Field of Every Course Package */}
+      <CoursePackagesCrudManager
+        courses={courses}
+        onSaved={onSaved}
+        onNotice={onNotice}
+      />
+
+      {/* Quick Batch Price & Pricing Rules Matrix + KV Tokens */}
+      <div className="bg-white border border-blue-200 rounded-2xl p-4 sm:p-6 space-y-6 shadow-xs">
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-slate-200 pb-4">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wider text-blue-900 flex items-center gap-1.5">
@@ -192,7 +202,7 @@ export const DynamicPricingConfigPanel: React.FC<DynamicPricingConfigPanelProps>
             <span>Single Source of Truth · Đồng bộ KV Biến số động Toàn hệ thống</span>
           </p>
           <h2 className="text-lg font-extrabold text-slate-950 mt-1">
-            Bảng giá Khóa học (3 Cấp Văn hóa + 4 Công nghệ STEM) &amp; Chính sách Ưu đãi
+            Chỉnh nhanh Hàng loạt Bảng giá ({vanHoaCourses.length} Văn hóa + {stemCourses.length} STEM) &amp; Chính sách Ưu đãi
           </h2>
           <p className="text-xs text-slate-600 mt-1">
             Chỉnh sửa 1 lần tại đây — toàn bộ 60 Bài viết SEO, Dự toán học phí 30s và Trợ lý Tư vấn 24/7 tự động nhận giá mới sau 0 giây.
@@ -404,6 +414,7 @@ export const DynamicPricingConfigPanel: React.FC<DynamicPricingConfigPanelProps>
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 };

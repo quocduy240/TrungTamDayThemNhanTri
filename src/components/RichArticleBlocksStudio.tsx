@@ -8,6 +8,7 @@ import {
   Blocks,
   Braces,
   Check,
+  CloudUpload,
   Copy,
   Edit3,
   Eye,
@@ -37,13 +38,21 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { apiRequest } from '../lib/api';
+import { apiRequest, uploadBrandGalleryImage } from '../lib/api';
 import {
   ACTIVITY_PRESET_GALLERY,
   ACTIVITY_TOPIC_FILTERS,
   autoSelectContextualImageForArticle,
   type ActivityImageTopic,
 } from '../lib/activityImageGallery';
+import {
+  getBrandPillarSpec,
+  getCrossInsertConfigForArticle,
+  pillarIdToSet,
+  resolveArticleCoverDisplayUrl,
+  splitArticleHtmlForInlineImage,
+} from '../lib/brandGalleryConfig';
+import { processAndWatermarkBrandImage } from '../lib/brandWatermarkCanvas';
 import {
   REUSABLE_BLOCK_CATEGORY_LABELS,
   ensureDefaultReusableBlocks,
@@ -63,7 +72,8 @@ import type {
   ReusableBlockCategory,
   ReusableContentBlock,
 } from '../types';
-import { BrandedArticleCover } from './BrandedArticleCover';
+import { BrandGalleryR2Uploader } from './BrandGalleryR2Uploader';
+import { BrandedArticleImage } from './BrandedArticleImage';
 import { GoogleDrivePickerModal } from './GoogleDrivePickerModal';
 
 export interface RichArticleBlocksStudioProps {
@@ -155,8 +165,9 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
     [reusableBlocks],
   );
 
-  const [subView, setSubView] = useState<'EDITOR' | 'LIST' | 'BLOCKS'>('EDITOR');
+  const [subView, setSubView] = useState<'EDITOR' | 'LIST' | 'BLOCKS' | 'BRAND_R2'>('EDITOR');
   const [editingArticleId, setEditingArticleId] = useState<string | null>(null);
+  const [uploadingCoverR2, setUploadingCoverR2] = useState(false);
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState(ARTICLE_CATEGORIES[0]);
   const [excerpt, setExcerpt] = useState('');
@@ -165,6 +176,7 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
   const [featured, setFeatured] = useState(false);
   const [pillar, setPillar] = useState<number | ''>('');
   const [brandCoverCode, setBrandCoverCode] = useState('');
+  const [coverR2Key, setCoverR2Key] = useState('');
   const [linkedCourseId, setLinkedCourseId] = useState('');
   const [linkedModule, setLinkedModule] = useState('');
   const [htmlValue, setHtmlValue] = useState(
@@ -215,6 +227,7 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
   const blockEditorRef = useRef<HTMLDivElement | null>(null);
   const savedRangeRef = useRef<Range | null>(null);
   const coverFileInputRef = useRef<HTMLInputElement | null>(null);
+  const coverR2FileInputRef = useRef<HTMLInputElement | null>(null);
   const inlineFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const showToast = (type: 'ok' | 'err', text: string) => {
@@ -426,6 +439,7 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
     setFeatured(false);
     setPillar('');
     setBrandCoverCode('');
+    setCoverR2Key('');
     setLinkedCourseId('');
     setLinkedModule('');
     setHtmlValue(
@@ -445,6 +459,7 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
     setFeatured(Boolean(article.featured));
     setPillar(typeof article.pillar === 'number' ? article.pillar : '');
     setBrandCoverCode(article.brandCoverCode || '');
+    setCoverR2Key(article.coverR2Key || '');
     setLinkedCourseId(article.linkedCourseId || '');
     setLinkedModule(article.linkedModule || '');
     setHtmlValue(article.contentHtml || '<p></p>');
@@ -473,6 +488,7 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
         category,
         excerpt: excerpt.trim(),
         coverImageUrl: coverImageUrl.trim(),
+        coverR2Key: coverR2Key.trim() || undefined,
         contentHtml: sanitized,
         status: overrideStatus || status,
         featured,
@@ -639,6 +655,7 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
               ['EDITOR', 'Soạn bài viết', FileText],
               ['LIST', `Kho bài viết (${articles.length})`, List],
               ['BLOCKS', `Quản lý Block tĩnh (${normalizedBlocks.length})`, Blocks],
+              ['BRAND_R2', 'Kho Ảnh R2 (6 Bộ A–F)', CloudUpload],
             ] as const
           ).map(([key, label, Icon]) => (
             <button
@@ -892,6 +909,68 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
                     >
                       <ImageIcon className="h-4 w-4" />
                       Thư viện ({ACTIVITY_PRESET_GALLERY.length})
+                    </button>
+                    <input
+                      ref={coverR2FileInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        setUploadingCoverR2(true);
+                        try {
+                          const pNum =
+                            pillar === ''
+                              ? 1
+                              : (Math.min(6, Math.max(1, Number(pillar))) as 1 | 2 | 3 | 4 | 5 | 6);
+                          const setCode = pillarIdToSet(pNum);
+                          const cleanCode = brandCoverCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+                          const spec = getBrandPillarSpec(pNum);
+                          const r2Key = cleanCode
+                            ? `public/brand-gallery/${setCode}/${cleanCode}.webp`
+                            : spec.masterR2Key;
+                          const processed = await processAndWatermarkBrandImage(f, {
+                            maxWidth: 1600,
+                            quality: 0.85,
+                            includeCenterWatermark: true,
+                            includeSafeBottomBar: false,
+                            badgeCode: cleanCode || `BỘ ${setCode}`,
+                          });
+                          const uploaded = await uploadBrandGalleryImage({
+                            r2Key,
+                            imageBase64: processed.dataUrl,
+                            mimeType: processed.mimeType,
+                            articleId: editingArticleId || undefined,
+                          });
+                          setCoverImageUrl(uploaded.versionedUrl);
+                          setCoverR2Key(uploaded.key);
+                          showToast(
+                            'ok',
+                            `Đã đóng Logo chìm WebP (${Math.max(1, Math.round(uploaded.sizeBytes / 1024))} KB) & lưu lên R2: ${uploaded.key}`,
+                          );
+                          if (editingArticleId) {
+                            await onRefresh();
+                          }
+                        } catch (err) {
+                          showToast(
+                            'err',
+                            err instanceof Error ? err.message : 'Không tải được ảnh lên Cloudflare R2.',
+                          );
+                        } finally {
+                          setUploadingCoverR2(false);
+                          e.target.value = '';
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingCoverR2}
+                      onClick={() => coverR2FileInputRef.current?.click()}
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-blue-950 px-3.5 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-blue-900 disabled:opacity-60 cursor-pointer"
+                    >
+                      <CloudUpload className="h-4 w-4 text-amber-300" />
+                      {uploadingCoverR2 ? 'Đang đóng dấu & tải R2...' : 'Đóng Logo & Tải R2 (WebP)'}
                     </button>
                     <button
                       type="button"
@@ -1537,32 +1616,69 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
                         {dynamicTokens ? resolveDynamicTokens(excerpt, dynamicTokens, false) : excerpt}
                       </p>
                     )}
-                    {(coverImageUrl || brandCoverCode) && (
-                      <div className="mt-5 overflow-hidden rounded-xl">
-                        <BrandedArticleCover
-                          imageUrl={coverImageUrl}
-                          title={title || 'Xem trước bìa thương hiệu'}
-                          categoryLabel={category}
-                          pillar={
-                            pillar === ''
-                              ? undefined
-                              : (Math.min(6, Math.max(1, Number(pillar))) as 1 | 2 | 3 | 4 | 5 | 6)
-                          }
-                          coverCode={brandCoverCode || undefined}
-                          className="aspect-[16/9]"
-                        />
-                      </div>
-                    )}
-                    <div
-                      className="prose prose-slate mt-6 max-w-none text-[15px] leading-relaxed [&_h1]:text-2xl [&_h1]:font-extrabold [&_h2]:mt-5 [&_h2]:text-xl [&_h2]:font-bold [&_h3]:mt-4 [&_h3]:text-lg [&_h3]:font-bold [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-2.5 [&_ul]:list-disc [&_ul]:pl-6"
-                      dangerouslySetInnerHTML={{
-                        __html: sanitizeRichHtml(
-                          dynamicTokens
-                            ? resolveDynamicTokens(htmlValue, dynamicTokens, true)
-                            : htmlValue,
-                        ),
-                      }}
-                    />
+                    {(() => {
+                      const previewPillar =
+                        pillar === ''
+                          ? undefined
+                          : (Math.min(6, Math.max(1, Number(pillar))) as 1 | 2 | 3 | 4 | 5 | 6);
+                      const resolvedHtml = sanitizeRichHtml(
+                        dynamicTokens
+                          ? resolveDynamicTokens(htmlValue, dynamicTokens, true)
+                          : htmlValue,
+                      );
+                      const { beforeHtml, afterHtml } = splitArticleHtmlForInlineImage(resolvedHtml);
+                      const crossInsert = getCrossInsertConfigForArticle({
+                        pillar: previewPillar,
+                        title: title || 'Xem trước bài viết',
+                        brandCoverCode: brandCoverCode || undefined,
+                      });
+                      const derivedR2Key =
+                        coverR2Key.trim() ||
+                        (brandCoverCode && previewPillar
+                          ? `public/brand-gallery/${pillarIdToSet(previewPillar)}/${brandCoverCode.trim().toUpperCase()}.webp`
+                          : undefined);
+                      return (
+                        <>
+                          {(coverImageUrl || brandCoverCode || previewPillar) && (
+                            <div className="mt-5">
+                              <BrandedArticleImage
+                                variant="hero"
+                                imageUrl={coverImageUrl || undefined}
+                                coverR2Key={derivedR2Key}
+                                title={title || 'Xem trước bìa thương hiệu'}
+                                categoryLabel={category}
+                                pillar={previewPillar}
+                                coverCode={brandCoverCode || undefined}
+                              />
+                            </div>
+                          )}
+                          <div
+                            className="prose prose-slate mt-6 max-w-none text-[15px] leading-relaxed [&_h1]:text-2xl [&_h1]:font-extrabold [&_h2]:mt-5 [&_h2]:text-xl [&_h2]:font-bold [&_h3]:mt-4 [&_h3]:text-lg [&_h3]:font-bold [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-2.5 [&_ul]:list-disc [&_ul]:pl-6"
+                            dangerouslySetInnerHTML={{ __html: beforeHtml }}
+                          />
+                          {afterHtml && (
+                            <>
+                              <div className="my-6">
+                                <BrandedArticleImage
+                                  variant="inline"
+                                  imageUrl={crossInsert.imageUrl}
+                                  fallbackUrl={crossInsert.fallbackUrl}
+                                  title={crossInsert.label}
+                                  pillar={crossInsert.pillar}
+                                  categoryLabel={crossInsert.label}
+                                  caption={crossInsert.caption}
+                                  microCtaLabel={crossInsert.ctaLabel}
+                                />
+                              </div>
+                              <div
+                                className="prose prose-slate max-w-none text-[15px] leading-relaxed [&_h1]:text-2xl [&_h1]:font-extrabold [&_h2]:mt-5 [&_h2]:text-xl [&_h2]:font-bold [&_h3]:mt-4 [&_h3]:text-lg [&_h3]:font-bold [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-2.5 [&_ul]:list-disc [&_ul]:pl-6"
+                                dangerouslySetInnerHTML={{ __html: afterHtml }}
+                              />
+                            </>
+                          )}
+                        </>
+                      );
+                    })()}
                   </article>
                 ) : (
                   <div
@@ -1823,17 +1939,32 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
                     className="flex flex-wrap items-center justify-between gap-4 py-4"
                   >
                     <div className="flex min-w-0 flex-1 items-start gap-3.5">
-                      {art.coverImageUrl && sanitizeSafeUrl(art.coverImageUrl, true) ? (
-                        <img
-                          src={sanitizeSafeUrl(art.coverImageUrl, true)}
-                          alt={art.title}
-                          className="h-16 w-24 shrink-0 rounded-lg border border-slate-200 object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-16 w-24 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 text-slate-400">
-                          <FileText className="h-6 w-6" />
-                        </div>
-                      )}
+                      {(() => {
+                        const resolvedThumb = resolveArticleCoverDisplayUrl({
+                          coverImageUrl: art.coverImageUrl,
+                          coverR2Key: art.coverR2Key,
+                          pillar: art.pillar,
+                        });
+                        const thumbUrl = sanitizeSafeUrl(resolvedThumb.primaryUrl, true);
+                        const fallbackThumb = sanitizeSafeUrl(resolvedThumb.fallbackUrl, true);
+                        return thumbUrl ? (
+                          <img
+                            src={thumbUrl}
+                            alt={art.title}
+                            loading="lazy"
+                            onError={(e) => {
+                              if (fallbackThumb && e.currentTarget.src !== fallbackThumb) {
+                                e.currentTarget.src = fallbackThumb;
+                              }
+                            }}
+                            className="h-16 w-24 shrink-0 rounded-lg border border-slate-200 object-cover bg-[#0F2942]"
+                          />
+                        ) : (
+                          <div className="flex h-16 w-24 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 text-slate-400">
+                            <FileText className="h-6 w-6" />
+                          </div>
+                        );
+                      })()}
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2 text-xs">
                           {art.brandCoverCode && (
@@ -2023,6 +2154,15 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
             ))}
           </div>
         </div>
+      )}
+
+      {/* SUBVIEW 4: CLOUDFLARE R2 BRAND GALLERY (6 PILLAR MASTER SETS A-F + WATERMARK PROCESSOR) */}
+      {subView === 'BRAND_R2' && (
+        <BrandGalleryR2Uploader
+          articles={articles}
+          onUploaded={onRefresh}
+          onNotice={showToast}
+        />
       )}
 
       {/* Modal: Create / Edit Reusable Block */}

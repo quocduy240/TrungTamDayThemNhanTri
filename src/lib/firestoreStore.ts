@@ -244,23 +244,36 @@ export async function saveSiteConfigPatch(
 export async function saveCourseToFirestore(course: CoursePackage): Promise<void> {
   const safeCourse: CoursePackage = {
     id: clampStr(course.id, 128),
+    ...(course.courseKey ? { courseKey: course.courseKey } : {}),
+    ...(course.category ? { category: course.category } : {}),
     level: course.level,
     title: clampStr(course.title, 180),
     titleEn: clampStr(course.titleEn || course.title, 180),
-    grades: clampStr(course.grades, 80),
+    grades: clampStr(course.grades, 100),
     billingModel: course.billingModel,
     monthlyPrice: Math.max(0, Math.min(50000000, Number(course.monthlyPrice) || 0)),
-    annualDiscountPercent: Math.max(0, Math.min(50, Number(course.annualDiscountPercent) || 0)),
-    ...(typeof course.boardingAddonPrice === 'number'
-      ? { boardingAddonPrice: Math.max(0, course.boardingAddonPrice) }
+    ...(course.unitLabel ? { unitLabel: clampStr(course.unitLabel, 40) } : {}),
+    ...(typeof course.maxGroupSize === 'number'
+      ? { maxGroupSize: Math.max(1, Math.min(40, Math.round(course.maxGroupSize))) }
       : {}),
-    ...(typeof course.shuttleAddonPrice === 'number'
-      ? { shuttleAddonPrice: Math.max(0, course.shuttleAddonPrice) }
-      : {}),
-    subjects: (course.subjects || []).slice(0, 15).map((s) => clampStr(s, 200)),
-    highlights: (course.highlights || []).slice(0, 10).map((s) => clampStr(s, 200)),
-    highlightsEn: (course.highlightsEn || []).slice(0, 10).map((s) => clampStr(s, 200)),
-    imageUrl: clampStr(course.imageUrl, 300),
+    annualDiscountPercent: Math.max(0, Math.min(60, Number(course.annualDiscountPercent) || 0)),
+    boardingAddonPrice:
+      typeof course.boardingAddonPrice === 'number' && course.boardingAddonPrice > 0
+        ? Math.max(0, course.boardingAddonPrice)
+        : undefined,
+    shuttleAddonPrice:
+      typeof course.shuttleAddonPrice === 'number' && course.shuttleAddonPrice > 0
+        ? Math.max(0, course.shuttleAddonPrice)
+        : undefined,
+    subjects: (course.subjects || []).slice(0, 20).map((s) => clampStr(s, 220)),
+    highlights: (course.highlights || []).slice(0, 15).map((s) => clampStr(s, 360)),
+    highlightsEn: (course.highlightsEn || []).slice(0, 15).map((s) => clampStr(s, 360)),
+    imageUrl: clampStr(course.imageUrl, 500),
+    ...(course.badgeNote !== undefined ? { badgeNote: clampStr(course.badgeNote, 180) } : {}),
+    ...(course.teacherSummary !== undefined ? { teacherSummary: clampStr(course.teacherSummary, 240) } : {}),
+    ...(course.ctaLabel !== undefined ? { ctaLabel: clampStr(course.ctaLabel, 80) } : {}),
+    ...(typeof course.sortOrder === 'number' ? { sortOrder: Math.round(course.sortOrder) } : {}),
+    ...(typeof course.isActive === 'boolean' ? { isActive: course.isActive } : {}),
   };
 
   await apiRequest(`/api/v1/courses/${encodeURIComponent(safeCourse.id)}`, {

@@ -3,6 +3,11 @@ import fs from 'fs';
 import path from 'path';
 import type { DatabaseState, MediaUploadResult } from '../src/types.ts';
 import {
+  BRAND_PILLAR_GALLERY,
+  BRAND_R2_KEY_REGEX,
+  type BrandPillarSet,
+} from '../src/lib/brandGalleryConfig.ts';
+import {
   ALL_SHIFT_KEYS,
   resolveCampusFromRoom,
   sanitizeCampuses,
@@ -32,6 +37,8 @@ import { INITIAL_DB } from './seedData.ts';
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'nhantri-db.json');
 const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
+const BRAND_GALLERY_DIR = path.resolve(DATA_DIR, 'brand-gallery');
+const PUBLIC_ASSETS_DIR = path.resolve(process.cwd(), 'public');
 
 export const MAX_MEDIA_UPLOAD_BYTES = 5 * 1024 * 1024;
 export const MAX_PDF_UPLOAD_BYTES = 8 * 1024 * 1024;
@@ -518,6 +525,174 @@ export function deleteLocalMediaImage(year: string, month: string, fileName: str
   if (!fs.existsSync(targetFile)) return false;
   fs.unlinkSync(targetFile);
   return true;
+}
+
+export function saveLocalBrandGalleryImage(
+  r2Key: string,
+  dataUrlOrBase64: string,
+  declaredMime?: string,
+): MediaUploadResult {
+  const keyMatch = String(r2Key || '').trim().match(BRAND_R2_KEY_REGEX);
+  if (!keyMatch) {
+    throw new Error(
+      'Khóa R2 không hợp lệ. Chỉ chấp nhận định dạng public/brand-gallery/{A..F}/{ten-tep}.webp|png|jpg.',
+    );
+  }
+  const setLetter = keyMatch[1] as BrandPillarSet;
+  const fileName = keyMatch[2];
+
+  const raw = String(dataUrlOrBase64 || '').trim();
+  if (!raw) throw new Error('Không có dữ liệu ảnh hợp lệ để tải lên.');
+
+  let mimeHint = String(declaredMime || '').trim().toLowerCase();
+  let base64Payload = raw;
+  const dataUrlMatch = raw.match(/^data:([a-zA-Z0-9/+.-]+);base64,([A-Za-z0-9+/=\s]+)$/);
+  if (dataUrlMatch) {
+    mimeHint = dataUrlMatch[1].toLowerCase();
+    base64Payload = dataUrlMatch[2].replace(/\s+/g, '');
+  }
+
+  const allowedMeta = ALLOWED_MEDIA_EXT[mimeHint];
+  if (!allowedMeta || allowedMeta.ext === 'pdf') {
+    throw new Error('Kho ảnh thương hiệu chỉ hỗ trợ định dạng WebP, PNG hoặc JPEG.');
+  }
+
+  const buf = Buffer.from(base64Payload, 'base64');
+  if (buf.length === 0) throw new Error('Dữ liệu ảnh trống hoặc mã hóa không hợp lệ.');
+  if (buf.length > allowedMeta.maxBytes) {
+    const mb = Math.round(allowedMeta.maxBytes / (1024 * 1024));
+    throw new Error(`Ảnh vượt quá giới hạn ${mb} MB. Vui lòng nén nhỏ trước khi tải lên.`);
+  }
+
+  const detectedMime = detectImageMagicMime(buf);
+  if (!detectedMime || detectedMime === 'application/pdf') {
+    throw new Error('Nội dung tệp không khớp chữ ký ảnh WebP/PNG/JPEG hợp lệ.');
+  }
+
+  const targetDir = path.resolve(BRAND_GALLERY_DIR, setLetter);
+  const targetFile = path.resolve(targetDir, fileName);
+  if (!targetFile.startsWith(BRAND_GALLERY_DIR + path.sep)) {
+    throw new Error('Đường dẫn lưu trữ không hợp lệ.');
+  }
+
+  fs.mkdirSync(targetDir, { recursive: true });
+  fs.writeFileSync(targetFile, buf);
+
+  return {
+    url: `/api/media/brand-gallery/${setLetter}/${fileName}`,
+    key: `public/brand-gallery/${setLetter}/${fileName}`,
+    mimeType: detectedMime,
+    sizeBytes: buf.length,
+    storage: 'LOCAL',
+  };
+}
+
+export function readLocalBrandGalleryImage(
+  setLetter: string,
+  fileName: string,
+): {
+  buffer: Buffer;
+  mimeType: string;
+  etag: string;
+  source: 'exact' | 'pillar-master' | 'local-fallback';
+  cacheControl: string;
+} | null {
+  if (!/^[A-F]$/.test(setLetter)) return null;
+  if (!/^[a-zA-Z0-9_-]{2,96}\.(?:webp|png|jpg|jpeg)$/.test(fileName)) return null;
+
+  const setKey = setLetter as BrandPillarSet;
+  const pillarSpec = BRAND_PILLAR_GALLERY[setKey];
+
+  const readSafeFile = (
+    absPath: string,
+    baseDir: string,
+    source: 'exact' | 'pillar-master' | 'local-fallback',
+    cacheControl: string,
+  ) => {
+    const resolved = path.resolve(absPath);
+    if (!resolved.startsWith(baseDir + path.sep)) return null;
+    if (!fs.existsSync(resolved)) return null;
+    const stat = fs.statSync(resolved);
+    if (!stat.isFile()) return null;
+    const buffer = fs.readFileSync(resolved);
+    const ext = resolved.split('.').pop()?.toLowerCase();
+    const mimeType =
+      ext === 'webp' ? 'image/webp' : ext === 'png' ? 'image/png' : 'image/jpeg';
+    const etag = `"bg-${source}-${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+    return { buffer, mimeType, etag, source, cacheControl };
+  };
+
+  // 1. Exact uploaded file
+  const exactPath = path.resolve(BRAND_GALLERY_DIR, setKey, fileName);
+  const isMaster = fileName === pillarSpec.masterFileName;
+  const exact = readSafeFile(
+    exactPath,
+    BRAND_GALLERY_DIR,
+    'exact',
+    isMaster ? 'public, max-age=31536000, immutable' : 'public, max-age=86400',
+  );
+  if (exact) return exact;
+
+  // 2. Pillar Master uploaded file
+  if (!isMaster) {
+    const masterPath = path.resolve(BRAND_GALLERY_DIR, setKey, pillarSpec.masterFileName);
+    const master = readSafeFile(
+      masterPath,
+      BRAND_GALLERY_DIR,
+      'pillar-master',
+      'public, max-age=86400',
+    );
+    if (master) return master;
+  }
+
+  // 3. Bundled local static fallback image from /public/assets/...
+  const relFallback = pillarSpec.localFallbackUrl.replace(/^\/+/, '');
+  const fallbackPath = path.resolve(PUBLIC_ASSETS_DIR, relFallback);
+  return readSafeFile(
+    fallbackPath,
+    PUBLIC_ASSETS_DIR,
+    'local-fallback',
+    'public, max-age=300',
+  );
+}
+
+export function listLocalBrandGalleryKeys(): Array<{
+  key: string;
+  set: BrandPillarSet;
+  fileName: string;
+  url: string;
+  sizeBytes: number;
+  uploadedAt: string;
+}> {
+  if (!fs.existsSync(BRAND_GALLERY_DIR)) return [];
+  const results: Array<{
+    key: string;
+    set: BrandPillarSet;
+    fileName: string;
+    url: string;
+    sizeBytes: number;
+    uploadedAt: string;
+  }> = [];
+  for (const setLetter of ['A', 'B', 'C', 'D', 'E', 'F'] as BrandPillarSet[]) {
+    const dir = path.resolve(BRAND_GALLERY_DIR, setLetter);
+    if (!dir.startsWith(BRAND_GALLERY_DIR + path.sep) || !fs.existsSync(dir)) continue;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      if (!/^[a-zA-Z0-9_-]{2,96}\.(?:webp|png|jpg|jpeg)$/.test(entry.name)) continue;
+      const fullPath = path.resolve(dir, entry.name);
+      if (!fullPath.startsWith(dir + path.sep)) continue;
+      const stat = fs.statSync(fullPath);
+      results.push({
+        key: `public/brand-gallery/${setLetter}/${entry.name}`,
+        set: setLetter,
+        fileName: entry.name,
+        url: `/api/media/brand-gallery/${setLetter}/${entry.name}`,
+        sizeBytes: stat.size,
+        uploadedAt: stat.mtime.toISOString(),
+      });
+    }
+  }
+  return results;
 }
 
 export function countLocalMediaImages(): number {

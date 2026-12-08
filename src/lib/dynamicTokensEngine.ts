@@ -17,6 +17,113 @@ export const DEFAULT_PRICING_RULES: PricingRulesConfig = {
   maxGroupSize: 7,
 };
 
+export const DEFAULT_VAN_HOA_COURSES: CoursePackage[] = [
+  {
+    id: 'course-cap1',
+    courseKey: 'primary_skills',
+    category: 'VAN_HOA',
+    level: 'CAP_1',
+    title: 'Tiểu học — Kỹ năng sống, Rèn nếp tự học & Bán trú (Khối 1–5 · TT29)',
+    titleEn: 'Primary Life Skills, Study Habits & Boarding (Grades 1–5 · Circular 29)',
+    grades: 'Lớp 1 · Lớp 2 · Lớp 3 · Lớp 4 · Lớp 5',
+    billingModel: 'TUTORING',
+    monthlyPrice: 1100000,
+    unitLabel: '/ tháng',
+    maxGroupSize: 7,
+    annualDiscountPercent: 10,
+    boardingAddonPrice: 950000,
+    shuttleAddonPrice: 450000,
+    subjects: [
+      'Kỹ năng sống & rèn nếp tự học chủ động (TT29)',
+      'Rèn chữ đẹp, đọc hiểu & tư duy logic nền tảng',
+      'Trải nghiệm nghệ thuật, Tiếng Anh giao tiếp & STEM tự nguyện',
+    ],
+    highlights: [
+      'Bám sát Thông tư 29/2024/TT-BGDĐT: bồi dưỡng kỹ năng sống, rèn chữ đẹp, nếp tự học & trải nghiệm nghệ thuật/STEM tự nguyện',
+      'Hỗ trợ bán trú cơm nước, đưa rước an toàn và kèm sát nhóm nhỏ tối đa 6–7 học sinh',
+      'Báo cáo tiến độ và nề nếp hằng tuần qua Cổng Phụ huynh & Zalo Cô Mẫn (0383.88.45.75)',
+    ],
+    highlightsEn: [
+      'Aligned with Circular 29/2024: life skills, handwriting, independent study habits & creative STEM',
+      'Optional full-day boarding meals, safe shuttle & mentored small groups (max 6–7 students)',
+      'Weekly progress updates via Parent Portal & Zalo hotline',
+    ],
+    imageUrl: '/assets/activities/primary_tutoring.jpg',
+    sortOrder: 1,
+    isActive: true,
+  },
+  {
+    id: 'course-cap2',
+    courseKey: 'thcs_full',
+    category: 'VAN_HOA',
+    level: 'CAP_2',
+    title: 'Cấp 2 — Trọn gói GDPT 2018 & Luyện thi Tuyển sinh Lớp 10 (Khối 6, 7, 8, 9)',
+    titleEn: 'Middle School All-in-One GDPT 2018 & Grade 10 Entrance Prep (Grades 6–9)',
+    grades: 'Lớp 6 · Lớp 7 · Lớp 8 · Lớp 9',
+    billingModel: 'ALL_IN_ONE',
+    monthlyPrice: 1850000,
+    unitLabel: '/ tháng',
+    maxGroupSize: 7,
+    annualDiscountPercent: 10,
+    boardingAddonPrice: 950000,
+    shuttleAddonPrice: 450000,
+    subjects: [
+      'Toán GDPT 2018 & Toán Thực tế',
+      'Ngữ Văn đọc hiểu & nghị luận không văn mẫu',
+      'Tiếng Anh phản xạ & đọc hiểu',
+      'Khoa học Tự nhiên (Lý – Hóa – Sinh tích hợp)',
+    ],
+    highlights: [
+      'Lộ trình vàng từ Lớp 8–9 chống hổng kiến thức KHTN, tự tin thi Tuyển sinh Lớp 10 công lập',
+      'Bán trú cơm nước, đưa rước an toàn & Học bù Thể dục ca tối 17h30–19h00',
+      'Học đủ môn chính khóa + ca Trả bài, Soạn bài hằng ngày theo đúng thời khóa biểu trường',
+    ],
+    highlightsEn: [
+      'Golden-window roadmap from Grades 8–9 preventing Science gaps for Grade 10 entrance exams',
+      'Optional full-day boarding meals, safe shuttle & automatic 17:30–19:00 PE makeup slots',
+      'Full core subjects plus daily guided review & homework checks',
+    ],
+    imageUrl: '/assets/aistudio/IMG_9559_62d21d91.webp',
+    sortOrder: 2,
+    isActive: true,
+  },
+  {
+    id: 'course-cap3',
+    courseKey: 'thpt_subject',
+    category: 'VAN_HOA',
+    level: 'CAP_3',
+    title: 'Cấp 3 — Chuyên sâu từng môn & Luyện thi ĐGNL Đại học (Khối 10, 11, 12)',
+    titleEn: 'High School Per-Subject Mastery & University Aptitude Prep (Grades 10–12)',
+    grades: 'Lớp 10 · Lớp 11 · Lớp 12',
+    billingModel: 'PER_SUBJECT',
+    monthlyPrice: 650000,
+    unitLabel: '/ môn / tháng',
+    maxGroupSize: 7,
+    annualDiscountPercent: 10,
+    subjects: [
+      'Toán THPT (Cô Mẫn)',
+      'Ngữ Văn (Cô Nhung)',
+      'Tiếng Anh (Cô Lan / Cô Trang)',
+      'Vật Lý (Thầy Đặng / Cô Thoa)',
+      'Hóa Học (Cô Yên / Thầy Nam)',
+      'Sinh Học & Luyện thi ĐGNL (V-ACT, V-SAT, Bộ Công an, HCMUE)',
+    ],
+    highlights: [
+      'Định hướng chọn tổ hợp môn ngay từ Lớp 10 và ôn luyện sớm các kỳ thi riêng Đánh giá năng lực (V-ACT, V-SAT, ĐGNL Bộ Công an, ĐGNL HCMUE)',
+      'Đăng ký linh hoạt từng môn (Toán, Văn, Anh, Lý, Hóa, Sinh) với bộ bài soạn mới 2026–2027',
+      'Lịch học ca tối linh hoạt (17h30–19h00 & 19h00–20h30) kết hợp kho đề chuẩn quốc gia',
+    ],
+    highlightsEn: [
+      'Early subject-combination guidance from Grade 10 and University Aptitude Prep (V-ACT, V-SAT, BCA, HCMUE)',
+      'Flexible per-subject registration across Math, Literature, English, Physics, Chemistry & Biology',
+      'Evening shifts (17:30–19:00 & 19:00–20:30) synced cleanly with high school schedules',
+    ],
+    imageUrl: '/assets/aistudio/IMG_9567_b3861143.webp',
+    sortOrder: 3,
+    isActive: true,
+  },
+];
+
 export const DEFAULT_STEM_COURSES: CoursePackage[] = [
   {
     id: 'software_coding',
@@ -347,10 +454,9 @@ export function inferCanonicalCourseKey(course: CoursePackage): CanonicalCourseK
 export function ensureMasterCatalogDefaults(db: DatabaseState): void {
   if (!Array.isArray(db.courses)) db.courses = [];
 
-  // Normalize existing Văn hóa courses
-  for (const c of db.courses) {
+  // Normalize existing courses without overwriting admin edits
+  db.courses.forEach((c, idx) => {
     const key = inferCanonicalCourseKey(c);
-    if (!c.courseKey) c.courseKey = key;
     if (!c.category) {
       c.category =
         key === 'software_coding' ||
@@ -369,8 +475,16 @@ export function ensureMasterCatalogDefaults(db: DatabaseState): void {
     if (c.isActive === undefined) {
       c.isActive = true;
     }
-    // Upgrade Tiểu học title/copy to Circular 29/2024 spirit if legacy phrasing exists
-    if (key === 'primary_skills' && !c.title.includes('Thông tư 29') && !c.title.includes('Kỹ năng sống')) {
+    if (typeof c.sortOrder !== 'number') {
+      c.sortOrder = idx + 1;
+    }
+    // Upgrade Tiểu học legacy title only prior to first master catalog seed
+    if (
+      !db.masterCatalogSeeded &&
+      key === 'primary_skills' &&
+      !c.title.includes('Thông tư 29') &&
+      !c.title.includes('Kỹ năng sống')
+    ) {
       c.title = 'Tiểu học — Kỹ năng sống, Rèn nếp tự học & Bán trú (Khối 1–5 · TT29)';
       c.highlights = [
         'Bám sát Thông tư 29/2024/TT-BGDĐT: bồi dưỡng kỹ năng sống, rèn chữ đẹp, nếp tự học & trải nghiệm nghệ thuật/STEM tự nguyện',
@@ -378,14 +492,21 @@ export function ensureMasterCatalogDefaults(db: DatabaseState): void {
         'Báo cáo tiến độ và nề nếp hằng tuần qua Cổng Phụ huynh & Zalo Cô Mẫn (0383.88.45.75)',
       ];
     }
-  }
+  });
 
-  // Ensure all 4 STEM Độc bản courses exist
-  const existingKeys = new Set(db.courses.map((c) => inferCanonicalCourseKey(c)));
-  for (const stem of DEFAULT_STEM_COURSES) {
-    if (!existingKeys.has(stem.courseKey!)) {
-      db.courses.push(structuredClone(stem));
+  // Seed missing default STEM courses ONLY on initial bootstrap (respects subsequent Admin deletions)
+  if (!db.masterCatalogSeeded) {
+    const existingKeys = new Set(db.courses.map((c) => c.courseKey || inferCanonicalCourseKey(c)));
+    for (let i = 0; i < DEFAULT_STEM_COURSES.length; i++) {
+      const stem = DEFAULT_STEM_COURSES[i];
+      if (!existingKeys.has(stem.courseKey!)) {
+        db.courses.push({
+          ...structuredClone(stem),
+          sortOrder: db.courses.length + 1,
+        });
+      }
     }
+    db.masterCatalogSeeded = true;
   }
 
   // Ensure pricingRules
@@ -411,6 +532,34 @@ export function ensureMasterCatalogDefaults(db: DatabaseState): void {
   if (!Array.isArray(db.lessonPreps) || db.lessonPreps.length === 0) {
     db.lessonPreps = structuredClone(DEFAULT_LESSON_PREPS);
   }
+}
+
+/**
+ * Restores any missing default Văn hóa (3) or STEM Độc bản (4) packages
+ * without overwriting packages the Admin already customized.
+ */
+export function restoreMissingDefaultCourses(db: DatabaseState): {
+  restored: CoursePackage[];
+  courses: CoursePackage[];
+} {
+  if (!Array.isArray(db.courses)) db.courses = [];
+  const existingIds = new Set(db.courses.map((c) => c.id));
+  const existingKeys = new Set(db.courses.map((c) => c.courseKey).filter(Boolean));
+  const restored: CoursePackage[] = [];
+  const allDefaults = [...DEFAULT_VAN_HOA_COURSES, ...DEFAULT_STEM_COURSES];
+  for (const def of allDefaults) {
+    if (!existingIds.has(def.id) && (!def.courseKey || !existingKeys.has(def.courseKey))) {
+      const clone: CoursePackage = {
+        ...structuredClone(def),
+        sortOrder: db.courses.length + 1,
+        updatedAt: new Date().toISOString(),
+      };
+      db.courses.push(clone);
+      restored.push(clone);
+    }
+  }
+  db.masterCatalogSeeded = true;
+  return { restored, courses: db.courses };
 }
 
 /**

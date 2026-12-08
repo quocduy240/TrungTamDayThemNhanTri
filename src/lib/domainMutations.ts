@@ -235,51 +235,309 @@ export function applySiteConfigOverride(
   return db.siteConfigOverrides;
 }
 
+const VALID_CANONICAL_COURSE_KEYS = new Set([
+  'primary_skills',
+  'thcs_full',
+  'thpt_subject',
+  'software_coding',
+  'arduino_robotics',
+  'video_creator',
+  'advanced_it',
+]);
+
+function sanitizeCourseStringList(raw: unknown, maxItems: number, maxLen: number): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((s) => String(s || '').trim().slice(0, maxLen))
+    .filter(Boolean)
+    .slice(0, maxItems);
+}
+
+function sanitizeOptionalAddonPrice(raw: unknown): number | undefined {
+  if (raw === null || raw === '' || raw === false) return undefined;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  return Math.round(Math.min(50_000_000, n));
+}
+
 export function applyCoursePatch(
   db: DatabaseState,
   courseId: string,
   body: Record<string, unknown>,
 ): CoursePackage | null {
-  const idx = db.courses.findIndex((c) => c.id === courseId);
+  const idx = db.courses.findIndex((c) => c.id === courseId || c.courseKey === courseId);
   if (idx < 0) return null;
   const cur = db.courses[idx];
+
+  const nextCategory: CoursePackage['category'] =
+    body.category === 'STEM_DOC_BAN' || body.category === 'VAN_HOA'
+      ? body.category
+      : cur.category;
+
+  const nextLevel: CoursePackage['level'] =
+    body.level === 'CAP_1' || body.level === 'CAP_2' || body.level === 'CAP_3'
+      ? body.level
+      : cur.level;
+
+  const nextBillingModel: CoursePackage['billingModel'] =
+    body.billingModel === 'TUTORING' ||
+    body.billingModel === 'ALL_IN_ONE' ||
+    body.billingModel === 'PER_SUBJECT'
+      ? body.billingModel
+      : cur.billingModel;
+
+  let nextCourseKey = cur.courseKey;
+  if ('courseKey' in body) {
+    const rawKey = String(body.courseKey || '').trim();
+    if (!rawKey) {
+      nextCourseKey = undefined;
+    } else if (VALID_CANONICAL_COURSE_KEYS.has(rawKey)) {
+      nextCourseKey = rawKey as CoursePackage['courseKey'];
+    }
+  }
+
+  const nextMonthlyPrice =
+    body.monthlyPrice !== undefined && Number.isFinite(Number(body.monthlyPrice))
+      ? Math.round(Math.max(0, Math.min(50_000_000, Number(body.monthlyPrice))))
+      : cur.monthlyPrice;
+
+  const nextAnnualDiscount =
+    body.annualDiscountPercent !== undefined && Number.isFinite(Number(body.annualDiscountPercent))
+      ? Math.round(Math.max(0, Math.min(60, Number(body.annualDiscountPercent))) * 10) / 10
+      : cur.annualDiscountPercent;
+
+  const nextMaxGroup =
+    body.maxGroupSize !== undefined && Number.isFinite(Number(body.maxGroupSize))
+      ? Math.round(Math.max(1, Math.min(40, Number(body.maxGroupSize))))
+      : cur.maxGroupSize;
+
+  const nextSortOrder =
+    body.sortOrder !== undefined && Number.isFinite(Number(body.sortOrder))
+      ? Math.round(Math.max(-1000, Math.min(10000, Number(body.sortOrder))))
+      : cur.sortOrder;
+
+  const nextBoarding =
+    'boardingAddonPrice' in body
+      ? sanitizeOptionalAddonPrice(body.boardingAddonPrice)
+      : cur.boardingAddonPrice;
+
+  const nextShuttle =
+    'shuttleAddonPrice' in body
+      ? sanitizeOptionalAddonPrice(body.shuttleAddonPrice)
+      : cur.shuttleAddonPrice;
+
   const updated: CoursePackage = {
     ...cur,
-    title: typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 180) : cur.title,
-    titleEn: typeof body.titleEn === 'string' && body.titleEn.trim() ? body.titleEn.trim().slice(0, 180) : cur.titleEn,
-    grades: typeof body.grades === 'string' && body.grades.trim() ? body.grades.trim().slice(0, 80) : cur.grades,
-    monthlyPrice:
-      typeof body.monthlyPrice === 'number' && Number.isFinite(body.monthlyPrice)
-        ? Math.max(0, Math.min(50000000, body.monthlyPrice))
-        : cur.monthlyPrice,
-    annualDiscountPercent:
-      typeof body.annualDiscountPercent === 'number' && Number.isFinite(body.annualDiscountPercent)
-        ? Math.max(0, Math.min(50, body.annualDiscountPercent))
-        : cur.annualDiscountPercent,
-    boardingAddonPrice:
-      typeof body.boardingAddonPrice === 'number' && Number.isFinite(body.boardingAddonPrice)
-        ? Math.max(0, body.boardingAddonPrice)
-        : cur.boardingAddonPrice,
-    shuttleAddonPrice:
-      typeof body.shuttleAddonPrice === 'number' && Number.isFinite(body.shuttleAddonPrice)
-        ? Math.max(0, body.shuttleAddonPrice)
-        : cur.shuttleAddonPrice,
+    courseKey: nextCourseKey,
+    category: nextCategory,
+    level: nextLevel,
+    billingModel: nextBillingModel,
+    title:
+      typeof body.title === 'string' && body.title.trim()
+        ? body.title.trim().slice(0, 180)
+        : cur.title,
+    titleEn:
+      typeof body.titleEn === 'string'
+        ? body.titleEn.trim().slice(0, 180)
+        : cur.titleEn,
+    grades:
+      typeof body.grades === 'string' && body.grades.trim()
+        ? body.grades.trim().slice(0, 100)
+        : cur.grades,
+    monthlyPrice: nextMonthlyPrice,
+    unitLabel:
+      typeof body.unitLabel === 'string' && body.unitLabel.trim()
+        ? body.unitLabel.trim().slice(0, 40)
+        : cur.unitLabel,
+    maxGroupSize: nextMaxGroup,
+    annualDiscountPercent: nextAnnualDiscount,
+    boardingAddonPrice: nextBoarding,
+    shuttleAddonPrice: nextShuttle,
     subjects: Array.isArray(body.subjects)
-      ? body.subjects.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 15)
+      ? sanitizeCourseStringList(body.subjects, 20, 220)
       : cur.subjects,
     highlights: Array.isArray(body.highlights)
-      ? body.highlights.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 10)
+      ? sanitizeCourseStringList(body.highlights, 15, 360)
       : cur.highlights,
     highlightsEn: Array.isArray(body.highlightsEn)
-      ? body.highlightsEn.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 10)
+      ? sanitizeCourseStringList(body.highlightsEn, 15, 360)
       : cur.highlightsEn,
     imageUrl:
       typeof body.imageUrl === 'string' && body.imageUrl.trim()
-        ? (sanitizeSafeUrl(body.imageUrl, true) || cur.imageUrl)
+        ? sanitizeSafeUrl(body.imageUrl, true) || cur.imageUrl
         : cur.imageUrl,
+    badgeNote:
+      typeof body.badgeNote === 'string'
+        ? body.badgeNote.trim().slice(0, 180) || undefined
+        : cur.badgeNote,
+    teacherSummary:
+      typeof body.teacherSummary === 'string'
+        ? body.teacherSummary.trim().slice(0, 240) || undefined
+        : cur.teacherSummary,
+    ctaLabel:
+      typeof body.ctaLabel === 'string'
+        ? body.ctaLabel.trim().slice(0, 80) || undefined
+        : cur.ctaLabel,
+    sortOrder: nextSortOrder,
+    isActive: typeof body.isActive === 'boolean' ? body.isActive : cur.isActive,
+    updatedAt: new Date().toISOString(),
   };
+
   db.courses[idx] = updated;
+  db.masterCatalogSeeded = true;
   return updated;
+}
+
+export function createCoursePackageMutation(
+  db: DatabaseState,
+  body: Record<string, unknown>,
+): { course?: CoursePackage; error?: string } {
+  if (!Array.isArray(db.courses)) db.courses = [];
+
+  const title = typeof body.title === 'string' ? body.title.trim().slice(0, 180) : '';
+  if (title.length < 3) {
+    return { error: 'Vui lòng nhập tên gói khóa học (tối thiểu 3 ký tự).' };
+  }
+
+  const grades =
+    typeof body.grades === 'string' && body.grades.trim()
+      ? body.grades.trim().slice(0, 100)
+      : 'Lớp 1 – Lớp 12';
+
+  const category: CoursePackage['category'] =
+    body.category === 'STEM_DOC_BAN' ? 'STEM_DOC_BAN' : 'VAN_HOA';
+
+  const level: CoursePackage['level'] =
+    body.level === 'CAP_1' || body.level === 'CAP_2' || body.level === 'CAP_3'
+      ? body.level
+      : 'CAP_2';
+
+  const billingModel: CoursePackage['billingModel'] =
+    body.billingModel === 'TUTORING' ||
+    body.billingModel === 'ALL_IN_ONE' ||
+    body.billingModel === 'PER_SUBJECT'
+      ? body.billingModel
+      : category === 'STEM_DOC_BAN'
+        ? 'TUTORING'
+        : level === 'CAP_3'
+          ? 'PER_SUBJECT'
+          : level === 'CAP_1'
+            ? 'TUTORING'
+            : 'ALL_IN_ONE';
+
+  const rawKey = typeof body.courseKey === 'string' ? body.courseKey.trim() : '';
+  const courseKey = VALID_CANONICAL_COURSE_KEYS.has(rawKey)
+    ? (rawKey as CoursePackage['courseKey'])
+    : undefined;
+
+  const rawSlug =
+    typeof body.id === 'string' && body.id.trim()
+      ? body.id
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 56)
+      : '';
+
+  const baseId = rawSlug || `course-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  let finalId = baseId;
+  let suffix = 2;
+  while (db.courses.some((c) => c.id === finalId)) {
+    finalId = `${baseId.slice(0, 50)}-${suffix++}`;
+  }
+
+  const monthlyPrice = Number.isFinite(Number(body.monthlyPrice))
+    ? Math.round(Math.max(0, Math.min(50_000_000, Number(body.monthlyPrice))))
+    : 0;
+
+  const annualDiscountPercent = Number.isFinite(Number(body.annualDiscountPercent))
+    ? Math.round(Math.max(0, Math.min(60, Number(body.annualDiscountPercent))) * 10) / 10
+    : 10;
+
+  const maxGroupSize = Number.isFinite(Number(body.maxGroupSize))
+    ? Math.round(Math.max(1, Math.min(40, Number(body.maxGroupSize))))
+    : 7;
+
+  const defaultImage =
+    category === 'STEM_DOC_BAN'
+      ? '/assets/stem/software_coding.jpg'
+      : level === 'CAP_1'
+        ? '/assets/activities/primary_tutoring.jpg'
+        : level === 'CAP_3'
+          ? '/assets/aistudio/IMG_9567_b3861143.webp'
+          : '/assets/aistudio/IMG_9559_62d21d91.webp';
+
+  const safeImageUrl =
+    typeof body.imageUrl === 'string' && body.imageUrl.trim()
+      ? sanitizeSafeUrl(body.imageUrl, true) || defaultImage
+      : defaultImage;
+
+  const maxOrder = db.courses.reduce((m, c, i) => Math.max(m, typeof c.sortOrder === 'number' ? c.sortOrder : i + 1), 0);
+  const sortOrder =
+    body.sortOrder !== undefined && Number.isFinite(Number(body.sortOrder))
+      ? Math.round(Math.max(-1000, Math.min(10000, Number(body.sortOrder))))
+      : maxOrder + 1;
+
+  const course: CoursePackage = {
+    id: finalId,
+    courseKey,
+    category,
+    level,
+    title,
+    titleEn:
+      typeof body.titleEn === 'string' && body.titleEn.trim()
+        ? body.titleEn.trim().slice(0, 180)
+        : title,
+    grades,
+    billingModel,
+    monthlyPrice,
+    unitLabel:
+      typeof body.unitLabel === 'string' && body.unitLabel.trim()
+        ? body.unitLabel.trim().slice(0, 40)
+        : billingModel === 'PER_SUBJECT'
+          ? '/ môn / tháng'
+          : '/ tháng',
+    maxGroupSize,
+    annualDiscountPercent,
+    boardingAddonPrice: sanitizeOptionalAddonPrice(body.boardingAddonPrice),
+    shuttleAddonPrice: sanitizeOptionalAddonPrice(body.shuttleAddonPrice),
+    subjects: sanitizeCourseStringList(body.subjects, 20, 220),
+    highlights: sanitizeCourseStringList(body.highlights, 15, 360),
+    highlightsEn: sanitizeCourseStringList(body.highlightsEn, 15, 360),
+    imageUrl: safeImageUrl,
+    badgeNote:
+      typeof body.badgeNote === 'string' && body.badgeNote.trim()
+        ? body.badgeNote.trim().slice(0, 180)
+        : undefined,
+    teacherSummary:
+      typeof body.teacherSummary === 'string' && body.teacherSummary.trim()
+        ? body.teacherSummary.trim().slice(0, 240)
+        : undefined,
+    ctaLabel:
+      typeof body.ctaLabel === 'string' && body.ctaLabel.trim()
+        ? body.ctaLabel.trim().slice(0, 80)
+        : undefined,
+    sortOrder,
+    isActive: typeof body.isActive === 'boolean' ? body.isActive : true,
+    updatedAt: new Date().toISOString(),
+  };
+
+  db.courses.push(course);
+  db.masterCatalogSeeded = true;
+  return { course };
+}
+
+export function deleteCoursePackageMutation(
+  db: DatabaseState,
+  courseId: string,
+): { deleted?: CoursePackage; error?: string } {
+  if (!Array.isArray(db.courses)) return { error: 'Không tìm thấy gói khóa học cần xóa.' };
+  const idx = db.courses.findIndex((c) => c.id === courseId);
+  if (idx < 0) return { error: 'Không tìm thấy gói khóa học cần xóa.' };
+  const [deleted] = db.courses.splice(idx, 1);
+  db.masterCatalogSeeded = true;
+  return { deleted };
 }
 
 // =========================================================================

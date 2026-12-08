@@ -14,6 +14,9 @@ import {
   listLocalMediaImages,
   deleteLocalMediaImage,
   countLocalMediaImages,
+  saveLocalBrandGalleryImage,
+  readLocalBrandGalleryImage,
+  listLocalBrandGalleryKeys,
 } from './server/db.ts';
 import { queryGdptGradebook } from './src/lib/gdptD1Repository.ts';
 import { FANPAGE_POSTS_FEED, OFFICIAL_FANPAGE_URL, REAL_CENTER_GALLERY } from './server/seedData.ts';
@@ -114,6 +117,7 @@ import {
   buildDynamicTokensPayload,
   DEFAULT_PRICING_RULES,
   resolveDynamicTokens,
+  restoreMissingDefaultCourses,
 } from './src/lib/dynamicTokensEngine.ts';
 import {
   MASTER_60_ARTICLES,
@@ -263,6 +267,7 @@ import {
   commitBulkTeacherScores,
   createCampus,
   createCommunityPost,
+  createCoursePackageMutation,
   createGmailAccessBackup,
   createPedagogicalNote,
   createPendingExamArchiveJob,
@@ -270,6 +275,7 @@ import {
   createTeacherResource,
   deleteCampus,
   deleteCommunityPost,
+  deleteCoursePackageMutation,
   deleteD1RoleInvite,
   deletePedagogicalNote,
   deleteSchool,
@@ -611,7 +617,8 @@ app.get('/api/v1/bootstrap', (_req, res) => {
   const db = loadDb();
   const levelVis = sanitizeLevelVisibility(db.levelVisibility);
   const hasEnvAdminPasscode = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim());
-  const visibleCourses = db.courses
+  const visibleCourses = [...db.courses]
+    .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999))
     .map((c) => applyVisibilityToCourse(c, levelVis))
     .filter((c): c is NonNullable<typeof c> => Boolean(c));
   const visibleExams = db.exams.filter((ex) => isGradePublished(ex.grade, levelVis));
@@ -5454,6 +5461,109 @@ app.delete('/api/v1/media/:year/:month/:file', requireAuth(['ADMIN']), (req: Aut
   res.json({ ok: true, deleted: true });
 });
 
+// ============================================================
+// BRAND GALLERY R2-PARITY ROUTES (6 Pillars A..F & 60 Articles)
+// ============================================================
+const handleServeBrandGallery = (req: express.Request, res: express.Response) => {
+  const setLetter = String(req.params.set || '').trim().toUpperCase();
+  const fileName = String(req.params.file || '').trim();
+  const found = readLocalBrandGalleryImage(setLetter, fileName);
+  if (!found) {
+    res.status(404).json({ error: 'Không tìm thấy ảnh thương hiệu.' });
+    return;
+  }
+  if (req.headers['if-none-match'] === found.etag) {
+    res.setHeader('ETag', found.etag);
+    res.setHeader('Cache-Control', found.cacheControl);
+    res.setHeader('X-Brand-Gallery-Source', found.source);
+    res.status(304).end();
+    return;
+  }
+  res.setHeader('Content-Type', found.mimeType);
+  res.setHeader('ETag', found.etag);
+  res.setHeader('Cache-Control', found.cacheControl);
+  res.setHeader('X-Brand-Gallery-Source', found.source);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.send(found.buffer);
+};
+
+app.get('/api/media/brand-gallery/:set/:file', handleServeBrandGallery);
+app.get('/media/brand-gallery/:set/:file', handleServeBrandGallery);
+
+app.get('/api/admin/media/brand-gallery', requireAuth(['ADMIN']), (_req: AuthedRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const items = listLocalBrandGalleryKeys();
+  res.json({
+    ok: true,
+    storage: 'LOCAL',
+    items,
+    totalCount: items.length,
+  });
+});
+
+app.post('/api/admin/media/upload', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const clientIp = req.ip || 'local';
+  if (isRateLimited(clientIp, 'brand-media-upload', 60, 5 * 60_000)) {
+    res.status(429).json({ error: 'Bạn tải ảnh quá nhanh. Vui lòng thử lại sau ít phút.' });
+    return;
+  }
+  const r2Key = String(req.body?.r2Key || req.body?.key || '').trim();
+  const imageBase64 = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64 : '';
+  const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType : 'image/webp';
+  const articleId = typeof req.body?.articleId === 'string' ? req.body.articleId.trim() : '';
+
+  if (!r2Key || !imageBase64) {
+    res.status(400).json({ error: 'Thiếu đường dẫn r2Key hoặc dữ liệu ảnh tải lên.' });
+    return;
+  }
+
+  try {
+    const uploaded = saveLocalBrandGalleryImage(r2Key, imageBase64, mimeType);
+    const versionedUrl = `${uploaded.url}?v=${Date.now()}`;
+    const db = loadDb();
+    let updatedArticleId: string | undefined;
+
+    if (articleId) {
+      const merged = mergeWithMaster60Articles(db.editorialArticles);
+      const found = merged.find((a) => a.id === articleId);
+      if (found) {
+        const list = Array.isArray(db.editorialArticles) ? db.editorialArticles : [];
+        const existingIdx = list.findIndex((a) => a.id === articleId);
+        const nextArticle = {
+          ...found,
+          coverR2Key: uploaded.key,
+          coverImageUrl: versionedUrl,
+          updatedAt: new Date().toISOString(),
+        };
+        if (existingIdx >= 0) {
+          list[existingIdx] = nextArticle;
+        } else {
+          list.push(nextArticle);
+        }
+        db.editorialArticles = list;
+        updatedArticleId = articleId;
+      }
+    }
+
+    appendAuditLog(db, {
+      actorEmail: req.user!.email,
+      actorRole: req.user!.role,
+      action: 'BRAND_MEDIA_UPLOADED',
+      targetLabel: uploaded.key,
+      detail: `Cập nhật ảnh thương hiệu đóng logo chìm ${uploaded.mimeType} (${Math.round(uploaded.sizeBytes / 1024)} KB)${updatedArticleId ? ` · gắn bài ${updatedArticleId}` : ''}.`,
+    });
+    saveDb(db);
+    res.status(201).json({
+      ok: true,
+      ...uploaded,
+      versionedUrl,
+      updatedArticleId,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Không thể tải ảnh thương hiệu.' });
+  }
+});
+
 app.post('/api/v1/timetable/smart-sync', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
   const rows = Array.isArray(req.body?.rows) ? (req.body.rows as Record<string, unknown>[]) : [];
   const rawMode = String(req.body?.mode || 'UPSERT').toUpperCase();
@@ -7728,6 +7838,13 @@ app.post('/api/v1/articles', requireAuth(['MANAGER']), (req: AuthedRequest, res)
     pillar,
     orderNum: Number.isFinite(Number(req.body?.orderNum)) ? Number(req.body.orderNum) : undefined,
     brandCoverCode: typeof req.body?.brandCoverCode === 'string' ? req.body.brandCoverCode.trim().slice(0, 16) : undefined,
+    coverR2Key:
+      typeof req.body?.coverR2Key === 'string' &&
+      /^public\/brand-gallery\/([A-F])\/([a-zA-Z0-9_-]{2,96}\.(?:webp|png|jpg|jpeg))$/.test(
+        req.body.coverR2Key.trim(),
+      )
+        ? req.body.coverR2Key.trim()
+        : undefined,
     linkedCourseId: typeof req.body?.linkedCourseId === 'string' ? req.body.linkedCourseId.trim().slice(0, 60) : undefined,
     linkedModule: typeof req.body?.linkedModule === 'string' ? req.body.linkedModule.trim().slice(0, 60) : undefined,
     excerpt,
@@ -7779,6 +7896,14 @@ app.patch('/api/v1/articles/:id', requireAuth(['MANAGER']), (req: AuthedRequest,
   }
   if (typeof req.body?.brandCoverCode === 'string') {
     article.brandCoverCode = req.body.brandCoverCode.trim().slice(0, 16);
+  }
+  if (typeof req.body?.coverR2Key === 'string') {
+    const trimmedKey = req.body.coverR2Key.trim();
+    if (!trimmedKey) {
+      article.coverR2Key = undefined;
+    } else if (/^public\/brand-gallery\/([A-F])\/([a-zA-Z0-9_-]{2,96}\.(?:webp|png|jpg|jpeg))$/.test(trimmedKey)) {
+      article.coverR2Key = trimmedKey;
+    }
   }
   if (typeof req.body?.linkedCourseId === 'string') {
     article.linkedCourseId = req.body.linkedCourseId.trim().slice(0, 60) || undefined;
@@ -8127,6 +8252,61 @@ app.patch('/api/v1/site-config', requireAuth(['ADMIN']), (req: AuthedRequest, re
   res.json({ siteConfigOverrides: overrides, stateVersion: db.stateVersion });
 });
 
+app.get('/api/v1/courses', (req: AuthedRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const db = loadDb();
+  const authHeader = String(req.headers.authorization || '');
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const caller = req.user || (bearer ? verifySessionToken(bearer) : null);
+  const isAdminCaller = caller?.role === 'ADMIN' || caller?.role === 'SUPER_ADMIN';
+  const sorted = [...(db.courses || [])].sort(
+    (a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999),
+  );
+  const courses = isAdminCaller ? sorted : sorted.filter((c) => c.isActive !== false);
+  res.json({
+    ok: true,
+    courses,
+    dynamicTokens: buildDynamicTokensPayload(db),
+    stateVersion: db.stateVersion,
+  });
+});
+
+app.post('/api/v1/courses', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const { course, error } = createCoursePackageMutation(
+    db,
+    (req.body || {}) as Record<string, unknown>,
+  );
+  if (error || !course) {
+    res.status(400).json({ error: error || 'Dữ liệu gói khóa học không hợp lệ.' });
+    return;
+  }
+  db.dynamicTokensUpdatedAt = new Date().toISOString();
+  saveDb(db);
+  res.status(201).json({
+    ok: true,
+    course,
+    courses: db.courses,
+    dynamicTokens: buildDynamicTokensPayload(db),
+    stateVersion: db.stateVersion,
+  });
+});
+
+app.post('/api/v1/courses/restore-defaults', requireAuth(['ADMIN']), (_req: AuthedRequest, res) => {
+  const db = loadDb();
+  const { restored, courses } = restoreMissingDefaultCourses(db);
+  db.dynamicTokensUpdatedAt = new Date().toISOString();
+  saveDb(db);
+  res.json({
+    ok: true,
+    restoredCount: restored.length,
+    restored,
+    courses,
+    dynamicTokens: buildDynamicTokensPayload(db),
+    stateVersion: db.stateVersion,
+  });
+});
+
 app.patch('/api/v1/courses/:id', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
   const db = loadDb();
   const updated = applyCoursePatch(db, String(req.params.id), (req.body || {}) as Record<string, unknown>);
@@ -8137,7 +8317,27 @@ app.patch('/api/v1/courses/:id', requireAuth(['ADMIN']), (req: AuthedRequest, re
   db.dynamicTokensUpdatedAt = new Date().toISOString();
   saveDb(db);
   res.json({
+    ok: true,
     course: updated,
+    courses: db.courses,
+    dynamicTokens: buildDynamicTokensPayload(db),
+    stateVersion: db.stateVersion,
+  });
+});
+
+app.delete('/api/v1/courses/:id', requireAuth(['ADMIN']), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const { deleted, error } = deleteCoursePackageMutation(db, String(req.params.id));
+  if (error || !deleted) {
+    res.status(404).json({ error: error || 'Không tìm thấy gói khóa học cần xóa.' });
+    return;
+  }
+  db.dynamicTokensUpdatedAt = new Date().toISOString();
+  saveDb(db);
+  res.json({
+    ok: true,
+    deleted,
+    courses: db.courses,
     dynamicTokens: buildDynamicTokensPayload(db),
     stateVersion: db.stateVersion,
   });

@@ -1,6 +1,15 @@
 import type { MediaUploadResult } from '../../src/types.ts';
+import {
+  BRAND_PILLAR_GALLERY,
+  BRAND_R2_KEY_REGEX,
+  type BrandPillarSet,
+} from '../../src/lib/brandGalleryConfig.ts';
 import { SECURITY_HEADERS } from './security.ts';
 import type { MediaVaultItem, WorkerEnv } from './types.ts';
+
+function getPrimaryMediaBucket(env: WorkerEnv): WorkerEnv['R2_MEDIA'] {
+  return env.R2_MEDIA || env.MEDIA_BUCKET;
+}
 
 const WORKER_MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const WORKER_MAX_PDF_BYTES = 8 * 1024 * 1024;
@@ -432,6 +441,173 @@ export async function offloadInlineBase64ImagesToR2(
   }
 
   return { migratedCount, savedBytes, r2Attached: true };
+}
+
+export async function uploadBrandGalleryImageToR2(
+  env: WorkerEnv,
+  input: {
+    r2Key: string;
+    dataUrlOrBase64: string;
+    mimeType?: string;
+    uploadedBy?: string;
+  },
+): Promise<MediaUploadResult> {
+  const keyMatch = String(input.r2Key || '').trim().match(BRAND_R2_KEY_REGEX);
+  if (!keyMatch) {
+    throw new Error(
+      'Khóa R2 không hợp lệ. Chỉ chấp nhận public/brand-gallery/{A..F}/{ten-tep}.webp|png|jpg.',
+    );
+  }
+  const setLetter = keyMatch[1] as BrandPillarSet;
+  const fileName = keyMatch[2];
+  const r2Key = `public/brand-gallery/${setLetter}/${fileName}`;
+
+  const decoded = decodeBase64ToBytes(input.dataUrlOrBase64, input.mimeType);
+  if (decoded.ext === 'pdf') {
+    throw new Error('Kho ảnh thương hiệu chỉ hỗ trợ ảnh WebP, PNG hoặc JPEG.');
+  }
+
+  const bucket = getPrimaryMediaBucket(env);
+  if (!bucket) {
+    throw new Error('Cloudflare R2 (R2_MEDIA / MEDIA_BUCKET) chưa được cấu hình trên Worker.');
+  }
+
+  const isMaster = fileName === BRAND_PILLAR_GALLERY[setLetter].masterFileName;
+  await bucket.put(r2Key, decoded.bytes, {
+    httpMetadata: {
+      contentType: decoded.mimeType,
+      cacheControl: isMaster ? 'public, max-age=31536000, immutable' : 'public, max-age=86400',
+    },
+    customMetadata: {
+      uploadedBy: String(input.uploadedBy || 'admin').slice(0, 100),
+      pillarSet: setLetter,
+      brandWatermarked: 'true',
+    },
+  });
+
+  return {
+    url: `/api/media/brand-gallery/${setLetter}/${fileName}`,
+    key: r2Key,
+    mimeType: decoded.mimeType,
+    sizeBytes: decoded.bytes.length,
+    storage: 'R2',
+  };
+}
+
+export async function serveBrandGalleryFromR2(
+  request: Request,
+  env: WorkerEnv,
+  setLetter: string,
+  fileName: string,
+): Promise<Response> {
+  if (!/^[A-F]$/.test(setLetter) || !/^[a-zA-Z0-9_-]{2,96}\.(?:webp|png|jpg|jpeg)$/.test(fileName)) {
+    return new Response(JSON.stringify({ error: 'Đường dẫn ảnh thương hiệu không hợp lệ.' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS },
+    });
+  }
+
+  const setKey = setLetter as BrandPillarSet;
+  const pillarSpec = BRAND_PILLAR_GALLERY[setKey];
+  const bucket = getPrimaryMediaBucket(env);
+  const exactKey = `public/brand-gallery/${setKey}/${fileName}`;
+  const isMaster = fileName === pillarSpec.masterFileName;
+
+  if (bucket) {
+    let obj = await bucket.get(exactKey);
+    let source: 'exact' | 'pillar-master' = 'exact';
+    let cacheControl = isMaster ? 'public, max-age=31536000, immutable' : 'public, max-age=86400';
+
+    if ((!obj || !obj.body) && !isMaster) {
+      obj = await bucket.get(pillarSpec.masterR2Key);
+      source = 'pillar-master';
+      cacheControl = 'public, max-age=86400';
+    }
+
+    if (obj && obj.body) {
+      const etag = obj.httpEtag || `"${source}-${exactKey}"`;
+      const ifNoneMatch = request.headers.get('If-None-Match');
+      if (ifNoneMatch && ifNoneMatch === etag) {
+        return new Response(null, {
+          status: 304,
+          headers: {
+            ETag: etag,
+            'Cache-Control': cacheControl,
+            'X-Brand-Gallery-Source': source,
+            ...SECURITY_HEADERS,
+          },
+        });
+      }
+
+      const ext = fileName.split('.').pop()?.toLowerCase();
+      const fallbackMime =
+        ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : 'image/webp';
+
+      return new Response(obj.body, {
+        status: 200,
+        headers: {
+          'Content-Type': obj.httpMetadata?.contentType || fallbackMime,
+          'Cache-Control': cacheControl,
+          ETag: etag,
+          'X-Brand-Gallery-Source': source,
+          ...SECURITY_HEADERS,
+        },
+      });
+    }
+  }
+
+  // Graceful fallback to bundled static photography until Admin uploads R2 pillar/article WebP
+  const fallbackUrl = new URL(pillarSpec.localFallbackUrl, request.url);
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: fallbackUrl.pathname,
+      'Cache-Control': 'public, max-age=300',
+      'X-Brand-Gallery-Source': 'local-fallback',
+      ...SECURITY_HEADERS,
+    },
+  });
+}
+
+export async function listBrandGalleryR2Keys(env: WorkerEnv): Promise<
+  Array<{
+    key: string;
+    set: BrandPillarSet;
+    fileName: string;
+    url: string;
+    sizeBytes: number;
+    uploadedAt: string;
+  }>
+> {
+  const bucket = getPrimaryMediaBucket(env);
+  if (!bucket) return [];
+  const listed = await bucket.list({
+    prefix: 'public/brand-gallery/',
+    limit: 250,
+  });
+  const items: Array<{
+    key: string;
+    set: BrandPillarSet;
+    fileName: string;
+    url: string;
+    sizeBytes: number;
+    uploadedAt: string;
+  }> = [];
+  for (const obj of listed.objects || []) {
+    const match = obj.key.match(BRAND_R2_KEY_REGEX);
+    if (!match) continue;
+    const set = match[1] as BrandPillarSet;
+    const fileName = match[2];
+    items.push({
+      key: obj.key,
+      set,
+      fileName,
+      url: `/api/media/brand-gallery/${set}/${fileName}`,
+      sizeBytes: Number(obj.size || 0),
+      uploadedAt: obj.uploaded ? new Date(obj.uploaded).toISOString() : new Date().toISOString(),
+    });
+  }
+  return items;
 }
 
 

@@ -1492,6 +1492,114 @@ export async function savePricingRulesAndCourses(payload: {
   });
 }
 
+export async function fetchCoursePackages(): Promise<{
+  ok: boolean;
+  courses: CoursePackage[];
+  dynamicTokens: DynamicTokensPayload;
+  stateVersion?: number;
+}> {
+  return apiRequest('/api/v1/courses');
+}
+
+export async function createCoursePackage(
+  payload: Omit<CoursePackage, 'id'> & { id?: string },
+): Promise<{
+  ok: boolean;
+  course: CoursePackage;
+  courses: CoursePackage[];
+  dynamicTokens: DynamicTokensPayload;
+  stateVersion?: number;
+}> {
+  return apiRequest('/api/v1/courses', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateCoursePackage(
+  id: string,
+  patch: Omit<Partial<CoursePackage>, 'boardingAddonPrice' | 'shuttleAddonPrice' | 'courseKey'> & {
+    boardingAddonPrice?: number | null;
+    shuttleAddonPrice?: number | null;
+    courseKey?: CoursePackage['courseKey'] | '' | null;
+  },
+): Promise<{
+  ok: boolean;
+  course: CoursePackage;
+  courses: CoursePackage[];
+  dynamicTokens: DynamicTokensPayload;
+  stateVersion?: number;
+}> {
+  return apiRequest(`/api/v1/courses/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteCoursePackage(id: string): Promise<{
+  ok: boolean;
+  deleted: CoursePackage;
+  courses: CoursePackage[];
+  dynamicTokens: DynamicTokensPayload;
+  stateVersion?: number;
+}> {
+  return apiRequest(`/api/v1/courses/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function restoreDefaultCoursePackages(): Promise<{
+  ok: boolean;
+  restoredCount: number;
+  restored: CoursePackage[];
+  courses: CoursePackage[];
+  dynamicTokens: DynamicTokensPayload;
+  stateVersion?: number;
+}> {
+  return apiRequest('/api/v1/courses/restore-defaults', {
+    method: 'POST',
+  });
+}
+
+export interface BrandGalleryInventoryItem {
+  key: string;
+  set: 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+  fileName: string;
+  url: string;
+  sizeBytes: number;
+  uploadedAt: string;
+}
+
+export async function fetchBrandGalleryInventory(): Promise<{
+  ok: boolean;
+  storage: 'R2' | 'LOCAL' | 'NONE';
+  items: BrandGalleryInventoryItem[];
+  totalCount: number;
+}> {
+  return apiRequest('/api/admin/media/brand-gallery');
+}
+
+export async function uploadBrandGalleryImage(payload: {
+  r2Key: string;
+  imageBase64: string;
+  mimeType?: string;
+  articleId?: string;
+}): Promise<{
+  ok: boolean;
+  url: string;
+  versionedUrl: string;
+  key: string;
+  mimeType: string;
+  sizeBytes: number;
+  storage: 'R2' | 'LOCAL';
+  updatedArticleId?: string;
+}> {
+  return apiRequest('/api/admin/media/upload', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function createLessonPrep(payload: {
   title: string;
   grade: number;

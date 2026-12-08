@@ -191,6 +191,7 @@ import {
   commitBulkTeacherScores,
   createCampus,
   createCommunityPost,
+  createCoursePackageMutation,
   createGmailAccessBackup,
   createPedagogicalNote,
   createPendingExamArchiveJob,
@@ -198,6 +199,7 @@ import {
   createTeacherResource,
   deleteCampus,
   deleteCommunityPost,
+  deleteCoursePackageMutation,
   deleteD1RoleInvite,
   deletePedagogicalNote,
   deleteSchool,
@@ -284,6 +286,7 @@ import {
   buildDynamicTokensPayload,
   DEFAULT_PRICING_RULES,
   resolveDynamicTokens,
+  restoreMissingDefaultCourses,
 } from '../src/lib/dynamicTokensEngine.ts';
 import {
   MASTER_60_ARTICLES,
@@ -354,8 +357,11 @@ import {
 import {
   decodeBase64ToBytes,
   deleteR2Media,
+  listBrandGalleryR2Keys,
   listR2Media,
+  serveBrandGalleryFromR2,
   serveMediaFromR2,
+  uploadBrandGalleryImageToR2,
   uploadMediaToR2,
 } from './lib/r2Media.ts';
 
@@ -713,7 +719,8 @@ export async function handleApiRequest(
     const db = await loadState(env);
     const levelVis = sanitizeLevelVisibility(db.levelVisibility);
     const hasEnvPass = Boolean(env.ADMIN_PASSCODE && env.ADMIN_PASSCODE.trim());
-    const visibleCourses = (db.courses || [])
+    const visibleCourses = [...(db.courses || [])]
+      .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999))
       .map((c) => applyVisibilityToCourse(c, levelVis))
       .filter((c): c is NonNullable<typeof c> => Boolean(c));
     const visibleExams = (db.exams || []).filter((ex) => isGradePublished(ex.grade, levelVis));
@@ -5044,6 +5051,111 @@ export async function handleApiRequest(
     return json({ ok: true, deleted: true });
   }
 
+  // BRAND GALLERY R2 ROUTES (6 Pillars A..F & 60 Articles)
+  const brandMediaMatch = pathname.match(
+    /^\/api\/media\/brand-gallery\/([A-Fa-f])\/([a-zA-Z0-9_-]{2,96}\.(?:webp|png|jpg|jpeg))$/,
+  );
+  if (method === 'GET' && brandMediaMatch) {
+    return serveBrandGalleryFromR2(
+      request,
+      env,
+      brandMediaMatch[1].toUpperCase(),
+      brandMediaMatch[2],
+    );
+  }
+
+  if (method === 'GET' && pathname === '/api/admin/media/brand-gallery') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const items = await listBrandGalleryR2Keys(env);
+    return json({
+      ok: true,
+      storage: env.R2_MEDIA || env.MEDIA_BUCKET ? 'R2' : 'NONE',
+      items,
+      totalCount: items.length,
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/admin/media/upload') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    if (await isWorkerRateLimitedDistributed(request, env, 'brand-media-upload', 60, 5 * 60_000)) {
+      return json({ error: 'Bạn tải ảnh quá nhanh. Vui lòng thử lại sau ít phút.' }, 429);
+    }
+    const b = await readJson<{
+      r2Key?: string;
+      key?: string;
+      imageBase64?: string;
+      mimeType?: string;
+      articleId?: string;
+    }>();
+    const r2Key = String(b.r2Key || b.key || '').trim();
+    const imageBase64 = typeof b.imageBase64 === 'string' ? b.imageBase64 : '';
+    const mimeType = typeof b.mimeType === 'string' ? b.mimeType : 'image/webp';
+    const articleId = typeof b.articleId === 'string' ? b.articleId.trim() : '';
+
+    if (!r2Key || !imageBase64) {
+      return json({ error: 'Thiếu đường dẫn r2Key hoặc dữ liệu ảnh tải lên.' }, 400);
+    }
+
+    try {
+      const uploaded = await uploadBrandGalleryImageToR2(env, {
+        r2Key,
+        dataUrlOrBase64: imageBase64,
+        mimeType,
+        uploadedBy: user!.email,
+      });
+      const versionedUrl = `${uploaded.url}?v=${Date.now()}`;
+      const db = await loadState(env);
+      let updatedArticleId: string | undefined;
+
+      if (articleId) {
+        const merged = mergeWithMaster60Articles(db.editorialArticles);
+        const found = merged.find((a) => a.id === articleId);
+        if (found) {
+          const list = Array.isArray(db.editorialArticles) ? db.editorialArticles : [];
+          const existingIdx = list.findIndex((a) => a.id === articleId);
+          const nextArticle = {
+            ...found,
+            coverR2Key: uploaded.key,
+            coverImageUrl: versionedUrl,
+            updatedAt: new Date().toISOString(),
+          };
+          if (existingIdx >= 0) {
+            list[existingIdx] = nextArticle;
+          } else {
+            list.push(nextArticle);
+          }
+          db.editorialArticles = list;
+          updatedArticleId = articleId;
+        }
+      }
+
+      appendAuditLog(db, {
+        actorEmail: user!.email,
+        actorRole: user!.role,
+        action: 'BRAND_MEDIA_UPLOADED',
+        targetLabel: uploaded.key,
+        detail: `Cập nhật ảnh thương hiệu đóng logo chìm ${uploaded.mimeType} (${Math.round(uploaded.sizeBytes / 1024)} KB) lên Cloudflare R2${updatedArticleId ? ` · gắn bài ${updatedArticleId}` : ''}.`,
+      });
+      await saveState(env, db);
+      return json(
+        {
+          ok: true,
+          ...uploaded,
+          versionedUrl,
+          updatedArticleId,
+        },
+        201,
+      );
+    } catch (err) {
+      return json(
+        { error: err instanceof Error ? err.message : 'Không thể tải ảnh lên Cloudflare R2.' },
+        400,
+      );
+    }
+  }
+
   if (method === 'POST' && pathname === '/api/v1/timetable/smart-sync') {
     const denied = requireRole(['MANAGER']);
     if (denied) return denied;
@@ -7194,6 +7306,13 @@ export async function handleApiRequest(
       pillar,
       orderNum: Number.isFinite(Number(b.orderNum)) ? Number(b.orderNum) : undefined,
       brandCoverCode: typeof b.brandCoverCode === 'string' ? b.brandCoverCode.trim().slice(0, 16) : undefined,
+      coverR2Key:
+        typeof b.coverR2Key === 'string' &&
+        /^public\/brand-gallery\/([A-F])\/([a-zA-Z0-9_-]{2,96}\.(?:webp|png|jpg|jpeg))$/.test(
+          b.coverR2Key.trim(),
+        )
+          ? b.coverR2Key.trim()
+          : undefined,
       linkedCourseId: typeof b.linkedCourseId === 'string' ? b.linkedCourseId.trim().slice(0, 60) : undefined,
       linkedModule: typeof b.linkedModule === 'string' ? b.linkedModule.trim().slice(0, 60) : undefined,
       excerpt,
@@ -7246,6 +7365,14 @@ export async function handleApiRequest(
       if (p >= 1 && p <= 6) article.pillar = p as 1 | 2 | 3 | 4 | 5 | 6;
     }
     if (typeof b.brandCoverCode === 'string') article.brandCoverCode = b.brandCoverCode.trim().slice(0, 16);
+    if (typeof b.coverR2Key === 'string') {
+      const trimmedKey = b.coverR2Key.trim();
+      if (!trimmedKey) {
+        article.coverR2Key = undefined;
+      } else if (/^public\/brand-gallery\/([A-F])\/([a-zA-Z0-9_-]{2,96}\.(?:webp|png|jpg|jpeg))$/.test(trimmedKey)) {
+        article.coverR2Key = trimmedKey;
+      }
+    }
     if (typeof b.linkedCourseId === 'string') article.linkedCourseId = b.linkedCourseId.trim().slice(0, 60) || undefined;
     if (typeof b.linkedModule === 'string') article.linkedModule = b.linkedModule.trim().slice(0, 60) || undefined;
     if (b.status === 'DRAFT' || b.status === 'PUBLISHED') {
@@ -7513,18 +7640,94 @@ export async function handleApiRequest(
     return json({ siteConfigOverrides: overrides, stateVersion: db.stateVersion });
   }
 
-  const coursePatchMatch = pathname.match(/^\/api\/v1\/courses\/([^/]+)$/);
-  if (method === 'PATCH' && coursePatchMatch) {
+  if (method === 'GET' && pathname === '/api/v1/courses') {
+    const db = await loadState(env);
+    const isAdminCaller = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
+    const sorted = [...(db.courses || [])].sort(
+      (a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999),
+    );
+    const courses = isAdminCaller ? sorted : sorted.filter((c) => c.isActive !== false);
+    return json({
+      ok: true,
+      courses,
+      dynamicTokens: buildDynamicTokensPayload(db),
+      stateVersion: db.stateVersion,
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/courses') {
     const denied = requireRole(['ADMIN']);
     if (denied) return denied;
     const db = await loadState(env);
     const b = await readJson<Record<string, unknown>>();
-    const updated = applyCoursePatch(db, decodeURIComponent(coursePatchMatch[1]), b);
+    const { course, error } = createCoursePackageMutation(db, b);
+    if (error || !course) {
+      return json({ error: error || 'Dữ liệu gói khóa học không hợp lệ.' }, 400);
+    }
+    db.dynamicTokensUpdatedAt = new Date().toISOString();
+    await saveState(env, db);
+    return json(
+      {
+        ok: true,
+        course,
+        courses: db.courses,
+        dynamicTokens: buildDynamicTokensPayload(db),
+        stateVersion: db.stateVersion,
+      },
+      201,
+    );
+  }
+
+  if (method === 'POST' && pathname === '/api/v1/courses/restore-defaults') {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const { restored, courses } = restoreMissingDefaultCourses(db);
+    db.dynamicTokensUpdatedAt = new Date().toISOString();
+    await saveState(env, db);
+    return json({
+      ok: true,
+      restoredCount: restored.length,
+      restored,
+      courses,
+      dynamicTokens: buildDynamicTokensPayload(db),
+      stateVersion: db.stateVersion,
+    });
+  }
+
+  const courseItemMatch = pathname.match(/^\/api\/v1\/courses\/([^/]+)$/);
+  if (method === 'PATCH' && courseItemMatch) {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const b = await readJson<Record<string, unknown>>();
+    const updated = applyCoursePatch(db, decodeURIComponent(courseItemMatch[1]), b);
     if (!updated) return json({ error: 'Không tìm thấy khóa học cần cập nhật.' }, 404);
     db.dynamicTokensUpdatedAt = new Date().toISOString();
     await saveState(env, db);
     return json({
+      ok: true,
       course: updated,
+      courses: db.courses,
+      dynamicTokens: buildDynamicTokensPayload(db),
+      stateVersion: db.stateVersion,
+    });
+  }
+
+  if (method === 'DELETE' && courseItemMatch) {
+    const denied = requireRole(['ADMIN']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const { deleted, error } = deleteCoursePackageMutation(db, decodeURIComponent(courseItemMatch[1]));
+    if (error || !deleted) {
+      return json({ error: error || 'Không tìm thấy gói khóa học cần xóa.' }, 404);
+    }
+    db.dynamicTokensUpdatedAt = new Date().toISOString();
+    await saveState(env, db);
+    return json({
+      ok: true,
+      deleted,
+      courses: db.courses,
       dynamicTokens: buildDynamicTokensPayload(db),
       stateVersion: db.stateVersion,
     });
@@ -9056,6 +9259,17 @@ export default {
           500,
         );
       }
+    }
+    const directBrandMatch = url.pathname.match(
+      /^\/media\/brand-gallery\/([A-Fa-f])\/([a-zA-Z0-9_-]{2,96}\.(?:webp|png|jpg|jpeg))$/,
+    );
+    if (request.method === 'GET' && directBrandMatch) {
+      return serveBrandGalleryFromR2(
+        request,
+        env,
+        directBrandMatch[1].toUpperCase(),
+        directBrandMatch[2],
+      );
     }
     if (env.ASSETS) {
       const assetRes = await env.ASSETS.fetch(request);

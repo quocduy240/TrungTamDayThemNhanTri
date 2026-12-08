@@ -316,7 +316,7 @@ export function applyVisibilityToCourse(
   if (activeGrades.length === fullGrades.length) {
     return {
       ...course,
-      grades: fullGrades.map((g) => `Lớp ${g}`).join(' · '),
+      grades: course.grades?.trim() || fullGrades.map((g) => `Lớp ${g}`).join(' · '),
     };
   }
   return {

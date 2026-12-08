@@ -9,7 +9,11 @@ import {
 import { autoSelectContextualImageForArticle } from '../lib/activityImageGallery';
 import { resolveDynamicTokens } from '../lib/dynamicTokensEngine';
 import { ARTICLE_PILLARS, mergeWithMaster60Articles } from '../lib/masterArticlesCatalog';
-import { BrandedArticleCover } from './BrandedArticleCover';
+import {
+  getCrossInsertConfigForArticle,
+  splitArticleHtmlForInlineImage,
+} from '../lib/brandGalleryConfig';
+import { BrandedArticleImage } from './BrandedArticleImage';
 import type {
   BannerPlacement,
   DynamicTokensPayload,
@@ -479,12 +483,14 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                     onClick={() => setActiveArticle(art)}
                     className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs transition-all duration-200 hover:-translate-y-1 hover:border-blue-300 hover:shadow-lg"
                   >
-                    <BrandedArticleCover
+                    <BrandedArticleImage
                       imageUrl={art.coverImageUrl}
+                      coverR2Key={art.coverR2Key}
                       title={art.title}
                       pillar={art.pillar}
                       coverCode={art.brandCoverCode}
                       categoryLabel={art.category}
+                      variant="card"
                       compact
                       className="aspect-[16/10]"
                     />
@@ -573,21 +579,54 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                     </p>
                   )}
                   <div className="mt-5 overflow-hidden rounded-xl border border-slate-200">
-                    <BrandedArticleCover
+                    <BrandedArticleImage
                       imageUrl={activeArticle.coverImageUrl}
+                      coverR2Key={activeArticle.coverR2Key}
                       title={activeArticle.title}
                       pillar={activeArticle.pillar}
                       coverCode={activeArticle.brandCoverCode}
                       categoryLabel={activeArticle.category}
-                      className="aspect-[16/9]"
+                      variant="hero"
+                      className="aspect-video"
                     />
                   </div>
-                  <div
-                    className="mt-6 text-[15px] leading-relaxed text-slate-800 [&_h1]:my-3 [&_h1]:text-2xl [&_h1]:font-extrabold [&_h2]:my-3 [&_h2]:text-xl [&_h2]:font-bold [&_h3]:my-2 [&_h3]:text-lg [&_h3]:font-bold [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-2.5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-6"
-                    dangerouslySetInnerHTML={{
-                      __html: sanitizeRichHtml(activeArticle.contentHtml),
-                    }}
-                  />
+                  {(() => {
+                    const cleanHtml = sanitizeRichHtml(activeArticle.contentHtml);
+                    const { beforeHtml, afterHtml } = splitArticleHtmlForInlineImage(cleanHtml);
+                    const crossSpec = getCrossInsertConfigForArticle(activeArticle);
+                    const proseClass =
+                      'text-[15px] leading-relaxed text-slate-800 [&_h1]:my-3 [&_h1]:text-2xl [&_h1]:font-extrabold [&_h2]:my-3 [&_h2]:text-xl [&_h2]:font-bold [&_h2]:text-[#0F2942] [&_h3]:my-2 [&_h3]:text-lg [&_h3]:font-bold [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-2.5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-6';
+                    return (
+                      <div className="mt-6">
+                        <div
+                          className={proseClass}
+                          dangerouslySetInnerHTML={{ __html: beforeHtml }}
+                        />
+                        <BrandedArticleImage
+                          imageUrl={crossSpec.imageUrl}
+                          fallbackUrl={crossSpec.fallbackUrl}
+                          title={`${activeArticle.title} — ${crossSpec.label}`}
+                          pillar={crossSpec.pillar}
+                          categoryLabel={crossSpec.label}
+                          variant="inline"
+                          caption={crossSpec.caption}
+                          microCtaLabel={crossSpec.ctaLabel}
+                          onMicroCtaClick={() => {
+                            const cid = activeArticle.linkedCourseId;
+                            const linkedMod = activeArticle.linkedModule;
+                            setActiveArticle(null);
+                            onJumpToTarget?.(cid, linkedMod);
+                          }}
+                        />
+                        {afterHtml && (
+                          <div
+                            className={proseClass}
+                            dangerouslySetInnerHTML={{ __html: afterHtml }}
+                          />
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {/* Contextual Conversion Footer inside Reader */}
                   {(() => {

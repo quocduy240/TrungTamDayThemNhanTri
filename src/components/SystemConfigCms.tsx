@@ -51,6 +51,7 @@ import { CloudflareInfraControlPanel } from './CloudflareInfraControlPanel';
 import { R2MediaVaultPanel } from './R2MediaVaultPanel';
 import { SchoolManagerPanel } from './SchoolManagerPanel';
 import { SeasonalAndSlidesCmsPanel } from './SeasonalAndSlidesCmsPanel';
+import { CoursePackagesCrudManager } from './CoursePackagesCrudManager';
 import { DEFAULT_LEVEL_VISIBILITY } from '../lib/gradeLevelConfig';
 import { resolveCampusMapUrl } from '../lib/campusLocationUtils';
 import type { SnapshotDiffPreview } from '../lib/operationsEngine';
@@ -58,7 +59,6 @@ import { ADMIN_EMAIL, ADMIN_EMAIL_SECONDARY, SUPER_ADMIN_EMAIL } from '../lib/fi
 import {
   deleteRoleInvite,
   fetchRbacDirectory,
-  saveCourseToFirestore,
   saveSiteConfigPatch,
   updateUserActiveStatus,
   updateUserProfileRole,
@@ -203,10 +203,6 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
     items: Record<string, unknown>[];
   } | null>(null);
   const [histLoading, setHistLoading] = useState(false);
-
-  // Editable courses state
-  const [courseDrafts, setCourseDrafts] = useState<CoursePackage[]>(courses);
-  const [savingCourseId, setSavingCourseId] = useState<string | null>(null);
 
   // RBAC directory state (backed by Cloudflare D1)
   const [usersList, setUsersList] = useState<UserProfileDoc[]>([]);
@@ -502,10 +498,6 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
     setPolicyDraft(authPolicy);
   }, [authPolicy]);
 
-  useEffect(() => {
-    setCourseDrafts(courses);
-  }, [courses]);
-
   async function loadRbacDirectory() {
     if (!canManageOperationalRbac) return;
     setRbacLoading(true);
@@ -552,21 +544,6 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
   async function handleSaveConfig(e: React.FormEvent) {
     e.preventDefault();
     await saveCurrentSiteForm();
-  }
-
-  async function handleSaveCourse(course: CoursePackage) {
-    setSavingCourseId(course.id);
-    setStatusMsg('');
-    setErrorMsg('');
-    try {
-      await saveCourseToFirestore(course);
-      setStatusMsg(`Đã lưu khóa học "${course.title}" vào Cơ sở dữ liệu chính thức.`);
-      await onRefreshWorkspace?.();
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể lưu khóa học.');
-    } finally {
-      setSavingCourseId(null);
-    }
   }
 
   async function handleSaveAuthPolicy(e: React.FormEvent) {
@@ -1080,73 +1057,14 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
             }}
           />
 
-          {/* Course Packages Live Price Editor */}
-          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-            <div>
-              <h2 className="text-base font-bold text-slate-950">Quản lý Khóa học &amp; Biểu phí Cấp 1 – 2 – 3</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Cập nhật tên gói, học phí hàng tháng, phụ thu bán trú &amp; đưa rước — tự động áp dụng lên Dự toán học phí.
-              </p>
-            </div>
-            <div className="grid lg:grid-cols-3 gap-4">
-              {courseDrafts.map((c, idx) => (
-                <div key={c.id} className="p-4 border border-slate-200 rounded-xl space-y-3">
-                  <p className="text-xs font-bold text-blue-900">{c.grades}</p>
-                  <input
-                    type="text"
-                    value={c.title}
-                    onChange={(e) => {
-                      const next = [...courseDrafts];
-                      next[idx] = { ...c, title: e.target.value };
-                      setCourseDrafts(next);
-                    }}
-                    className="w-full h-9 px-2.5 text-xs font-semibold border border-slate-300 rounded-lg"
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[11px] text-slate-500 mb-0.5">Học phí/tháng (VNĐ)</label>
-                      <input
-                        type="number"
-                        value={c.monthlyPrice}
-                        onChange={(e) => {
-                          const next = [...courseDrafts];
-                          next[idx] = { ...c, monthlyPrice: Number(e.target.value) || 0 };
-                          setCourseDrafts(next);
-                        }}
-                        className="w-full h-8 px-2 text-xs font-mono-num border border-slate-300 rounded-lg"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-slate-500 mb-0.5">Bán trú (VNĐ)</label>
-                      <input
-                        type="number"
-                        value={c.boardingAddonPrice || 0}
-                        onChange={(e) => {
-                          const next = [...courseDrafts];
-                          next[idx] = { ...c, boardingAddonPrice: Number(e.target.value) || 0 };
-                          setCourseDrafts(next);
-                        }}
-                        className="w-full h-8 px-2 text-xs font-mono-num border border-slate-300 rounded-lg"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                    <span className="font-mono-num text-xs font-bold text-slate-700">
-                      {formatVnd(c.monthlyPrice)}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={savingCourseId === c.id}
-                      onClick={() => handleSaveCourse(c)}
-                      className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer"
-                    >
-                      {savingCourseId === c.id ? 'Đang lưu...' : 'Lưu khóa học'}
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+          {/* Full Detailed Course Packages CRUD Manager (3 Văn hóa + 4 STEM Độc bản + Custom) */}
+          <CoursePackagesCrudManager
+            courses={courses}
+            onSaved={async () => {
+              if (onRefreshWorkspace) await onRefreshWorkspace();
+            }}
+            onNotice={(msg) => setStatusMsg(msg)}
+          />
         </div>
       )}
 

@@ -61,14 +61,17 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
 }) => {
   const [categoryTab, setCategoryTab] = useState<'ALL' | 'VAN_HOA' | 'STEM_DOC_BAN'>('ALL');
 
-  const vanHoaCourses = courses.filter((c) => c.category !== 'STEM_DOC_BAN');
-  const stemCourses = courses.filter((c) => c.category === 'STEM_DOC_BAN');
+  const sortedCourses = [...courses].sort(
+    (a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999),
+  );
+  const vanHoaCourses = sortedCourses.filter((c) => c.category !== 'STEM_DOC_BAN');
+  const stemCourses = sortedCourses.filter((c) => c.category === 'STEM_DOC_BAN');
   const displayedCourses =
     categoryTab === 'VAN_HOA'
       ? vanHoaCourses
       : categoryTab === 'STEM_DOC_BAN'
         ? stemCourses
-        : courses;
+        : sortedCourses;
 
   const isScrollableRail = displayedCourses.length > 3;
   const railRef = useRef<HTMLDivElement | null>(null);
@@ -126,7 +129,7 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
             className="text-xs font-extrabold tracking-wide"
             style={{ color: seasonTheme.accentPrimaryHex }}
           >
-            3 Cấp học Văn hóa (Thông tư 29 &amp; GDPT 2018) · 4 Khóa Công nghệ STEM Độc bản
+            {vanHoaCourses.length} Cấp học Văn hóa (Thông tư 29 &amp; GDPT 2018) · {stemCourses.length} Khóa Công nghệ STEM Độc bản
           </p>
           <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 mt-1">
             Các gói khóa học tại Trung Tâm Nhân Trí
@@ -144,7 +147,7 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
                   : 'text-slate-700 hover:bg-white'
               }`}
             >
-              Tất cả ({courses.length})
+              Tất cả ({sortedCourses.length})
             </button>
             <button
               type="button"
@@ -155,7 +158,7 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
                   : 'text-slate-700 hover:bg-white'
               }`}
             >
-              Văn hóa 3 Cấp ({vanHoaCourses.length})
+              Văn hóa ({vanHoaCourses.length})
             </button>
             {stemCourses.length > 0 && (
               <button
@@ -280,8 +283,14 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
                         </span>
                         <span aria-hidden="true">·</span>
                         <span>{isStem ? course.grades : `Nhóm tối đa ${course.maxGroupSize || 7} HS`}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>Ưu đãi năm -{siteConfig.annualDiscountPercent}%</span>
+                        {(course.annualDiscountPercent ?? siteConfig.annualDiscountPercent) > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              Ưu đãi năm -{course.annualDiscountPercent ?? siteConfig.annualDiscountPercent}%
+                            </span>
+                          </>
+                        )}
                       </div>
 
                       <InlineEditable
@@ -311,12 +320,20 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
                             {course.unitLabel || (course.billingModel === 'PER_SUBJECT' ? '/ môn / tháng' : '/ tháng')}
                           </span>
                         </div>
-                        {course.boardingAddonPrice ? (
+                        {(course.boardingAddonPrice || course.shuttleAddonPrice) ? (
                           <p className="text-xs text-slate-600 mt-1 font-mono-num">
-                            Bán trú cơm nước: +{formatVnd(course.boardingAddonPrice)} · Đưa rước: +
-                            {formatVnd(course.shuttleAddonPrice || 0)}
+                            {course.boardingAddonPrice
+                              ? `Bán trú cơm nước: +${formatVnd(course.boardingAddonPrice)}`
+                              : ''}
+                            {course.boardingAddonPrice && course.shuttleAddonPrice ? ' · ' : ''}
+                            {course.shuttleAddonPrice
+                              ? `Đưa rước: +${formatVnd(course.shuttleAddonPrice)}`
+                              : ''}
                           </p>
-                        ) : isStem ? (
+                        ) : null}
+                        {course.badgeNote ? (
+                          <p className="text-xs text-blue-800 font-medium mt-1">{course.badgeNote}</p>
+                        ) : isStem && !course.boardingAddonPrice && !course.shuttleAddonPrice ? (
                           <p className="text-xs text-blue-800 font-medium mt-1">
                             Nhóm tối đa {course.maxGroupSize || 7} HS · Có sản phẩm lưu Digital Portfolio
                           </p>
@@ -336,13 +353,15 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
                       </ul>
 
                       <div className="pt-2 space-y-1 text-xs text-slate-500 border-t border-slate-100">
-                        <p>
-                          <strong className="text-slate-700">Nội dung:</strong> {course.subjects.join(' · ')}
-                        </p>
-                        {matchedTeachers.length > 0 && (
+                        {course.subjects.length > 0 && (
+                          <p>
+                            <strong className="text-slate-700">Nội dung:</strong> {course.subjects.join(' · ')}
+                          </p>
+                        )}
+                        {(course.teacherSummary?.trim() || matchedTeachers.length > 0) && (
                           <p>
                             <strong className="text-slate-700">Đội ngũ phụ trách:</strong>{' '}
-                            {matchedTeachers.join(' · ')}
+                            {course.teacherSummary?.trim() || matchedTeachers.join(' · ')}
                           </p>
                         )}
                       </div>
@@ -355,7 +374,7 @@ export const CoursePackagesShowcase: React.FC<CoursePackagesShowcaseProps> = ({
                       onClick={() => onOpenCourseModal(course)}
                       className={`w-full py-3 px-4 text-sm font-bold rounded-xl shadow-sm transition-all cursor-pointer inline-flex items-center justify-center gap-2 ${seasonTheme.buttonPrimaryClass}`}
                     >
-                      <span>Đăng ký học thử &amp; Tính học phí</span>
+                      <span>{course.ctaLabel?.trim() || 'Đăng ký học thử & Tính học phí'}</span>
                       <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
                     </button>
                   </div>

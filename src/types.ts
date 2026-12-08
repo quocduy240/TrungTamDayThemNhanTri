@@ -189,6 +189,10 @@ export interface CoursePackage {
   highlights: string[];
   highlightsEn: string[];
   imageUrl: string;
+  badgeNote?: string;
+  teacherSummary?: string;
+  ctaLabel?: string;
+  sortOrder?: number;
   isActive?: boolean;
   updatedAt?: string;
 }
@@ -1640,6 +1644,7 @@ export interface DatabaseState {
   pricingRules?: PricingRulesConfig;
   lessonPreps?: LessonPrepRecord[];
   dynamicTokensUpdatedAt?: string;
+  masterCatalogSeeded?: boolean;
   examStudioState?: {
     templates?: unknown[];
     printTemplates?: unknown[];
