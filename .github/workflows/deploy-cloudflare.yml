@@ -46,6 +46,7 @@ jobs:
             exit 0
           fi
           npx --yes wrangler@4 d1 execute nhantri-db --remote --file=schema.sql --yes
+          npx --yes wrangler@4 d1 execute nhantri-db --remote --file=migrations/0004_scores_gradebook_tt22.sql --yes
 
       - name: Deploy Cloudflare Worker (trungtamdaythemnhantri)
         env:

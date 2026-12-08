@@ -111,6 +111,8 @@ export function enforceBodySizeLimit(
     pathname.startsWith('/api/v1/ai/') ||
     pathname === '/api/v1/system/restore' ||
     pathname === '/api/v1/scores/archives' ||
+    pathname === '/api/v1/scores/upload-report' ||
+    pathname === '/api/scores/ocr-parse' ||
     pathname.includes('/import');
 
   const maxBytes = isLargePayloadRoute ? 12 * 1024 * 1024 : 2 * 1024 * 1024;

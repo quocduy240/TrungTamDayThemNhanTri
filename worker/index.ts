@@ -9511,7 +9511,7 @@ export async function handleApiRequest(
           uploadedBy: user!.email,
           originalName: `gradebook_${safeCode}_${academicYear}_${semester}.webp`,
         });
-        evidenceR2Key = `private/gradebooks/${safeCode}/${academicYear}_${semester}_${Date.now()}.webp`;
+        evidenceR2Key = uploaded.key;
         evidenceImageUrl = uploaded.url;
       } catch (err) {
         return json(
