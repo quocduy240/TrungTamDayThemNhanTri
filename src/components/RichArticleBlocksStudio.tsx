@@ -807,21 +807,25 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                      Nút chuyển đổi cuối bài
+                      Module CTA cuối bài
                     </label>
-                    <select
+                    <input
+                      type="text"
+                      list="linked-module-presets"
                       value={linkedModule}
                       onChange={(e) => setLinkedModule(e.target.value)}
+                      placeholder="VD: Dự toán 30s · Kho Đề thi"
                       className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-800"
-                    >
-                      <option value="">Mặc định (Dự toán 30s)</option>
-                      <option value="ESTIMATOR">Dự toán Học phí 30s</option>
-                      <option value="COURSES">Danh mục Khóa học &amp; STEM</option>
-                      <option value="LIBRARY">Kho Đề thi &amp; Bài soạn R2</option>
-                      <option value="SCORES">Học bạ Online &amp; Tra điểm</option>
-                      <option value="TIMETABLE">Thời khóa biểu cá nhân</option>
-                      <option value="CONTACT">Đặt lịch học thử / Tư vấn</option>
-                    </select>
+                    />
+                    <datalist id="linked-module-presets">
+                      <option value="Công cụ Dự toán 30s" />
+                      <option value="Form Học thử 1 chạm" />
+                      <option value="Module Kho Đề thi (R2)" />
+                      <option value="Module Kho Bài soạn (R2)" />
+                      <option value="Cổng Phụ huynh (?mode=PARENT)" />
+                      <option value="Cổng Học sinh · Kho Bài soạn" />
+                      <option value="Đội ngũ {{stats.teachers_count}} GV" />
+                    </datalist>
                   </div>
                 </div>
 

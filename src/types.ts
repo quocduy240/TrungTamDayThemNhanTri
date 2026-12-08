@@ -1007,11 +1007,13 @@ export interface EditorialArticle {
   pillar?: 1 | 2 | 3 | 4 | 5 | 6;
   orderNum?: number;
   brandCoverCode?: string;
+  coverR2Key?: string;
   linkedCourseId?: string;
   linkedModule?: string;
   excerpt: string;
   coverImageUrl?: string;
   contentHtml: string;
+  contentMd?: string;
   authorName: string;
   authorEmail: string;
   status: 'DRAFT' | 'PUBLISHED';

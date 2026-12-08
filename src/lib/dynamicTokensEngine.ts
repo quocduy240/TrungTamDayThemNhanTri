@@ -469,6 +469,28 @@ export function buildDynamicTokensPayload(
   }
 
   // Fallback defaults if any canonical course key is missing
+  const defaultVanHoaFallbacks: Array<{ key: CanonicalCourseKey; title: string; price: number; unit: string }> = [
+    { key: 'primary_skills', title: 'Tiểu học — Kỹ năng sống & Bán trú (TT29)', price: 1100000, unit: '/ tháng' },
+    { key: 'thcs_full', title: 'THCS — Trọn gói GDPT 2018 & Luyện thi Lớp 10', price: 1850000, unit: '/ tháng' },
+    { key: 'thpt_subject', title: 'THPT — Chuyên sâu từng môn & ĐGNL', price: 650000, unit: '/ môn / tháng' },
+  ];
+  for (const vh of defaultVanHoaFallbacks) {
+    if (!coursesMap[vh.key]) {
+      const priceFormatted = formatVndCompact(vh.price);
+      coursesMap[vh.key] = {
+        id: vh.key,
+        title: vh.title,
+        category: 'VAN_HOA',
+        priceNum: vh.price,
+        price: priceFormatted,
+        unit: vh.unit,
+        max_group: rules.maxGroupSize || 7,
+      };
+      flatTokens[`courses.${vh.key}.price`] = priceFormatted;
+      flatTokens[`courses.${vh.key}.unit`] = vh.unit;
+      flatTokens[`courses.${vh.key}.max_group`] = String(rules.maxGroupSize || 7);
+    }
+  }
   for (const stem of DEFAULT_STEM_COURSES) {
     const key = stem.courseKey!;
     if (!coursesMap[key]) {

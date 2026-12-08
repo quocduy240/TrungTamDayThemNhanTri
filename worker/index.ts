@@ -762,6 +762,8 @@ export async function handleApiRequest(
         title: resolveDynamicTokens(pub.title, dynamicTokens, false),
         excerpt: resolveDynamicTokens(pub.excerpt, dynamicTokens, false),
         contentHtml: resolveDynamicTokens(pub.contentHtml, dynamicTokens, true),
+        contentMd: pub.contentMd ? resolveDynamicTokens(pub.contentMd, dynamicTokens, false) : undefined,
+        linkedModule: pub.linkedModule ? resolveDynamicTokens(pub.linkedModule, dynamicTokens, false) : undefined,
         authorEmail: '',
       }));
     const bootstrapPayload = {
@@ -7543,19 +7545,73 @@ export async function handleApiRequest(
     const articles = mergeWithMaster60Articles(db.editorialArticles)
       .filter((a) => a.status === 'PUBLISHED')
       .filter((a) => (pillarFilter >= 1 && pillarFilter <= 6 ? a.pillar === pillarFilter : true))
-      .map(({ authorEmail: _ae, ...pub }) => ({
-        ...pub,
-        title: resolveDynamicTokens(pub.title, tokens, false),
-        excerpt: resolveDynamicTokens(pub.excerpt, tokens, false),
-        contentHtml: resolveDynamicTokens(pub.contentHtml, tokens, true),
-        authorEmail: '',
-      }))
+      .map(({ authorEmail: _ae, ...pub }) => {
+        const resolvedTitle = resolveDynamicTokens(pub.title, tokens, false);
+        const resolvedSummary = resolveDynamicTokens(pub.excerpt, tokens, false);
+        const resolvedHtml = resolveDynamicTokens(pub.contentHtml, tokens, true);
+        const resolvedMd = pub.contentMd ? resolveDynamicTokens(pub.contentMd, tokens, false) : undefined;
+        const resolvedModule = pub.linkedModule ? resolveDynamicTokens(pub.linkedModule, tokens, false) : undefined;
+        return {
+          ...pub,
+          title: resolvedTitle,
+          excerpt: resolvedSummary,
+          summary: resolvedSummary,
+          contentHtml: resolvedHtml,
+          contentMd: resolvedMd,
+          content_md: resolvedMd,
+          order_num: pub.orderNum,
+          cover_r2_key: pub.coverR2Key,
+          linked_course_id: pub.linkedCourseId,
+          linkedModule: resolvedModule,
+          linked_module: resolvedModule,
+          published_at: pub.publishedAt,
+          authorEmail: '',
+        };
+      })
       .filter((a) =>
         !q
           ? true
-          : `${a.title} ${a.excerpt} ${a.category} ${a.brandCoverCode || ''}`.toLowerCase().includes(q),
+          : `${a.title} ${a.excerpt} ${a.category} ${a.brandCoverCode || ''} ${a.slug}`.toLowerCase().includes(q),
       );
     return json({ articles, total: articles.length, dynamicTokens: tokens });
+  }
+
+  const publicArticleSlugMatch = pathname.match(/^\/api\/articles\/([^/]+)$/);
+  if (method === 'GET' && publicArticleSlugMatch) {
+    const db = await loadState(env);
+    const tokens = await getDynamicTokensFromKv(env, db);
+    const slugParam = decodeURIComponent(publicArticleSlugMatch[1]).trim();
+    const found = mergeWithMaster60Articles(db.editorialArticles).find(
+      (a) => a.status === 'PUBLISHED' && (a.slug === slugParam || a.id === slugParam),
+    );
+    if (!found) {
+      return json({ error: 'Không tìm thấy bài viết.' }, 404);
+    }
+    const { authorEmail: _ae, ...pub } = found;
+    const resolvedTitle = resolveDynamicTokens(pub.title, tokens, false);
+    const resolvedSummary = resolveDynamicTokens(pub.excerpt, tokens, false);
+    const resolvedHtml = resolveDynamicTokens(pub.contentHtml, tokens, true);
+    const resolvedMd = pub.contentMd ? resolveDynamicTokens(pub.contentMd, tokens, false) : undefined;
+    const resolvedModule = pub.linkedModule ? resolveDynamicTokens(pub.linkedModule, tokens, false) : undefined;
+    return json({
+      article: {
+        ...pub,
+        title: resolvedTitle,
+        excerpt: resolvedSummary,
+        summary: resolvedSummary,
+        contentHtml: resolvedHtml,
+        contentMd: resolvedMd,
+        content_md: resolvedMd,
+        order_num: pub.orderNum,
+        cover_r2_key: pub.coverR2Key,
+        linked_course_id: pub.linkedCourseId,
+        linkedModule: resolvedModule,
+        linked_module: resolvedModule,
+        published_at: pub.publishedAt,
+        authorEmail: '',
+      },
+      dynamicTokens: tokens,
+    });
   }
 
   if (method === 'PUT' && pathname === '/api/v1/pricing-rules') {

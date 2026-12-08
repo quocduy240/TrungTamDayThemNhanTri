@@ -967,24 +967,56 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
           articles={editorialArticles}
           dynamicTokens={liveDynamicTokens}
           onJumpToTarget={(courseId, linkedModule) => {
-            if (linkedModule === 'library' || linkedModule === 'exams') {
+            const modLower = String(linkedModule || '').toLowerCase();
+            if (
+              modLower === 'library' ||
+              modLower === 'exams' ||
+              modLower.includes('đề thi') ||
+              modLower.includes('bài soạn') ||
+              modLower.includes('kho đề') ||
+              modLower.includes('r2')
+            ) {
               document.getElementById('thu-vien-de')?.scrollIntoView({ behavior: 'smooth' });
               return;
             }
-            if (courseId && stemCoursesList.some((c) => c.id === courseId)) {
+            if (
+              modLower.includes('đội ngũ') ||
+              modLower.includes('bộ lọc gv') ||
+              modLower.includes('lớp ngữ văn') ||
+              modLower.includes('lớp anh') ||
+              modLower.includes('lớp toán')
+            ) {
+              document.getElementById('giao-vien')?.scrollIntoView({ behavior: 'smooth' });
+              return;
+            }
+            if (modLower.includes('cổng phụ huynh')) {
+              onChangeFrontendMode('PARENT');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              return;
+            }
+            if (modLower.includes('cổng học sinh')) {
+              onChangeFrontendMode('TEACHER_STUDENT');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              return;
+            }
+            if (
+              courseId &&
+              (stemCoursesList.some((c) => c.id === courseId || c.courseKey === courseId) ||
+                ['software_coding', 'arduino_robotics', 'video_creator', 'advanced_it'].includes(courseId))
+            ) {
               setCalcMode('STEM');
               setCalcStemIds([courseId]);
               setShowTrialLeadForm(true);
               document.getElementById('tu-van')?.scrollIntoView({ behavior: 'smooth' });
               return;
             }
-            if (courseId === 'cap1') {
+            if (courseId === 'cap1' || courseId === 'primary_skills') {
               setCalcLevel('CAP_1');
               setCalcMode('CAP_1');
-            } else if (courseId === 'cap2') {
+            } else if (courseId === 'cap2' || courseId === 'thcs_full') {
               setCalcLevel('CAP_2');
               setCalcMode('CAP_2');
-            } else if (courseId === 'cap3') {
+            } else if (courseId === 'cap3' || courseId === 'thpt_subject') {
               setCalcLevel('CAP_3');
               setCalcMode('CAP_3');
             }

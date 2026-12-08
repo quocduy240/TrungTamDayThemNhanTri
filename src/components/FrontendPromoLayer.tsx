@@ -370,6 +370,10 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
         contentHtml: dynamicTokens
           ? resolveDynamicTokens(art.contentHtml, dynamicTokens, true)
           : art.contentHtml,
+        linkedModule:
+          art.linkedModule && dynamicTokens
+            ? resolveDynamicTokens(art.linkedModule, dynamicTokens, false)
+            : art.linkedModule,
       };
     });
   }, [articles, dynamicTokens]);
@@ -586,29 +590,72 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                   />
 
                   {/* Contextual Conversion Footer inside Reader */}
-                  <div className="mt-8 rounded-2xl border border-blue-200 bg-blue-50/70 p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                    <div className="space-y-1">
-                      <p className="text-xs font-extrabold text-blue-900 uppercase tracking-wide">
-                        Trải nghiệm thực tế tại Trung Tâm Nhân Trí
-                      </p>
-                      <p className="text-xs text-slate-700">
-                        CS1: 35 Lý Thường Kiệt · CS2: 80B Lê Lợi, Long Xuyên · Zalo Cô Mẫn: 0383.88.45.75
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const cid = activeArticle.linkedCourseId;
-                        const mod = activeArticle.linkedModule;
-                        setActiveArticle(null);
-                        onJumpToTarget?.(cid, mod);
-                      }}
-                      className="px-4 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5"
-                    >
-                      <span>Dự toán học phí &amp; Học thử</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  {(() => {
+                    const mod = activeArticle.linkedModule || '';
+                    const modLower = mod.toLowerCase();
+                    const isLibrary =
+                      modLower.includes('đề thi') ||
+                      modLower.includes('bài soạn') ||
+                      modLower.includes('kho đề') ||
+                      modLower.includes('r2') ||
+                      modLower.includes('library');
+                    const isTeacher =
+                      !isLibrary &&
+                      (modLower.includes('đội ngũ') ||
+                        modLower.includes('bộ lọc gv') ||
+                        modLower.includes('lớp ngữ văn') ||
+                        modLower.includes('lớp anh') ||
+                        modLower.includes('lớp toán'));
+                    const isPortal =
+                      !isLibrary &&
+                      (modLower.includes('cổng phụ huynh') ||
+                        modLower.includes('cổng học sinh') ||
+                        modLower.includes('học bạ'));
+                    const primaryCtaLabel = isLibrary
+                      ? 'Mở Kho Đề thi & Bài soạn'
+                      : isTeacher
+                        ? 'Xem Đội ngũ Giáo viên'
+                        : isPortal
+                          ? 'Mở Cổng Phụ huynh / Học bạ'
+                          : 'Dự toán 30s & Học thử miễn phí';
+                    return (
+                      <div className="mt-8 rounded-2xl border border-blue-200 bg-blue-50/75 p-4 sm:p-5 space-y-3">
+                        <div className="space-y-1">
+                          <p className="text-xs font-extrabold text-blue-900 uppercase tracking-wide">
+                            {mod
+                              ? `Liên kết trực tiếp · ${mod}`
+                              : 'Trải nghiệm thực tế tại Trung Tâm Nhân Trí'}
+                          </p>
+                          <p className="text-xs text-slate-700">
+                            CS1: 35 Lý Thường Kiệt · CS2: 80B Lê Lợi, P. Long Xuyên, An Giang · Hotline/Zalo Cô Mẫn: 0383.88.45.75
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const cid = activeArticle.linkedCourseId;
+                              const linkedMod = activeArticle.linkedModule;
+                              setActiveArticle(null);
+                              onJumpToTarget?.(cid, linkedMod);
+                            }}
+                            className="px-4 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5"
+                          >
+                            <span>{primaryCtaLabel}</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                          <a
+                            href="https://zalo.me/0383884575"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-4 py-2.5 rounded-xl border border-blue-300 bg-white hover:bg-blue-50 text-blue-950 text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5"
+                          >
+                            <span>Nhắn Zalo Cô Mẫn (0383.88.45.75)</span>
+                          </a>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             </div>
