@@ -1,10 +1,4 @@
-import {
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  signInWithPopup,
-  type User,
-} from 'firebase/auth';
-import { auth } from '../../lib/firebase';
+import { loadFirebaseAuth } from '../../lib/firebase';
 
 export const GOOGLE_DRIVE_BOARD_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
@@ -14,13 +8,7 @@ export const GOOGLE_DRIVE_BOARD_SCOPES = [
 // Strictly in-memory OAuth access token cache (NEVER localStorage or sessionStorage).
 let cachedDriveAccessToken: string | null = null;
 let cachedDriveUserEmail: string | null = null;
-
-onAuthStateChanged(auth, (user: User | null) => {
-  if (!user) {
-    cachedDriveAccessToken = null;
-    cachedDriveUserEmail = null;
-  }
-});
+let driveCleanupListenerBound = false;
 
 export function getCachedDriveAccessToken(): string | null {
   return cachedDriveAccessToken;
@@ -40,13 +28,23 @@ export async function connectPersonalGoogleDrive(): Promise<{
   email: string;
   displayName: string;
 }> {
-  const provider = new GoogleAuthProvider();
+  const { auth, authMod } = await loadFirebaseAuth();
+  if (!driveCleanupListenerBound) {
+    driveCleanupListenerBound = true;
+    authMod.onAuthStateChanged(auth, (user) => {
+      if (!user) {
+        cachedDriveAccessToken = null;
+        cachedDriveUserEmail = null;
+      }
+    });
+  }
+  const provider = new authMod.GoogleAuthProvider();
   for (const scope of GOOGLE_DRIVE_BOARD_SCOPES) {
     provider.addScope(scope);
   }
   provider.setCustomParameters({ prompt: 'select_account' });
-  const result = await signInWithPopup(auth, provider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
+  const result = await authMod.signInWithPopup(auth, provider);
+  const credential = authMod.GoogleAuthProvider.credentialFromResult(result);
   if (!credential?.accessToken) {
     throw new Error(
       'Không lấy được mã truy cập Google Drive từ phiên đăng nhập. Vui lòng thử lại và đồng ý cấp quyền chọn tệp.',

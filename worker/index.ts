@@ -333,6 +333,7 @@ import {
   type WorkerExecutionContext,
 } from './lib/types.ts';
 import { handleEdgePlatformRoutes } from './lib/edgeRoutes.ts';
+import { getEdgeCachedJson, putEdgeCachedJson } from './lib/edgeCache.ts';
 import { processPendingEdgeJobs } from './lib/jobQueue.ts';
 export { NhanTriRealtimeHub } from './lib/realtimeHub.ts';
 import {
@@ -766,17 +767,65 @@ export async function handleApiRequest(
     const dynamicTokens = await getDynamicTokensFromKv(env, db);
     const publicLessonPreps = (db.lessonPreps || [])
       .filter((p) => p.isPublished)
-      .map(({ updatedBy: _ub, r2FileKey: _rk, ...pub }) => pub);
-    const publicEditorialArticles = mergeWithMaster60Articles(db.editorialArticles)
-      .filter((a) => a.status === 'PUBLISHED')
-      .map(({ authorEmail: _ae, ...pub }) => ({
-        ...pub,
+      .map((p) => ({
+        id: p.id,
+        title: p.title,
+        level: p.level,
+        grade: p.grade,
+        subject: p.subject,
+        schoolTag: p.schoolTag,
+        summary: String(p.summary || '').slice(0, 140),
+        isPublished: true,
+        updatedAt: p.updatedAt,
+      }));
+    const publicExams = visibleExams.map((ex) => ({
+      id: ex.id,
+      title: ex.title,
+      level: ex.level,
+      grade: ex.grade,
+      subject: ex.subject,
+      durationMinutes: ex.durationMinutes,
+      curriculumStandard: ex.curriculumStandard,
+      difficulty: ex.difficulty,
+      attemptsCount: ex.attemptsCount,
+      questions: (ex.questions || []).map((q) => ({
+        id: q.id,
+        prompt: q.prompt,
+        options: q.options,
+        correctIndex: q.correctIndex,
+        explanation: '',
+      })),
+    }));
+    const stripHtmlLength = (html?: string) =>
+      (html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().length;
+    const allPublishedArticles = mergeWithMaster60Articles(db.editorialArticles).filter(
+      (a) => a.status === 'PUBLISHED',
+    );
+    const editorialArticlesTotal = allPublishedArticles.length;
+    const publicEditorialArticles = [...allPublishedArticles]
+      .sort((a, b) => {
+        if (Boolean(a.featured) !== Boolean(b.featured)) return a.featured ? -1 : 1;
+        return (a.orderNum ?? 999) - (b.orderNum ?? 999);
+      })
+      .slice(0, 9)
+      .map((pub) => ({
+        id: pub.id,
+        slug: pub.slug,
         title: resolveDynamicTokens(pub.title, dynamicTokens, false),
-        excerpt: resolveDynamicTokens(pub.excerpt, dynamicTokens, false),
-        contentHtml: resolveDynamicTokens(pub.contentHtml, dynamicTokens, true),
-        contentMd: pub.contentMd ? resolveDynamicTokens(pub.contentMd, dynamicTokens, false) : undefined,
-        linkedModule: pub.linkedModule ? resolveDynamicTokens(pub.linkedModule, dynamicTokens, false) : undefined,
-        authorEmail: '',
+        excerpt: resolveDynamicTokens(pub.excerpt, dynamicTokens, false).slice(0, 140),
+        category: pub.category,
+        pillar: pub.pillar,
+        orderNum: pub.orderNum,
+        brandCoverCode: pub.brandCoverCode,
+        coverImageUrl: pub.coverImageUrl,
+        publishedAt: pub.publishedAt || pub.updatedAt || pub.createdAt,
+        updatedAt: pub.updatedAt,
+        authorName: pub.authorName,
+        status: pub.status,
+        featured: Boolean(pub.featured),
+        linkedCourseId: pub.linkedCourseId,
+        readTimeMinutes: Math.max(2, Math.ceil(stripHtmlLength(pub.contentHtml) / 900)),
+        isSummaryOnly: true,
       }));
     const bootstrapPayload = {
       center: {
@@ -796,9 +845,9 @@ export async function handleApiRequest(
       },
       courses: visibleCourses,
       teachers: visibleTeachers,
-      exams: visibleExams,
+      exams: publicExams,
       gallery: REAL_CENTER_GALLERY,
-      fanpagePosts: FANPAGE_POSTS_FEED,
+      fanpagePosts: [],
       examsSummary: visibleExams.map(
         ({
           id,
@@ -829,6 +878,7 @@ export async function handleApiRequest(
         teachersCount: visibleTeachers.length,
         examsCount: visibleExams.length,
         lessonPrepsCount: publicLessonPreps.length,
+        editorialArticlesTotal,
         campusesCount: activeCampuses.length || 2,
       },
       dynamicTokens,
@@ -843,6 +893,7 @@ export async function handleApiRequest(
       socialChannels: (db.socialChannels || []).filter((c) => c.active),
       socialPosts: (db.socialPosts || []).filter((p) => p.visible),
       editorialArticles: publicEditorialArticles,
+      editorialArticlesTotal,
       promoBanners: (db.promoBanners || [])
         .filter((b) => b.active)
         .map(({ updatedBy: _u, ...pub }) => pub),
@@ -7746,19 +7797,50 @@ export async function handleApiRequest(
   }
 
   if (method === 'GET' && pathname === '/api/articles') {
+    const summaryOnly = url.searchParams.get('summary') === '1';
+    if (summaryOnly) {
+      const cachedList = await getEdgeCachedJson(request, env, ['news']);
+      if (cachedList) return cachedList;
+    }
     const db = await loadState(env);
     const tokens = await getDynamicTokensFromKv(env, db);
     const pillarFilter = Number(url.searchParams.get('pillar') || 0);
     const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
+    const stripHtmlLength = (html?: string) =>
+      (html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().length;
     const articles = mergeWithMaster60Articles(db.editorialArticles)
       .filter((a) => a.status === 'PUBLISHED')
       .filter((a) => (pillarFilter >= 1 && pillarFilter <= 6 ? a.pillar === pillarFilter : true))
       .map(({ authorEmail: _ae, ...pub }) => {
         const resolvedTitle = resolveDynamicTokens(pub.title, tokens, false);
         const resolvedSummary = resolveDynamicTokens(pub.excerpt, tokens, false);
+        const resolvedModule = pub.linkedModule ? resolveDynamicTokens(pub.linkedModule, tokens, false) : undefined;
+        const readTimeMinutes = Math.max(2, Math.ceil(stripHtmlLength(pub.contentHtml) / 900));
+        if (summaryOnly) {
+          return {
+            id: pub.id,
+            slug: pub.slug,
+            title: resolvedTitle,
+            excerpt: resolvedSummary.slice(0, 220),
+            category: pub.category,
+            pillar: pub.pillar,
+            orderNum: pub.orderNum,
+            brandCoverCode: pub.brandCoverCode,
+            coverImageUrl: pub.coverImageUrl,
+            coverR2Key: pub.coverR2Key,
+            publishedAt: pub.publishedAt || pub.updatedAt || pub.createdAt,
+            updatedAt: pub.updatedAt,
+            authorName: pub.authorName,
+            status: pub.status,
+            featured: Boolean(pub.featured),
+            linkedCourseId: pub.linkedCourseId,
+            linkedModule: resolvedModule,
+            readTimeMinutes,
+            isSummaryOnly: true,
+          };
+        }
         const resolvedHtml = resolveDynamicTokens(pub.contentHtml, tokens, true);
         const resolvedMd = pub.contentMd ? resolveDynamicTokens(pub.contentMd, tokens, false) : undefined;
-        const resolvedModule = pub.linkedModule ? resolveDynamicTokens(pub.linkedModule, tokens, false) : undefined;
         return {
           ...pub,
           title: resolvedTitle,
@@ -7773,7 +7855,7 @@ export async function handleApiRequest(
           linkedModule: resolvedModule,
           linked_module: resolvedModule,
           published_at: pub.publishedAt,
-          authorEmail: '',
+          readTimeMinutes,
         };
       })
       .filter((a) =>
@@ -7781,11 +7863,19 @@ export async function handleApiRequest(
           ? true
           : `${a.title} ${a.excerpt} ${a.category} ${a.brandCoverCode || ''} ${a.slug}`.toLowerCase().includes(q),
       );
-    return json({ articles, total: articles.length, dynamicTokens: tokens });
+    const payload = summaryOnly
+      ? { articles, total: articles.length }
+      : { articles, total: articles.length, dynamicTokens: tokens };
+    if (summaryOnly) {
+      return putEdgeCachedJson(request, env, ['news'], JSON.stringify(payload), 300, ctx);
+    }
+    return json(payload);
   }
 
   const publicArticleSlugMatch = pathname.match(/^\/api\/articles\/([^/]+)$/);
   if (method === 'GET' && publicArticleSlugMatch) {
+    const cachedArticle = await getEdgeCachedJson(request, env, ['news']);
+    if (cachedArticle) return cachedArticle;
     const db = await loadState(env);
     const tokens = await getDynamicTokensFromKv(env, db);
     const slugParam = decodeURIComponent(publicArticleSlugMatch[1]).trim();
@@ -7801,7 +7891,9 @@ export async function handleApiRequest(
     const resolvedHtml = resolveDynamicTokens(pub.contentHtml, tokens, true);
     const resolvedMd = pub.contentMd ? resolveDynamicTokens(pub.contentMd, tokens, false) : undefined;
     const resolvedModule = pub.linkedModule ? resolveDynamicTokens(pub.linkedModule, tokens, false) : undefined;
-    return json({
+    const stripHtmlLength = (html?: string) =>
+      (html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().length;
+    const payload = {
       article: {
         ...pub,
         title: resolvedTitle,
@@ -7816,10 +7908,12 @@ export async function handleApiRequest(
         linkedModule: resolvedModule,
         linked_module: resolvedModule,
         published_at: pub.publishedAt,
-        authorEmail: '',
+        readTimeMinutes: Math.max(2, Math.ceil(stripHtmlLength(resolvedHtml) / 900)),
+        isSummaryOnly: false,
       },
       dynamicTokens: tokens,
-    });
+    };
+    return putEdgeCachedJson(request, env, ['news'], JSON.stringify(payload), 300, ctx);
   }
 
   if (method === 'PUT' && pathname === '/api/v1/pricing-rules') {

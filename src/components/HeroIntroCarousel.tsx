@@ -37,6 +37,7 @@ interface HeroIntroCarouselProps {
     studentsCount: number;
     examsCount: number;
     lessonPrepsCount?: number;
+    editorialArticlesTotal?: number;
   };
   onAction: (target: HeroSlideActionTarget | 'TRIAL_REGISTER' | 'ESTIMATOR') => void;
   onQuickLookup?: () => void;
@@ -315,10 +316,10 @@ export const HeroIntroCarousel: React.FC<HeroIntroCarouselProps> = ({
           </div>
           <div>
             <p className="font-mono-num text-xl sm:text-2xl font-extrabold" style={{ color: seasonTheme.accentPrimaryHex }}>
-              {stats.examsCount}+ Đề · {stats.lessonPrepsCount ?? 10}+ Bài soạn
+              {Math.max(stats.editorialArticlesTotal ?? 0, 60)}+ Chuyên đề GDPT 2018
             </p>
             <p className="text-xs text-slate-600 mt-0.5">
-              Kho đề thi GDPT 2018 &amp; bài soạn riêng từng trường Long Xuyên
+              Kho chuyên đề, ngân hàng đề thi &amp; bài soạn riêng từng trường Long Xuyên
             </p>
           </div>
         </div>

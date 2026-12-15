@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowRight, BookOpen, Calendar, Megaphone, Search, X } from 'lucide-react';
 import {
   DEFAULT_EDITORIAL_ARTICLES,
@@ -8,7 +8,7 @@ import {
 } from '../lib/contentStudioEngine';
 import { autoSelectContextualImageForArticle } from '../lib/activityImageGallery';
 import { resolveDynamicTokens } from '../lib/dynamicTokensEngine';
-import { ARTICLE_PILLARS, mergeWithMaster60Articles } from '../lib/masterArticlesCatalog';
+import { fetchArticleBySlug, fetchArticleSummaries } from '../lib/api';
 import {
   getCrossInsertConfigForArticle,
   splitArticleHtmlForInlineImage,
@@ -22,6 +22,15 @@ import type {
   PromoBanner,
 } from '../types';
 import { Gdpt2018FrontendTranscriptLookup } from './Gdpt2018ScorebookPanel';
+
+const ARTICLE_PILLARS: Array<{ id: 1 | 2 | 3 | 4 | 5 | 6; code: string; shortName: string }> = [
+  { id: 1, code: 'A', shortName: '1. Triết lý & Cai màn hình' },
+  { id: 2, code: 'B', shortName: '2. Nền tảng & Bán trú' },
+  { id: 3, code: 'C', shortName: '3. Bộ môn & Luyện thi' },
+  { id: 4, code: 'D', shortName: '4. Chuyển đổi số & AI' },
+  { id: 5, code: 'E', shortName: '5. Văn hóa & Gia đình' },
+  { id: 6, code: 'F', shortName: '6. Học liệu & Công nghệ Độc bản' },
+];
 
 export interface FrontendBannerSlotProps {
   banners: PromoBanner[];
@@ -334,27 +343,97 @@ export const FrontendBannerSlot: React.FC<FrontendBannerSlotProps> = ({
 
 export interface FrontendEditorialFeedProps {
   articles: EditorialArticle[];
+  totalArticlesCount?: number;
   dynamicTokens?: DynamicTokensPayload;
   onJumpToTarget?: (courseId?: string, linkedModule?: string) => void;
 }
 
 export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
   articles,
+  totalArticlesCount,
   dynamicTokens,
   onJumpToTarget,
 }) => {
   const [activeArticle, setActiveArticle] = useState<EditorialArticle | null>(null);
+  const [loadingArticleDetail, setLoadingArticleDetail] = useState(false);
+  const [articleDetailError, setArticleDetailError] = useState<string | null>(null);
+  const [catalogArticles, setCatalogArticles] = useState<EditorialArticle[] | null>(null);
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [selectedPillar, setSelectedPillar] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(9);
 
+  const ensureFullCatalogLoaded = useCallback(async () => {
+    if (catalogArticles || loadingCatalog) return;
+    setLoadingCatalog(true);
+    try {
+      const res = await fetchArticleSummaries();
+      if (res.articles.length > 0) {
+        setCatalogArticles(res.articles);
+      }
+    } catch {
+      // Keep bootstrap summaries if network fetch fails
+    } finally {
+      setLoadingCatalog(false);
+    }
+  }, [catalogArticles, loadingCatalog]);
+
+  const handleOpenArticle = useCallback(
+    async (art: EditorialArticle) => {
+      setArticleDetailError(null);
+      setActiveArticle(art);
+      if (art.contentHtml && !art.isSummaryOnly) {
+        setLoadingArticleDetail(false);
+        return;
+      }
+      setLoadingArticleDetail(true);
+      try {
+        const full = await fetchArticleBySlug(art.slug || art.id);
+        setActiveArticle((prev) => {
+          if (!prev || (prev.slug !== art.slug && prev.id !== art.id)) return prev;
+          return {
+            ...prev,
+            ...full,
+            coverImageUrl: prev.coverImageUrl || full.coverImageUrl,
+            title: dynamicTokens ? resolveDynamicTokens(full.title, dynamicTokens, false) : full.title,
+            excerpt: dynamicTokens
+              ? resolveDynamicTokens(full.excerpt, dynamicTokens, false)
+              : full.excerpt,
+            contentHtml:
+              dynamicTokens && full.contentHtml
+                ? resolveDynamicTokens(full.contentHtml, dynamicTokens, true)
+                : full.contentHtml || '',
+            linkedModule:
+              full.linkedModule && dynamicTokens
+                ? resolveDynamicTokens(full.linkedModule, dynamicTokens, false)
+                : full.linkedModule,
+            isSummaryOnly: false,
+          };
+        });
+      } catch (err) {
+        setArticleDetailError(
+          err instanceof Error
+            ? err.message
+            : 'Không thể tải nội dung đầy đủ bài viết. Vui lòng thử lại.',
+        );
+      } finally {
+        setLoadingArticleDetail(false);
+      }
+    },
+    [dynamicTokens],
+  );
+
   const published = useMemo(() => {
-    const merged = mergeWithMaster60Articles(
-      articles && articles.length > 0 ? articles : DEFAULT_EDITORIAL_ARTICLES,
-    ).filter((a) => a.status === 'PUBLISHED');
+    const baseSource =
+      catalogArticles && catalogArticles.length > 0
+        ? catalogArticles
+        : articles && articles.length > 0
+          ? articles
+          : DEFAULT_EDITORIAL_ARTICLES;
+    const onlyPublished = baseSource.filter((a) => a.status === 'PUBLISHED');
 
     const usedCovers: string[] = [];
-    return merged.map((art) => {
+    return onlyPublished.map((art) => {
       const explicitCover = sanitizeSafeUrl(art.coverImageUrl || '', true);
       const coverUrl =
         explicitCover ||
@@ -371,24 +450,27 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
         coverImageUrl: coverUrl,
         title: dynamicTokens ? resolveDynamicTokens(art.title, dynamicTokens, false) : art.title,
         excerpt: dynamicTokens ? resolveDynamicTokens(art.excerpt, dynamicTokens, false) : art.excerpt,
-        contentHtml: dynamicTokens
-          ? resolveDynamicTokens(art.contentHtml, dynamicTokens, true)
-          : art.contentHtml,
+        contentHtml:
+          art.contentHtml && dynamicTokens
+            ? resolveDynamicTokens(art.contentHtml, dynamicTokens, true)
+            : art.contentHtml,
         linkedModule:
           art.linkedModule && dynamicTokens
             ? resolveDynamicTokens(art.linkedModule, dynamicTokens, false)
             : art.linkedModule,
       };
     });
-  }, [articles, dynamicTokens]);
+  }, [articles, catalogArticles, dynamicTokens]);
+
+  const effectiveTotalCount = Math.max(totalArticlesCount || 0, published.length);
 
   const pillarCounts = useMemo(() => {
-    const counts: Record<number, number> = { 0: published.length };
+    const counts: Record<number, number> = { 0: effectiveTotalCount };
     for (const p of ARTICLE_PILLARS) {
       counts[p.id] = published.filter((a) => a.pillar === p.id).length;
     }
     return counts;
-  }, [published]);
+  }, [published, effectiveTotalCount]);
 
   const filteredArticles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -402,6 +484,9 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
   }, [published, selectedPillar, searchQuery]);
 
   const shownArticles = filteredArticles.slice(0, visibleCount);
+  const hasMoreToShow =
+    filteredArticles.length > shownArticles.length ||
+    (!catalogArticles && effectiveTotalCount > published.length);
 
   return (
     <div className="space-y-8">
@@ -413,7 +498,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
             <div>
               <p className="text-xs font-extrabold tracking-wide text-blue-800">
-                Hệ sinh thái {published.length} bài viết chuẩn thương hiệu · Tự động đồng bộ học phí &amp; lịch học
+                Hệ sinh thái {effectiveTotalCount} bài viết chuẩn thương hiệu · Tự động đồng bộ học phí &amp; lịch học
               </p>
               <h3 className="mt-1 text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950">
                 Thư viện Kiến thức &amp; Bản tin Trung tâm Nhân Trí
@@ -425,9 +510,13 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
               <input
                 type="text"
                 value={searchQuery}
+                onFocus={() => {
+                  void ensureFullCatalogLoaded();
+                }}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
                   setVisibleCount(9);
+                  void ensureFullCatalogLoaded();
                 }}
                 placeholder="Tìm bài viết (Thông tư 29, Arduino, lớp 10...)"
                 className="w-full pl-9 pr-3 py-2.5 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-blue-700"
@@ -458,6 +547,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                 onClick={() => {
                   setSelectedPillar(p.id);
                   setVisibleCount(12);
+                  void ensureFullCatalogLoaded();
                 }}
                 className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
                   selectedPillar === p.id
@@ -465,14 +555,24 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                 }`}
               >
-                {p.code} · {p.shortName} ({pillarCounts[p.id] || 0})
+                {p.code} · {p.shortName}
+                {catalogArticles ? ` (${pillarCounts[p.id] || 0})` : ''}
               </button>
             ))}
           </div>
 
-          {shownArticles.length === 0 ? (
+          {loadingCatalog && shownArticles.length === 0 ? (
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 sm:gap-6">
+              {[0, 1, 2].map((i) => (
+                <div
+                  key={i}
+                  className="h-72 rounded-2xl border border-slate-200 bg-slate-100/80 animate-pulse"
+                />
+              ))}
+            </div>
+          ) : shownArticles.length === 0 ? (
             <div className="bg-slate-50 border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
-              Không tìm thấy bài viết nào khớp với từ khóa "{searchQuery}".
+              Không tìm thấy bài viết nào khớp với từ khóa &quot;{searchQuery}&quot;.
             </div>
           ) : (
             <>
@@ -480,7 +580,9 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                 {shownArticles.map((art) => (
                   <article
                     key={art.id}
-                    onClick={() => setActiveArticle(art)}
+                    onClick={() => {
+                      void handleOpenArticle(art);
+                    }}
                     className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs transition-all duration-200 hover:-translate-y-1 hover:border-blue-300 hover:shadow-lg"
                   >
                     <BrandedArticleImage
@@ -501,6 +603,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                           <span className="inline-flex items-center gap-1 tabular-nums shrink-0">
                             <Calendar className="h-3.5 w-3.5" />
                             {new Date(art.publishedAt || art.updatedAt).toLocaleDateString('vi-VN')}
+                            {art.readTimeMinutes ? ` · ${art.readTimeMinutes} phút` : ''}
                           </span>
                         </div>
                         <h4 className="mt-2 line-clamp-2 text-base font-extrabold text-slate-950 leading-snug group-hover:text-blue-900 transition-colors">
@@ -521,14 +624,20 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                 ))}
               </div>
 
-              {filteredArticles.length > shownArticles.length && (
+              {hasMoreToShow && (
                 <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
                   <button
                     type="button"
-                    onClick={() => setVisibleCount((c) => c + 12)}
-                    className="px-6 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 text-xs sm:text-sm font-bold cursor-pointer transition-colors"
+                    disabled={loadingCatalog}
+                    onClick={() => {
+                      void ensureFullCatalogLoaded();
+                      setVisibleCount((c) => c + 12);
+                    }}
+                    className="px-6 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-900 text-xs sm:text-sm font-bold cursor-pointer transition-colors"
                   >
-                    Xem thêm bài viết ({shownArticles.length} / {filteredArticles.length})
+                    {loadingCatalog
+                      ? 'Đang tải danh mục bài viết...'
+                      : `Xem thêm bài viết (${shownArticles.length} / ${selectedPillar === 0 && !searchQuery.trim() ? effectiveTotalCount : filteredArticles.length})`}
                   </button>
                 </div>
               )}
@@ -555,11 +664,18 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                       {new Date(
                         activeArticle.publishedAt || activeArticle.updatedAt,
                       ).toLocaleDateString('vi-VN')}
+                      {activeArticle.readTimeMinutes
+                        ? ` · ${activeArticle.readTimeMinutes} phút đọc`
+                        : ''}
                     </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setActiveArticle(null)}
+                    onClick={() => {
+                      setActiveArticle(null);
+                      setArticleDetailError(null);
+                      setLoadingArticleDetail(false);
+                    }}
                     aria-label="Đóng bài viết"
                     className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-white hover:text-slate-900 cursor-pointer"
                   >
@@ -590,8 +706,31 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                       className="aspect-video"
                     />
                   </div>
-                  {(() => {
-                    const cleanHtml = sanitizeRichHtml(activeArticle.contentHtml);
+                  {loadingArticleDetail ? (
+                    <div className="mt-6 space-y-3.5" aria-busy="true" aria-label="Đang tải nội dung bài viết">
+                      <div className="h-4 w-3/4 rounded bg-slate-200 animate-pulse" />
+                      <div className="h-4 w-full rounded bg-slate-100 animate-pulse" />
+                      <div className="h-4 w-11/12 rounded bg-slate-100 animate-pulse" />
+                      <div className="h-4 w-5/6 rounded bg-slate-100 animate-pulse" />
+                      <div className="h-24 w-full rounded-xl bg-slate-100 animate-pulse mt-4" />
+                      <div className="h-4 w-full rounded bg-slate-100 animate-pulse" />
+                      <div className="h-4 w-2/3 rounded bg-slate-100 animate-pulse" />
+                    </div>
+                  ) : articleDetailError ? (
+                    <div className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 flex flex-wrap items-center justify-between gap-3">
+                      <span>{articleDetailError}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void handleOpenArticle(activeArticle);
+                        }}
+                        className="px-3.5 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Thử tải lại
+                      </button>
+                    </div>
+                  ) : (() => {
+                    const cleanHtml = sanitizeRichHtml(activeArticle.contentHtml || '');
                     const { beforeHtml, afterHtml } = splitArticleHtmlForInlineImage(cleanHtml);
                     const crossSpec = getCrossInsertConfigForArticle(activeArticle);
                     const proseClass =

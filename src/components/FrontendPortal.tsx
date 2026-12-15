@@ -88,7 +88,6 @@ import {
   ParentAuthGate,
   type StudentLoginResult,
 } from './PortalAuthGates';
-import { QuickClassBanner } from './QuickClassHub';
 import { SocialActivityLibrary } from './SocialActivityLibrary';
 import { ShareMenu } from './ShareMenu';
 import { FrontendBannerSlot, FrontendEditorialFeed } from './FrontendPromoLayer';
@@ -96,16 +95,12 @@ import {
   MicroRemediationChallenge,
   StudentProgressStreakCard,
 } from './SmartLearningRetentionWidgets';
-import { UniversalCameraIntakeModal } from './UniversalCameraIntakeModal';
-import { LiveSyncTimetableHub } from './LiveSyncTimetableHub';
-import { ResultsAndAiReportPreview } from './ResultsAndAiReportPreview';
 import {
   ParentTodayStatusDashboard,
   StudentDailyChecklistCard,
   StudentDigitalPortfolioCard,
   TeacherQuickGroupReviewPanel,
 } from './RolePortalWidgets';
-import { SchoolGradebookAppView } from './SchoolGradebookAppView';
 import {
   StudentAssignedExamsAndSyncCard,
   UnifiedStudent360Timeline,
@@ -138,6 +133,7 @@ import {
   PortalVisualPhotoStage,
   resolveExamSubjectCoverImage,
 } from './PortalModeVisualEnhancements';
+import { resolveContactLinks } from '../lib/brandWatermark';
 
 const BrandedPrintModal = lazy(() =>
   import('./BrandedPrintModal').then((m) => ({ default: m.BrandedPrintModal })),
@@ -148,9 +144,23 @@ const ExamSmartWorkbench = lazy(() =>
 const UnifiedStudentScheduleHub = lazy(() =>
   import('./UnifiedStudentScheduleHub').then((m) => ({ default: m.UnifiedStudentScheduleHub })),
 );
-import { resolveContactLinks } from '../lib/brandWatermark';
+const QuickClassBanner = lazy(() =>
+  import('./QuickClassHub').then((m) => ({ default: m.QuickClassBanner })),
+);
 const QuickClassLookupModal = lazy(() =>
   import('./QuickClassHub').then((m) => ({ default: m.QuickClassLookupModal })),
+);
+const UniversalCameraIntakeModal = lazy(() =>
+  import('./UniversalCameraIntakeModal').then((m) => ({ default: m.UniversalCameraIntakeModal })),
+);
+const LiveSyncTimetableHub = lazy(() =>
+  import('./LiveSyncTimetableHub').then((m) => ({ default: m.LiveSyncTimetableHub })),
+);
+const ResultsAndAiReportPreview = lazy(() =>
+  import('./ResultsAndAiReportPreview').then((m) => ({ default: m.ResultsAndAiReportPreview })),
+);
+const SchoolGradebookAppView = lazy(() =>
+  import('./SchoolGradebookAppView').then((m) => ({ default: m.SchoolGradebookAppView })),
 );
 const ZpdFrontendManualModal = lazy(() =>
   import('./ZpdFrontendManualModal').then((m) => ({ default: m.ZpdFrontendManualModal })),
@@ -958,6 +968,21 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   const socialPosts = workspace?.socialPosts || bootstrap.socialPosts || [];
   const promoBanners = workspace?.promoBanners || bootstrap.promoBanners || [];
   const editorialArticles = workspace?.editorialArticles || bootstrap.editorialArticles || [];
+  const editorialArticlesTotal = Math.max(
+    bootstrap.editorialArticlesTotal || bootstrap.stats.editorialArticlesTotal || 0,
+    editorialArticles.length,
+    60,
+  );
+  const isPrimaryLevelPublished = publishedLevels.includes('CAP_1');
+  const displayAnnouncementText = useMemo(() => {
+    const raw = siteConfig.announcementBanner || '';
+    if (isPrimaryLevelPublished) return raw;
+    return raw
+      .replace(/Tiểu học[^·|—–-]*[·|]\s*/gi, '')
+      .replace(/Cấp\s*1\s*\(?Tiểu học[^)]*\)?\s*[·,|]\s*/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }, [siteConfig.announcementBanner, isPrimaryLevelPublished]);
 
   const fanpageFeedSection = (
     <section id="hoat-dong-nhantri" className="bg-white border-t border-slate-200 py-10 sm:py-14">
@@ -965,6 +990,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
         <FrontendBannerSlot banners={promoBanners} placement="MID_PAGE" mode={frontendMode} />
         <FrontendEditorialFeed
           articles={editorialArticles}
+          totalArticlesCount={editorialArticlesTotal}
           dynamicTokens={liveDynamicTokens}
           onJumpToTarget={(courseId, linkedModule) => {
             const modLower = String(linkedModule || '').toLowerCase();
@@ -1034,9 +1060,9 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
       {/* Dynamic Promotional TOP_BAR Banner (managed in Backend Banner Studio) */}
       <FrontendBannerSlot banners={promoBanners} placement="TOP_BAR" mode={frontendMode} />
       {/* Full-Width Horizontal Scrolling Chiêu Sinh Marquee Banner (Seasonal & 1-Click Editable) */}
-      {siteConfig.showAnnouncement && siteConfig.announcementBanner && (
+      {siteConfig.showAnnouncement && displayAnnouncementText && (
         <EnrollmentMarqueeBar
-          text={siteConfig.announcementBanner}
+          text={displayAnnouncementText}
           domain={siteConfig.domain}
           hotlineZalo={siteConfig.hotlineZalo}
           zaloUrl={siteConfig.zaloUrl}
@@ -1492,6 +1518,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                   timetableCount: liveTimetable.length,
                   teachersCount: bootstrap.stats.teachersCount || bootstrap.teachers.length,
                   examsCount: liveExams.length,
+                  editorialArticlesTotal,
                   studentsCount: bootstrap.stats.activeStudents,
                 }}
                 allowDemoPreview={authPolicy.allowDemoPreview}
@@ -1552,27 +1579,35 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
               {currentUser && workspace && (
                 <section className="bg-white border-b border-slate-200">
                   <div className="max-w-7xl mx-auto px-6 py-5">
-                    <QuickClassBanner
-                      user={currentUser}
-                      timetable={liveTimetable}
-                      students={workspace.students}
-                      checkins={workspace.classCheckins || []}
-                      leadMinutes={
-                        workspace.myNotificationPref?.leadMinutes ??
-                        bootstrap.notificationLeadMinutes ??
-                        10
+                    <Suspense
+                      fallback={
+                        <div className="p-6 text-center text-xs text-slate-500">
+                          Đang tải phân hệ...
+                        </div>
                       }
-                      onCheckedIn={() => {
-                        onRefreshWorkspace?.();
-                      }}
-                      onOpenExamForSubject={() => {
-                        document
-                          .getElementById('luyen-de-gdpt')
-                          ?.scrollIntoView({ behavior: 'smooth' });
-                      }}
-                      onJumpToAttendance={onJumpToAttendance}
-                      onOpenNotificationPrefs={onOpenNotificationPrefs}
-                    />
+                    >
+                      <QuickClassBanner
+                        user={currentUser}
+                        timetable={liveTimetable}
+                        students={workspace.students}
+                        checkins={workspace.classCheckins || []}
+                        leadMinutes={
+                          workspace.myNotificationPref?.leadMinutes ??
+                          bootstrap.notificationLeadMinutes ??
+                          10
+                        }
+                        onCheckedIn={() => {
+                          onRefreshWorkspace?.();
+                        }}
+                        onOpenExamForSubject={() => {
+                          document
+                            .getElementById('luyen-de-gdpt')
+                            ?.scrollIntoView({ behavior: 'smooth' });
+                        }}
+                        onJumpToAttendance={onJumpToAttendance}
+                        onOpenNotificationPrefs={onOpenNotificationPrefs}
+                      />
+                    </Suspense>
                   </div>
                 </section>
               )}
@@ -1609,28 +1644,36 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                       attendance={workspace.attendance || []}
                       pedagogicalNotes={workspace.pedagogicalNotes || []}
                     />
-                    <SchoolGradebookAppView
-                      student={workspace.students[0]}
-                      schoolScores={workspace.schoolScores || []}
-                      centerPracticeScores={workspace.centerPracticeScores || []}
-                      legacyScores={workspace.scores || []}
-                      auditLogs={workspace.schoolScoreAuditLogs || []}
-                      interventionAlerts={workspace.interventionAlerts || []}
-                      pendingUploads={workspace.pendingGradebookUploads || []}
-                      exams={liveExams}
-                      teacherResources={workspace.teacherResources || []}
-                      viewerRole="STUDENT"
-                      onRefresh={onRefreshWorkspace}
-                      onStartExam={(exam) => {
-                        setActiveAssignmentId(null);
-                        setActiveExam(exam);
-                        setExamAnswers({});
-                        setExamResult(null);
-                        document
-                          .getElementById('luyen-de-gdpt')
-                          ?.scrollIntoView({ behavior: 'smooth' });
-                      }}
-                    />
+                    <Suspense
+                      fallback={
+                        <div className="p-6 text-center text-xs text-slate-500">
+                          Đang tải phân hệ...
+                        </div>
+                      }
+                    >
+                      <SchoolGradebookAppView
+                        student={workspace.students[0]}
+                        schoolScores={workspace.schoolScores || []}
+                        centerPracticeScores={workspace.centerPracticeScores || []}
+                        legacyScores={workspace.scores || []}
+                        auditLogs={workspace.schoolScoreAuditLogs || []}
+                        interventionAlerts={workspace.interventionAlerts || []}
+                        pendingUploads={workspace.pendingGradebookUploads || []}
+                        exams={liveExams}
+                        teacherResources={workspace.teacherResources || []}
+                        viewerRole="STUDENT"
+                        onRefresh={onRefreshWorkspace}
+                        onStartExam={(exam) => {
+                          setActiveAssignmentId(null);
+                          setActiveExam(exam);
+                          setExamAnswers({});
+                          setExamResult(null);
+                          document
+                            .getElementById('luyen-de-gdpt')
+                            ?.scrollIntoView({ behavior: 'smooth' });
+                        }}
+                      />
+                    </Suspense>
                     <StudentAssignedExamsAndSyncCard
                       student={workspace.students[0]}
                       assignments={workspace.classExamAssignments || []}
@@ -1671,17 +1714,25 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                         onProfileOrScheduleSaved={onRefreshWorkspace}
                       />
                     </Suspense>
-                    <LiveSyncTimetableHub
-                      currentUser={currentUser}
-                      timetableChanges={workspace.timetableChanges || []}
-                      timetableChangeAcks={workspace.timetableChangeAcks || []}
-                      schoolSchedules={workspace.schoolSchedules || []}
-                      onRefresh={onRefreshWorkspace}
-                      onOpenCameraForTimetable={() => {
-                        setCameraIntakeMode('SCHOOL_TIMETABLE');
-                        setCameraIntakeOpen(true);
-                      }}
-                    />
+                    <Suspense
+                      fallback={
+                        <div className="p-6 text-center text-xs text-slate-500">
+                          Đang tải phân hệ...
+                        </div>
+                      }
+                    >
+                      <LiveSyncTimetableHub
+                        currentUser={currentUser}
+                        timetableChanges={workspace.timetableChanges || []}
+                        timetableChangeAcks={workspace.timetableChangeAcks || []}
+                        schoolSchedules={workspace.schoolSchedules || []}
+                        onRefresh={onRefreshWorkspace}
+                        onOpenCameraForTimetable={() => {
+                          setCameraIntakeMode('SCHOOL_TIMETABLE');
+                          setCameraIntakeOpen(true);
+                        }}
+                      />
+                    </Suspense>
                   </div>
                 </section>
               )}
@@ -1891,8 +1942,9 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                               id: 'ts-hero-2',
                               eyebrow: 'Ôn luyện chuẩn GDPT 2018',
                               title: 'Làm đề trực tuyến — Xem lời giải tức thì',
-                              caption:
-                                'Kho đề bám sát chương trình Tiểu học – THCS – Tuyển sinh 10 An Giang.',
+                              caption: isPrimaryLevelPublished
+                                ? 'Kho đề bám sát chương trình Tiểu học – THCS – Tuyển sinh 10 An Giang.'
+                                : 'Kho đề bám sát chương trình THCS – THPT & Tuyển sinh 10 An Giang.',
                               imageUrl: '/assets/activities/exam_prep.jpg',
                             },
                             {
@@ -2586,19 +2638,27 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
 
                   {/* Circular 22 Official School Gradebook ("KQ Học Tập") + Smartphone Photo Sync & Progress Chart */}
                   {focusedStudent && (
-                    <SchoolGradebookAppView
-                      student={focusedStudent}
-                      schoolScores={workspace.schoolScores || []}
-                      centerPracticeScores={workspace.centerPracticeScores || []}
-                      legacyScores={workspace.scores || []}
-                      auditLogs={workspace.schoolScoreAuditLogs || []}
-                      interventionAlerts={workspace.interventionAlerts || []}
-                      pendingUploads={workspace.pendingGradebookUploads || []}
-                      exams={liveExams}
-                      teacherResources={workspace.teacherResources || []}
-                      viewerRole="PARENT"
-                      onRefresh={onRefreshWorkspace}
-                    />
+                    <Suspense
+                      fallback={
+                        <div className="p-6 text-center text-xs text-slate-500">
+                          Đang tải phân hệ...
+                        </div>
+                      }
+                    >
+                      <SchoolGradebookAppView
+                        student={focusedStudent}
+                        schoolScores={workspace.schoolScores || []}
+                        centerPracticeScores={workspace.centerPracticeScores || []}
+                        legacyScores={workspace.scores || []}
+                        auditLogs={workspace.schoolScoreAuditLogs || []}
+                        interventionAlerts={workspace.interventionAlerts || []}
+                        pendingUploads={workspace.pendingGradebookUploads || []}
+                        exams={liveExams}
+                        teacherResources={workspace.teacherResources || []}
+                        viewerRole="PARENT"
+                        onRefresh={onRefreshWorkspace}
+                      />
+                    </Suspense>
                   )}
 
                   {/* Consolidated Multi-Child Family Tuition Summary */}
@@ -2742,17 +2802,25 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                         />
                       )}
                       {currentUser && workspace && (
-                        <LiveSyncTimetableHub
-                          currentUser={currentUser}
-                          timetableChanges={workspace.timetableChanges || []}
-                          timetableChangeAcks={workspace.timetableChangeAcks || []}
-                          schoolSchedules={workspace.schoolSchedules || []}
-                          onRefresh={onRefreshWorkspace}
-                          onOpenCameraForTimetable={() => {
-                            setCameraIntakeMode('SCHOOL_TIMETABLE');
-                            setCameraIntakeOpen(true);
-                          }}
-                        />
+                        <Suspense
+                          fallback={
+                            <div className="p-6 text-center text-xs text-slate-500">
+                              Đang tải phân hệ...
+                            </div>
+                          }
+                        >
+                          <LiveSyncTimetableHub
+                            currentUser={currentUser}
+                            timetableChanges={workspace.timetableChanges || []}
+                            timetableChangeAcks={workspace.timetableChangeAcks || []}
+                            schoolSchedules={workspace.schoolSchedules || []}
+                            onRefresh={onRefreshWorkspace}
+                            onOpenCameraForTimetable={() => {
+                              setCameraIntakeMode('SCHOOL_TIMETABLE');
+                              setCameraIntakeOpen(true);
+                            }}
+                          />
+                        </Suspense>
                       )}
                       {workspace && (
                         <UnifiedStudent360Timeline
@@ -3190,6 +3258,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                 studentsCount: bootstrap.stats.activeStudents,
                 examsCount: bootstrap.stats.examsCount,
                 lessonPrepsCount: liveLessonPreps.length || bootstrap.stats.lessonPrepsCount || 10,
+                editorialArticlesTotal,
               }}
               onAction={(target) => {
                 if (target === 'TRIAL_REGISTER') {
@@ -3707,7 +3776,9 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                   <div className="flex flex-wrap gap-2">
                     {[
                       'Học phí các khóa Công nghệ STEM Lập trình & Robotics bao nhiêu?',
-                      'Tiểu học theo Thông tư 29 Nhân Trí dạy những kỹ năng gì?',
+                      isPrimaryLevelPublished
+                        ? 'Tiểu học theo Thông tư 29 Nhân Trí dạy những kỹ năng gì?'
+                        : 'Lộ trình luyện thi vào Lớp 10 chuyên & công lập tại Nhân Trí thế nào?',
                       'Gói lớp 7 trọn gói có bán trú cơm nước bao nhiêu?',
                       'Con bị trùng tiết Thể dục sáng thứ 4 thì học bù thế nào?',
                     ].map((q) => (
@@ -3774,13 +3845,19 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
           />
 
           {/* Step 5: Real Local Results & Interactive Sample Online Report Card Preview */}
-          <ResultsAndAiReportPreview
-            seasonTheme={seasonTheme}
-            onJumpToTrialBooking={() => {
-              setShowTrialLeadForm(true);
-              document.getElementById('tu-van')?.scrollIntoView({ behavior: 'smooth' });
-            }}
-          />
+          <Suspense
+            fallback={
+              <div className="p-6 text-center text-xs text-slate-500">Đang tải phân hệ...</div>
+            }
+          >
+            <ResultsAndAiReportPreview
+              seasonTheme={seasonTheme}
+              onJumpToTrialBooking={() => {
+                setShowTrialLeadForm(true);
+                document.getElementById('tu-van')?.scrollIntoView({ behavior: 'smooth' });
+              }}
+            />
+          </Suspense>
 
           {/* Step 6: Faculty Directory with Level/Subject Filters & Small-Group Slot Indicators */}
           <FacultyDirectoryShowcase
@@ -4260,16 +4337,22 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
 
       {/* Universal 3-in-1 Smart Intake Modal (OCR WASM / CSV-Excel / Text / R2 Proof) */}
       {currentUser && cameraIntakeOpen && (
-        <UniversalCameraIntakeModal
-          open={cameraIntakeOpen}
-          onClose={() => setCameraIntakeOpen(false)}
-          currentUser={currentUser}
-          students={workspace?.students || []}
-          timetable={liveTimetable}
-          initialMode={cameraIntakeMode}
-          enableOptionalAiBoost={Boolean(siteConfig.enableOptionalAiBoost)}
-          onSynced={onRefreshWorkspace}
-        />
+        <Suspense
+          fallback={
+            <div className="p-6 text-center text-xs text-slate-500">Đang tải phân hệ...</div>
+          }
+        >
+          <UniversalCameraIntakeModal
+            open={cameraIntakeOpen}
+            onClose={() => setCameraIntakeOpen(false)}
+            currentUser={currentUser}
+            students={workspace?.students || []}
+            timetable={liveTimetable}
+            initialMode={cameraIntakeMode}
+            enableOptionalAiBoost={Boolean(siteConfig.enableOptionalAiBoost)}
+            onSynced={onRefreshWorkspace}
+          />
+        </Suspense>
       )}
 
       {/* Dynamic Promotional POPUP Banner (session-dismissible, managed in Backend Banner Studio) */}

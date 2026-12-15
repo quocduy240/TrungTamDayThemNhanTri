@@ -388,6 +388,7 @@ export interface BootstrapPayload {
   socialChannels?: SocialChannelConfig[];
   socialPosts?: SocialActivityPost[];
   editorialArticles?: EditorialArticle[];
+  editorialArticlesTotal?: number;
   promoBanners?: PromoBanner[];
   notificationLeadMinutes?: number;
   examsSummary: {
@@ -407,6 +408,7 @@ export interface BootstrapPayload {
     teachersCount: number;
     examsCount: number;
     lessonPrepsCount?: number;
+    editorialArticlesTotal?: number;
     campusesCount: number;
   };
   dynamicTokens?: DynamicTokensPayload;
@@ -1816,6 +1818,53 @@ export async function parseSchoolScoreOcrPreview(payload: {
     method: 'POST',
     body: JSON.stringify(payload),
   });
+}
+
+// ============================================================
+// LAZY ARTICLE FETCHERS (IN-MEMORY CACHE FOR SLIM BOOTSTRAP)
+// ============================================================
+
+const articleDetailCache = new Map<string, EditorialArticle>();
+let articleSummariesCache: { articles: EditorialArticle[]; total: number } | null = null;
+
+export async function fetchArticleBySlug(slug: string): Promise<EditorialArticle> {
+  const key = slug.trim();
+  const cached = articleDetailCache.get(key);
+  if (cached && cached.contentHtml && !cached.isSummaryOnly) {
+    return cached;
+  }
+  const res = await apiRequest<{ article: EditorialArticle }>(
+    `/api/articles/${encodeURIComponent(key)}`,
+  );
+  if (!res?.article) {
+    throw new Error('Không tìm thấy nội dung bài viết.');
+  }
+  const fullArticle: EditorialArticle = { ...res.article, isSummaryOnly: false };
+  articleDetailCache.set(key, fullArticle);
+  if (fullArticle.slug && fullArticle.slug !== key) {
+    articleDetailCache.set(fullArticle.slug, fullArticle);
+  }
+  return fullArticle;
+}
+
+export async function fetchArticleSummaries(): Promise<{
+  articles: EditorialArticle[];
+  total: number;
+}> {
+  if (articleSummariesCache) {
+    return articleSummariesCache;
+  }
+  const res = await apiRequest<{ articles: EditorialArticle[]; total: number }>(
+    '/api/articles?summary=1',
+  );
+  const result = {
+    articles: Array.isArray(res?.articles) ? res.articles : [],
+    total: typeof res?.total === 'number' ? res.total : 0,
+  };
+  if (result.articles.length > 0) {
+    articleSummariesCache = result;
+  }
+  return result;
 }
 
 

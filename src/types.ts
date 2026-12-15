@@ -1018,13 +1018,15 @@ export interface EditorialArticle {
   linkedModule?: string;
   excerpt: string;
   coverImageUrl?: string;
-  contentHtml: string;
+  contentHtml?: string;
   contentMd?: string;
   authorName: string;
-  authorEmail: string;
+  authorEmail?: string;
   status: 'DRAFT' | 'PUBLISHED';
   featured: boolean;
-  createdAt: string;
+  readTimeMinutes?: number;
+  isSummaryOnly?: boolean;
+  createdAt?: string;
   updatedAt: string;
   publishedAt?: string;
 }

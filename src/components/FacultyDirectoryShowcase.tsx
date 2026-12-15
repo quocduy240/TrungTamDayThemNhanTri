@@ -3,7 +3,16 @@ import { Award, BookOpen, LayoutGrid, Rows3, Users } from 'lucide-react';
 import type { Teacher } from '../types';
 import type { SeasonVisualTheme } from '../lib/seasonalThemeEngine';
 import { resolveTeacherAvatarDisplay } from '../lib/teacherAvatarLibrary';
-import { formatRoomDisplay } from '../lib/upgradeWorkflowEngine';
+
+function formatRoomDisplay(roomDefault?: string | null): string {
+  const raw = String(roomDefault || '').trim();
+  if (!raw) return 'Cơ sở Long Xuyên';
+  let cleaned = raw;
+  while (/^(?:phòng|phong|p\.?)\s+/i.test(cleaned)) {
+    cleaned = cleaned.replace(/^(?:phòng|phong|p\.?)\s+/i, '').trim();
+  }
+  return cleaned ? `Phòng ${cleaned}` : 'Cơ sở Long Xuyên';
+}
 
 interface FacultyDirectoryShowcaseProps {
   teachers: Teacher[];

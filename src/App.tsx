@@ -1,5 +1,4 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
 import {
   BellRing,
   DoorOpen,
@@ -20,9 +19,12 @@ import type {
   UserRole,
 } from './types';
 import {
-  auth,
+  getLoadedFirebaseUser,
+  hasFirebaseAuthHint,
+  setFirebaseAuthHint,
   signInWithGmailPopup,
   signOutGmail,
+  subscribeFirebaseAuthState,
 } from './lib/firebase';
 import { BRAND_LOGO_URL, BrandLogo } from './components/BrandLogo';
 import {
@@ -522,7 +524,7 @@ export default function App() {
             new Notification(
               `Sắp vào lớp trong ${Math.ceil(snapshot.secondsUntilNext / 60)} phút — ${snapshot.nextSlot.subject}`,
               {
-                body: `Phòng ${snapshot.nextSlot.room} · Lớp ${snapshot.nextSlot.centerClass} · ${snapshot.nextSlot.teacherName} (${snapshot.nextSlot.timeRange})`,
+                body: `${formatRoomDisplay(snapshot.nextSlot.room)} · Lớp ${snapshot.nextSlot.centerClass} · ${snapshot.nextSlot.teacherName} (${snapshot.nextSlot.timeRange})`,
               },
             );
           } catch {
@@ -627,7 +629,7 @@ export default function App() {
 
   // Silent single-flight Firebase session recovery (prevents 401 interruption on server restart)
   const attemptSilentSessionRecovery = useCallback(async (): Promise<string | null> => {
-    const fbUser = auth.currentUser;
+    const fbUser = getLoadedFirebaseUser();
     if (!fbUser) return null;
     setRecoveringSession(true);
     try {
@@ -677,14 +679,28 @@ export default function App() {
     };
   }, [attemptSilentSessionRecovery]);
 
-  // Subscribe to Firebase Auth state (passive background Gmail session restore — never locks login button)
+  // Subscribe to Firebase Auth state ONLY when user interacts with auth/portal/CMS or has a returning session hint
+  const shouldLoadFirebaseAuth =
+    showRoleModal ||
+    viewShell === 'CMS' ||
+    frontendMode !== 'NEW_CUSTOMER' ||
+    routeIntentRef.current.isAdminPath ||
+    hasFirebaseAuthHint();
+
   useEffect(() => {
+    if (!shouldLoadFirebaseAuth) return;
     let cancelled = false;
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
-      if (!fbUser || interactiveAuthInFlightRef.current) {
+    let unsubscribe: (() => void) | null = null;
+    void subscribeFirebaseAuthState(async (fbUser) => {
+      if (!fbUser) {
+        setFirebaseAuthHint(false);
+        return;
+      }
+      if (interactiveAuthInFlightRef.current) {
         return;
       }
       try {
+        setFirebaseAuthHint(true);
         const idToken = await fbUser.getIdToken();
         if (cancelled || interactiveAuthInFlightRef.current) return;
         const bridged = await apiRequest<{
@@ -729,12 +745,18 @@ export default function App() {
       } catch (err) {
         console.error('Firebase auth sync error:', err);
       }
+    }).then((unsub) => {
+      if (cancelled) {
+        unsub();
+      } else {
+        unsubscribe = unsub;
+      }
     });
     return () => {
       cancelled = true;
-      unsub();
+      unsubscribe?.();
     };
-  }, []);
+  }, [shouldLoadFirebaseAuth]);
 
   async function handleSignInGmail(
     portalIntent: 'PARENT' | 'STUDENT' | 'TEACHER' | 'AUTO' = 'AUTO',
@@ -745,8 +767,9 @@ export default function App() {
     setAuthBusy(true);
     setAuthError('');
     try {
+      const existingUser = getLoadedFirebaseUser();
       const fbUser =
-        studentId && auth.currentUser ? auth.currentUser : (await signInWithGmailPopup()).user;
+        studentId && existingUser ? existingUser : (await signInWithGmailPopup()).user;
       const idToken = await fbUser.getIdToken(true);
       const bridged = await apiRequest<{
         token?: string;

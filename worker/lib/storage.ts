@@ -40,7 +40,7 @@ import {
 import type { DynamicTokensPayload } from '../../src/types.ts';
 
 const KV_STATE_KEY = 'nhantri:state';
-const KV_BOOTSTRAP_CACHE_KEY = 'nhantri:bootstrap:public:v1';
+const KV_BOOTSTRAP_CACHE_KEY = 'nhantri:bootstrap:public:v2';
 export const KV_DYNAMIC_TOKENS_KEY = 'config:dynamic_tokens';
 
 export async function rebuildDynamicTokensKV(

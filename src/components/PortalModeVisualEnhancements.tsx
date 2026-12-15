@@ -511,6 +511,7 @@ interface ClassroomPortalFeatureShowcaseProps {
     timetableCount: number;
     teachersCount: number;
     examsCount: number;
+    editorialArticlesTotal?: number;
     studentsCount: number;
   };
   onOpenQuickLookup?: () => void;
@@ -599,9 +600,9 @@ export const ClassroomPortalFeatureShowcase: React.FC<ClassroomPortalFeatureShow
             className="font-mono-num text-xl sm:text-2xl font-extrabold"
             style={{ color: seasonTheme.accentPrimaryHex }}
           >
-            {stats.examsCount}+ Bộ đề
+            {Math.max(stats.editorialArticlesTotal ?? 0, 60)}+ Chuyên đề
           </p>
-          <p className="text-xs text-slate-600 mt-0.5">Ngân hàng đề chuẩn GDPT 2018</p>
+          <p className="text-xs text-slate-600 mt-0.5">Chuyên đề GDPT 2018 &amp; ngân hàng đề chuẩn</p>
         </div>
         <div>
           <p
@@ -680,7 +681,9 @@ export const ClassroomPortalFeatureShowcase: React.FC<ClassroomPortalFeatureShow
             </div>
             <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
               <span>Toán · Anh · Văn · KHTN</span>
-              <span className="font-mono-num font-bold text-slate-800">{stats.examsCount}+ bộ đề</span>
+              <span className="font-mono-num font-bold text-slate-800">
+                {Math.max(stats.editorialArticlesTotal ?? 0, 60)}+ chuyên đề GDPT 2018
+              </span>
             </div>
           </div>
         </article>

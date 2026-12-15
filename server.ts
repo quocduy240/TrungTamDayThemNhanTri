@@ -664,17 +664,65 @@ app.get('/api/v1/bootstrap', (_req, res) => {
   const dynamicTokens = buildDynamicTokensPayload(db);
   const publicLessonPreps = (db.lessonPreps || [])
     .filter((p) => p.isPublished)
-    .map(({ updatedBy: _ub, r2FileKey: _rk, ...pub }) => pub);
-  const publicEditorialArticles = mergeWithMaster60Articles(db.editorialArticles)
-    .filter((a) => a.status === 'PUBLISHED')
-    .map(({ authorEmail: _ae, ...pub }) => ({
-      ...pub,
+    .map((p) => ({
+      id: p.id,
+      title: p.title,
+      level: p.level,
+      grade: p.grade,
+      subject: p.subject,
+      schoolTag: p.schoolTag,
+      summary: String(p.summary || '').slice(0, 140),
+      isPublished: true,
+      updatedAt: p.updatedAt,
+    }));
+  const publicExams = visibleExams.map((ex) => ({
+    id: ex.id,
+    title: ex.title,
+    level: ex.level,
+    grade: ex.grade,
+    subject: ex.subject,
+    durationMinutes: ex.durationMinutes,
+    curriculumStandard: ex.curriculumStandard,
+    difficulty: ex.difficulty,
+    attemptsCount: ex.attemptsCount,
+    questions: (ex.questions || []).map((q) => ({
+      id: q.id,
+      prompt: q.prompt,
+      options: q.options,
+      correctIndex: q.correctIndex,
+      explanation: '',
+    })),
+  }));
+  const stripHtmlLength = (html?: string) =>
+    (html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().length;
+  const allPublishedArticles = mergeWithMaster60Articles(db.editorialArticles).filter(
+    (a) => a.status === 'PUBLISHED',
+  );
+  const editorialArticlesTotal = allPublishedArticles.length;
+  const publicEditorialArticles = [...allPublishedArticles]
+    .sort((a, b) => {
+      if (Boolean(a.featured) !== Boolean(b.featured)) return a.featured ? -1 : 1;
+      return (a.orderNum ?? 999) - (b.orderNum ?? 999);
+    })
+    .slice(0, 9)
+    .map((pub) => ({
+      id: pub.id,
+      slug: pub.slug,
       title: resolveDynamicTokens(pub.title, dynamicTokens, false),
-      excerpt: resolveDynamicTokens(pub.excerpt, dynamicTokens, false),
-      contentHtml: resolveDynamicTokens(pub.contentHtml, dynamicTokens, true),
-      contentMd: pub.contentMd ? resolveDynamicTokens(pub.contentMd, dynamicTokens, false) : undefined,
-      linkedModule: pub.linkedModule ? resolveDynamicTokens(pub.linkedModule, dynamicTokens, false) : undefined,
-      authorEmail: '',
+      excerpt: resolveDynamicTokens(pub.excerpt, dynamicTokens, false).slice(0, 140),
+      category: pub.category,
+      pillar: pub.pillar,
+      orderNum: pub.orderNum,
+      brandCoverCode: pub.brandCoverCode,
+      coverImageUrl: pub.coverImageUrl,
+      publishedAt: pub.publishedAt || pub.updatedAt || pub.createdAt,
+      updatedAt: pub.updatedAt,
+      authorName: pub.authorName,
+      status: pub.status,
+      featured: Boolean(pub.featured),
+      linkedCourseId: pub.linkedCourseId,
+      readTimeMinutes: Math.max(2, Math.ceil(stripHtmlLength(pub.contentHtml) / 900)),
+      isSummaryOnly: true,
     }));
   res.json({
     center: {
@@ -694,9 +742,9 @@ app.get('/api/v1/bootstrap', (_req, res) => {
     },
     courses: visibleCourses,
     teachers: visibleTeachers,
-    exams: visibleExams,
+    exams: publicExams,
     gallery: REAL_CENTER_GALLERY,
-    fanpagePosts: FANPAGE_POSTS_FEED,
+    fanpagePosts: [],
     examsSummary: visibleExams.map(({ id, title, level, grade, subject, durationMinutes, curriculumStandard, difficulty, attemptsCount, questions }) => ({
       id,
       title,
@@ -714,6 +762,7 @@ app.get('/api/v1/bootstrap', (_req, res) => {
       teachersCount: visibleTeachers.length,
       examsCount: visibleExams.length,
       lessonPrepsCount: publicLessonPreps.length,
+      editorialArticlesTotal,
       campusesCount: activeCampuses.length || 2,
     },
     dynamicTokens,
@@ -728,6 +777,7 @@ app.get('/api/v1/bootstrap', (_req, res) => {
     socialChannels: (db.socialChannels || []).filter((c) => c.active),
     socialPosts: (db.socialPosts || []).filter((p) => p.visible),
     editorialArticles: publicEditorialArticles,
+    editorialArticlesTotal,
     promoBanners: (db.promoBanners || [])
       .filter((b) => b.active)
       .map(({ updatedBy: _u, ...pub }) => pub),
@@ -8367,15 +8417,42 @@ app.get('/api/articles', (req, res) => {
   const tokens = buildDynamicTokensPayload(db);
   const pillarFilter = Number(req.query.pillar || 0);
   const q = String(req.query.q || '').trim().toLowerCase();
+  const summaryOnly = String(req.query.summary || '') === '1';
+  const stripHtmlLength = (html?: string) =>
+    (html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().length;
   const articles = mergeWithMaster60Articles(db.editorialArticles)
     .filter((a) => a.status === 'PUBLISHED')
     .filter((a) => (pillarFilter >= 1 && pillarFilter <= 6 ? a.pillar === pillarFilter : true))
     .map(({ authorEmail: _ae, ...pub }) => {
       const resolvedTitle = resolveDynamicTokens(pub.title, tokens, false);
       const resolvedSummary = resolveDynamicTokens(pub.excerpt, tokens, false);
+      const resolvedModule = pub.linkedModule ? resolveDynamicTokens(pub.linkedModule, tokens, false) : undefined;
+      const readTimeMinutes = Math.max(2, Math.ceil(stripHtmlLength(pub.contentHtml) / 900));
+      if (summaryOnly) {
+        return {
+          id: pub.id,
+          slug: pub.slug,
+          title: resolvedTitle,
+          excerpt: resolvedSummary.slice(0, 220),
+          category: pub.category,
+          pillar: pub.pillar,
+          orderNum: pub.orderNum,
+          brandCoverCode: pub.brandCoverCode,
+          coverImageUrl: pub.coverImageUrl,
+          coverR2Key: pub.coverR2Key,
+          publishedAt: pub.publishedAt || pub.updatedAt || pub.createdAt,
+          updatedAt: pub.updatedAt,
+          authorName: pub.authorName,
+          status: pub.status,
+          featured: Boolean(pub.featured),
+          linkedCourseId: pub.linkedCourseId,
+          linkedModule: resolvedModule,
+          readTimeMinutes,
+          isSummaryOnly: true,
+        };
+      }
       const resolvedHtml = resolveDynamicTokens(pub.contentHtml, tokens, true);
       const resolvedMd = pub.contentMd ? resolveDynamicTokens(pub.contentMd, tokens, false) : undefined;
-      const resolvedModule = pub.linkedModule ? resolveDynamicTokens(pub.linkedModule, tokens, false) : undefined;
       return {
         ...pub,
         title: resolvedTitle,
@@ -8390,7 +8467,7 @@ app.get('/api/articles', (req, res) => {
         linkedModule: resolvedModule,
         linked_module: resolvedModule,
         published_at: pub.publishedAt,
-        authorEmail: '',
+        readTimeMinutes,
       };
     })
     .filter((a) =>
@@ -8398,15 +8475,15 @@ app.get('/api/articles', (req, res) => {
         ? true
         : `${a.title} ${a.excerpt} ${a.category} ${a.brandCoverCode || ''} ${a.slug}`.toLowerCase().includes(q),
     );
-  res.json({
-    articles,
-    total: articles.length,
-    dynamicTokens: tokens,
-  });
+  res.json(
+    summaryOnly
+      ? { articles, total: articles.length }
+      : { articles, total: articles.length, dynamicTokens: tokens },
+  );
 });
 
 app.get('/api/articles/:slug', (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=300');
   const db = loadDb();
   const tokens = buildDynamicTokensPayload(db);
   const slugParam = decodeURIComponent(String(req.params.slug || '')).trim();
@@ -8423,6 +8500,8 @@ app.get('/api/articles/:slug', (req, res) => {
   const resolvedHtml = resolveDynamicTokens(pub.contentHtml, tokens, true);
   const resolvedMd = pub.contentMd ? resolveDynamicTokens(pub.contentMd, tokens, false) : undefined;
   const resolvedModule = pub.linkedModule ? resolveDynamicTokens(pub.linkedModule, tokens, false) : undefined;
+  const stripHtmlLength = (html?: string) =>
+    (html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().length;
   res.json({
     article: {
       ...pub,
@@ -8438,7 +8517,8 @@ app.get('/api/articles/:slug', (req, res) => {
       linkedModule: resolvedModule,
       linked_module: resolvedModule,
       published_at: pub.publishedAt,
-      authorEmail: '',
+      readTimeMinutes: Math.max(2, Math.ceil(stripHtmlLength(resolvedHtml) / 900)),
+      isSummaryOnly: false,
     },
     dynamicTokens: tokens,
   });
