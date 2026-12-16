@@ -775,6 +775,16 @@ export async function handleApiRequest(
             ov.campus2 || 'Cơ sở 2: 80B Lê Lợi, P. Long Xuyên, An Giang',
           ];
     const dynamicTokens = await getDynamicTokensFromKv(env, db);
+    const truncateAtWordBoundary = (raw: string, maxLen: number): string => {
+      const clean = String(raw || '').replace(/\s+/g, ' ').trim();
+      if (clean.length <= maxLen) return clean;
+      const sliced = clean.slice(0, maxLen);
+      const lastSpace = sliced.lastIndexOf(' ');
+      const trimmed = (lastSpace > Math.floor(maxLen * 0.6) ? sliced.slice(0, lastSpace) : sliced)
+        .replace(/[,;:\-–—]+$/g, '')
+        .trim();
+      return `${trimmed}…`;
+    };
     const publicLessonPreps = (db.lessonPreps || [])
       .filter((p) => p.isPublished)
       .map((p) => ({
@@ -784,7 +794,7 @@ export async function handleApiRequest(
         grade: p.grade,
         subject: p.subject,
         schoolTag: p.schoolTag,
-        summary: String(p.summary || '').slice(0, 140),
+        summary: truncateAtWordBoundary(String(p.summary || ''), 160),
         isPublished: true,
         updatedAt: p.updatedAt,
       }));
@@ -822,7 +832,7 @@ export async function handleApiRequest(
         id: pub.id,
         slug: pub.slug,
         title: resolveDynamicTokens(pub.title, dynamicTokens, false),
-        excerpt: resolveDynamicTokens(pub.excerpt, dynamicTokens, false).slice(0, 140),
+        excerpt: truncateAtWordBoundary(resolveDynamicTokens(pub.excerpt, dynamicTokens, false), 165),
         category: pub.category,
         pillar: pub.pillar,
         orderNum: pub.orderNum,

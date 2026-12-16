@@ -73,6 +73,16 @@ function buildDeepLink(postId: string): string {
   return u.toString();
 }
 
+function formatSocialDateVi(raw: string): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (isoDate) return `${isoDate[3]}/${isoDate[2]}/${isoDate[1]}`;
+  const ts = Date.parse(s);
+  if (!Number.isNaN(ts)) return new Date(ts).toLocaleDateString('vi-VN');
+  return s;
+}
+
 export const SocialActivityLibrary: React.FC<SocialActivityLibraryProps> = ({
   channels,
   posts,
@@ -217,7 +227,7 @@ export const SocialActivityLibrary: React.FC<SocialActivityLibraryProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setSortFilter(tab.id)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
+              className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
                 sortFilter === tab.id
                   ? 'bg-[#1E3A8A] text-white'
                   : 'bg-slate-100 text-slate-600 hover:bg-blue-50 hover:text-[#1E3A8A]'
@@ -235,7 +245,7 @@ export const SocialActivityLibrary: React.FC<SocialActivityLibraryProps> = ({
               key={pf}
               type="button"
               onClick={() => setPlatformFilter(pf)}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+              className={`min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                 platformFilter === pf
                   ? 'bg-amber-50 border-amber-300 text-amber-900'
                   : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
@@ -308,9 +318,9 @@ export const SocialActivityLibrary: React.FC<SocialActivityLibraryProps> = ({
                 </div>
 
                 <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-2">
-                  <span className="text-xs text-slate-400 flex items-center gap-1.5 tabular-nums">
+                  <span className="text-xs text-slate-500 flex items-center gap-1.5 tabular-nums">
                     <Calendar className="w-3.5 h-3.5" />
-                    {spotlightPost.publishedAt}
+                    {formatSocialDateVi(spotlightPost.publishedAt)}
                   </span>
 
                   <div className="flex items-center gap-1.5">
@@ -386,8 +396,8 @@ export const SocialActivityLibrary: React.FC<SocialActivityLibraryProps> = ({
                       </div>
 
                       <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-slate-400 tabular-nums">
-                          {post.publishedAt}
+                        <span className="text-[11px] text-slate-500 tabular-nums">
+                          {formatSocialDateVi(post.publishedAt)}
                         </span>
                         <ShareMenu
                           title={post.title}
@@ -472,7 +482,7 @@ export const SocialActivityLibrary: React.FC<SocialActivityLibraryProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                   <span className="flex items-center gap-1.5 tabular-nums">
                     <Calendar className="w-3.5 h-3.5" />
-                    Đăng ngày {activePost.publishedAt}
+                    Đăng ngày {formatSocialDateVi(activePost.publishedAt)}
                   </span>
                   <span className="flex items-center gap-1.5 font-mono tabular-nums">
                     <Eye className="w-3.5 h-3.5" />

@@ -22,14 +22,20 @@ const Gdpt2018FrontendTranscriptLookup = lazy(() =>
   })),
 );
 
-const ARTICLE_PILLARS: Array<{ id: 1 | 2 | 3 | 4 | 5 | 6; code: string; shortName: string }> = [
-  { id: 1, code: 'A', shortName: '1. Triết lý & Cai màn hình' },
-  { id: 2, code: 'B', shortName: '2. Nền tảng & Bán trú' },
-  { id: 3, code: 'C', shortName: '3. Bộ môn & Luyện thi' },
-  { id: 4, code: 'D', shortName: '4. Chuyển đổi số & AI' },
-  { id: 5, code: 'E', shortName: '5. Văn hóa & Gia đình' },
-  { id: 6, code: 'F', shortName: '6. Học liệu & Công nghệ Độc bản' },
+const ARTICLE_PILLARS: Array<{ id: 1 | 2 | 3 | 4 | 5 | 6; code: string; label: string }> = [
+  { id: 1, code: 'A', label: 'Triết lý & Cai màn hình' },
+  { id: 2, code: 'B', label: 'Nền tảng & Bán trú' },
+  { id: 3, code: 'C', label: 'Bộ môn & Luyện thi' },
+  { id: 4, code: 'D', label: 'Chuyển đổi số & AI' },
+  { id: 5, code: 'E', label: 'Văn hóa & Gia đình' },
+  { id: 6, code: 'F', label: 'Học liệu & Công nghệ Độc bản' },
 ];
+
+function formatArticleCategoryLabel(category: string): string {
+  return String(category || '')
+    .replace(/^\d+\.\s*/, '')
+    .trim();
+}
 
 
 export interface FrontendEditorialFeedProps {
@@ -222,28 +228,27 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
   const hasMoreToShow =
     filteredArticles.length > shownArticles.length ||
     (!catalogArticles && effectiveTotalCount > published.length);
+  const isWaitingForCatalogFilter =
+    loadingCatalog && shownArticles.length === 0;
+  const activePillarMeta = ARTICLE_PILLARS.find((p) => p.id === selectedPillar);
 
   return (
     <div className="space-y-8">
-      {/* Cổng Tra cứu Điểm số & Học bạ Chuẩn GDPT 2018 (Lớp 6–12) */}
-      <Suspense fallback={null}>
-        <Gdpt2018FrontendTranscriptLookup layoutVariant="HORIZONTAL_BAR" />
-      </Suspense>
-
       {published.length > 0 && (
-        <section className="space-y-6">
-          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-            <div>
-              <p className="text-xs font-extrabold tracking-wide text-blue-800">
-                Hệ sinh thái {effectiveTotalCount} bài viết chuẩn thương hiệu · Tự động đồng bộ học phí &amp; lịch học
-              </p>
-              <h3 className="mt-1 text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950">
+        <section className="space-y-5">
+          {/* Compact Editorial Toolbar: Summary + Search */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-950">
                 Thư viện Kiến thức &amp; Bản tin Trung tâm Nhân Trí
               </h3>
+              <p className="mt-0.5 text-xs sm:text-sm text-slate-600">
+                {effectiveTotalCount} bài viết cẩm nang chuẩn thương hiệu · Tự động đồng bộ học phí &amp; lịch học
+              </p>
             </div>
 
             <div className="relative w-full lg:w-80 shrink-0">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
@@ -256,7 +261,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                   void ensureFullCatalogLoaded();
                 }}
                 placeholder="Tìm bài viết (Thông tư 29, Arduino, lớp 10...)"
-                className="w-full pl-9 pr-3 py-2.5 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-blue-700"
+                className="w-full min-h-[42px] pl-9 pr-3 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-blue-700 focus:bg-white transition-colors"
               />
             </div>
           </div>
@@ -269,7 +274,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                 setSelectedPillar(0);
                 setVisibleCount(9);
               }}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+              className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
                 selectedPillar === 0
                   ? 'bg-slate-950 text-white shadow-xs'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -286,79 +291,97 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                   setVisibleCount(12);
                   void ensureFullCatalogLoaded();
                 }}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
                   selectedPillar === p.id
                     ? 'bg-blue-900 text-white shadow-xs'
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                 }`}
               >
-                {p.code} · {p.shortName}
+                {p.id}. {p.label}
                 {catalogArticles ? ` (${pillarCounts[p.id] || 0})` : ''}
               </button>
             ))}
           </div>
 
-          {loadingCatalog && shownArticles.length === 0 ? (
+          {isWaitingForCatalogFilter ? (
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 sm:gap-6">
               {[0, 1, 2].map((i) => (
                 <div
                   key={i}
-                  className="h-72 rounded-2xl border border-slate-200 bg-slate-100/80 animate-pulse"
+                  className="h-80 rounded-2xl border border-slate-200 bg-slate-100/80 animate-pulse"
                 />
               ))}
             </div>
           ) : shownArticles.length === 0 ? (
-            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
-              Không tìm thấy bài viết nào khớp với từ khóa &quot;{searchQuery}&quot;.
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-8 text-center space-y-2">
+              <p className="text-sm font-semibold text-slate-700">
+                {searchQuery.trim()
+                  ? `Không tìm thấy bài viết nào khớp với từ khóa "${searchQuery.trim()}".`
+                  : `Chưa có bài viết nào trong chuyên mục "${activePillarMeta?.label || 'đã chọn'}".`}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedPillar(0);
+                  setSearchQuery('');
+                  setVisibleCount(9);
+                }}
+                className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 cursor-pointer"
+              >
+                Xem tất cả bài viết
+              </button>
             </div>
           ) : (
             <>
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 sm:gap-6">
-                {shownArticles.map((art) => (
-                  <article
-                    key={art.id}
-                    onClick={() => {
-                      void handleOpenArticle(art);
-                    }}
-                    className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs transition-all duration-200 hover:-translate-y-1 hover:border-blue-300 hover:shadow-lg"
-                  >
-                    <BrandedArticleImage
-                      imageUrl={art.coverImageUrl}
-                      coverR2Key={art.coverR2Key}
-                      title={art.title}
-                      pillar={art.pillar}
-                      coverCode={art.brandCoverCode}
-                      categoryLabel={art.category}
-                      variant="card"
-                      compact
-                      className="aspect-[16/10]"
-                    />
-                    <div className="flex flex-1 flex-col justify-between p-5">
-                      <div>
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-                          <span className="font-bold text-blue-800">{art.category}</span>
-                          <span className="inline-flex items-center gap-1 tabular-nums shrink-0">
-                            <Calendar className="h-3.5 w-3.5" />
-                            {new Date(art.publishedAt || art.updatedAt).toLocaleDateString('vi-VN')}
-                            {art.readTimeMinutes ? ` · ${art.readTimeMinutes} phút` : ''}
-                          </span>
+                {shownArticles.map((art) => {
+                  const cleanCategory = formatArticleCategoryLabel(art.category);
+                  return (
+                    <article
+                      key={art.id}
+                      onClick={() => {
+                        void handleOpenArticle(art);
+                      }}
+                      className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs transition-all duration-200 hover:-translate-y-1 hover:border-blue-300 hover:shadow-lg"
+                    >
+                      <BrandedArticleImage
+                        imageUrl={art.coverImageUrl}
+                        coverR2Key={art.coverR2Key}
+                        title={art.title}
+                        pillar={art.pillar}
+                        coverCode={art.brandCoverCode}
+                        categoryLabel={cleanCategory}
+                        variant="card"
+                        compact
+                        className="aspect-[16/10]"
+                      />
+                      <div className="flex flex-1 flex-col justify-between p-5">
+                        <div>
+                          <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                            <span className="truncate font-bold text-blue-800">{cleanCategory}</span>
+                            <span className="inline-flex items-center gap-1 tabular-nums shrink-0 text-[11px]">
+                              <Calendar className="h-3.5 w-3.5 shrink-0" />
+                              {new Date(art.publishedAt || art.updatedAt).toLocaleDateString('vi-VN')}
+                              {art.readTimeMinutes ? ` · ${art.readTimeMinutes} phút` : ''}
+                            </span>
+                          </div>
+                          <h4 className="mt-2.5 line-clamp-2 text-base font-extrabold text-slate-950 leading-snug group-hover:text-blue-900 transition-colors">
+                            {art.title}
+                          </h4>
+                          {art.excerpt && (
+                            <p className="mt-2 line-clamp-3 text-sm text-slate-600 leading-relaxed">
+                              {art.excerpt}
+                            </p>
+                          )}
                         </div>
-                        <h4 className="mt-2 line-clamp-2 text-base font-extrabold text-slate-950 leading-snug group-hover:text-blue-900 transition-colors">
-                          {art.title}
-                        </h4>
-                        {art.excerpt && (
-                          <p className="mt-2 line-clamp-3 text-sm text-slate-600 leading-relaxed">
-                            {art.excerpt}
-                          </p>
-                        )}
+                        <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-extrabold text-blue-800">
+                          <span>Đọc bài viết đầy đủ</span>
+                          <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
+                        </div>
                       </div>
-                      <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-extrabold text-blue-800">
-                        <span>Đọc bài viết đầy đủ</span>
-                        <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
-                      </div>
-                    </div>
-                  </article>
-                ))}
+                    </article>
+                  );
+                })}
               </div>
 
               {hasMoreToShow && (
@@ -370,7 +393,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                       void ensureFullCatalogLoaded();
                       setVisibleCount((c) => c + 12);
                     }}
-                    className="px-6 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-900 text-xs sm:text-sm font-bold cursor-pointer transition-colors"
+                    className="min-h-[42px] px-6 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-900 text-xs sm:text-sm font-bold cursor-pointer transition-colors"
                   >
                     {loadingCatalog
                       ? 'Đang tải danh mục bài viết...'
@@ -394,7 +417,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                   <div className="min-w-0">
                     <p className="text-xs font-extrabold uppercase tracking-wider text-blue-800">
                       {activeArticle.brandCoverCode ? `${activeArticle.brandCoverCode} · ` : ''}
-                      {activeArticle.category}
+                      {formatArticleCategoryLabel(activeArticle.category)}
                     </p>
                     <p className="text-xs text-slate-500 tabular-nums">
                       Đăng bởi {activeArticle.authorName} ·{' '}
@@ -573,6 +596,11 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
           )}
         </section>
       )}
+
+      {/* Cổng Tra cứu Điểm số & Học bạ Chuẩn GDPT 2018 (Lớp 6–12) */}
+      <Suspense fallback={null}>
+        <Gdpt2018FrontendTranscriptLookup layoutVariant="HORIZONTAL_BAR" />
+      </Suspense>
     </div>
   );
 };

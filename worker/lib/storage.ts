@@ -409,6 +409,19 @@ export function normalizeWorkerState(parsed: DatabaseState): DatabaseState {
         : a.contentHtml,
     }));
   }
+  if (Array.isArray(parsed.socialPosts)) {
+    const legacyThumbMap: Record<string, string> = {
+      '/assets/aistudio/IMG_9561_6a02658d.webp': '/assets/aistudio/IMG_9561_5011e394.webp',
+      '/assets/aistudio/IMG_9560_263b060d.webp': '/assets/aistudio/IMG_9538_cadb03a1.webp',
+      '/assets/aistudio/IMG_9562_7b00729f.webp': '/assets/aistudio/IMG_9551_61755866.webp',
+      '/assets/aistudio/IMG_9563_947260de.webp': '/assets/aistudio/IMG_9542_4ffccfa4.webp',
+      '/assets/aistudio/IMG_9565_0c342f59.webp': '/assets/aistudio/IMG_9568_3d65bd83.webp',
+    };
+    parsed.socialPosts = parsed.socialPosts.map((p) => {
+      const mapped = legacyThumbMap[String(p.thumbnailUrl || '').trim()];
+      return mapped ? { ...p, thumbnailUrl: mapped } : p;
+    });
+  }
 
   ensureMasterCatalogDefaults(parsed);
   return parsed;

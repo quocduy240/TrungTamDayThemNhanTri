@@ -430,16 +430,31 @@ export function autoSelectContextualImageForArticle(input: {
   };
 }
 
+const BROKEN_LEGACY_ACTIVITY_THUMB_MAP: Record<string, string> = {
+  '/assets/aistudio/IMG_9561_6a02658d.webp': '/assets/aistudio/IMG_9561_5011e394.webp',
+  '/assets/aistudio/IMG_9560_263b060d.webp': '/assets/aistudio/IMG_9538_cadb03a1.webp',
+  '/assets/aistudio/IMG_9562_7b00729f.webp': '/assets/aistudio/IMG_9551_61755866.webp',
+  '/assets/aistudio/IMG_9563_947260de.webp': '/assets/aistudio/IMG_9542_4ffccfa4.webp',
+  '/assets/aistudio/IMG_9565_0c342f59.webp': '/assets/aistudio/IMG_9568_3d65bd83.webp',
+  '/assets/aistudio/IMG_9562_82e248a8.webp': '/assets/activities/award_ceremony.jpg',
+};
+
+export function normalizeActivityThumbUrl(url?: string | null): string {
+  const raw = String(url || '').trim();
+  if (!raw) return '';
+  return BROKEN_LEGACY_ACTIVITY_THUMB_MAP[raw] || raw;
+}
+
 /**
  * Resolves the display image URL for any SocialActivityPost.
- * If the post has an uploaded/custom image, preserves it.
+ * If the post has an uploaded/custom image, preserves it (remapping known dead legacy hashes).
  * If missing (or still using the single legacy placeholder), picks a contextual cover from the 20-image library.
  */
 export function resolveActivityPostImage(
   post: Pick<SocialActivityPost, 'id' | 'title' | 'category' | 'thumbnailUrl'> & { excerpt?: string },
   fallbackIndex = 0,
 ): string {
-  const raw = String(post.thumbnailUrl || '').trim();
+  const raw = normalizeActivityThumbUrl(post.thumbnailUrl);
   const isSafe =
     raw.startsWith('/assets/') ||
     raw.startsWith('/api/v1/media/') ||

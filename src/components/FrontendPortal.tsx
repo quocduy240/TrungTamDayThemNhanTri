@@ -770,7 +770,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   }, [siteConfig.announcementBanner, isPrimaryLevelPublished]);
 
   const fanpageFeedSection = (
-    <section id="hoat-dong-nhantri" className="bg-white border-t border-slate-200 py-10 sm:py-14">
+    <section id="hoat-dong-nhantri" className="scroll-mt-20 bg-white border-t border-slate-200 py-10 sm:py-14">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6 sm:space-y-8">
         <FrontendBannerSlot banners={promoBanners} placement="MID_PAGE" mode={frontendMode} />
 

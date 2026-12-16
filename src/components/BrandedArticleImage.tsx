@@ -123,17 +123,21 @@ export const BrandedArticleImage: React.FC<BrandedArticleImageProps> = ({
       )}
 
       {/* Subtle top contrast gradient */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-[#0F2942]/80 via-[#0F2942]/30 to-transparent" />
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-[#0F2942]/70 via-[#0F2942]/20 to-transparent" />
 
       {/* Center / diagonal translucent anti-copy brand watermark */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden select-none"
       >
-        <div className="-rotate-12 text-center opacity-[0.24] drop-shadow-[0_1px_2px_rgba(15,41,66,0.75)]">
+        <div
+          className={`-rotate-12 text-center drop-shadow-[0_1px_2px_rgba(15,41,66,0.65)] ${
+            isCard ? 'opacity-[0.14]' : 'opacity-[0.22]'
+          }`}
+        >
           <p
-            className={`font-extrabold uppercase tracking-[0.22em] text-white ${
-              compact ? 'text-[11px]' : 'text-sm sm:text-base'
+            className={`font-extrabold uppercase tracking-[0.2em] text-white ${
+              compact ? 'text-[10px]' : 'text-sm sm:text-base'
             }`}
           >
             NHÂN TRÍ · daythemnhantri.com
@@ -141,11 +145,11 @@ export const BrandedArticleImage: React.FC<BrandedArticleImageProps> = ({
         </div>
       </div>
 
-      {/* Top-Left Brand Lockup: NHÂN TRÍ · SINCE 2023 + Code & Top-Right Pillar Tag */}
+      {/* Top-Left Brand Lockup (Top-Right Pillar Tag only on hero/inline so card metadata isn't duplicated or cramped) */}
       <div className="pointer-events-none absolute left-2.5 right-2.5 top-2.5 flex items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-1.5 rounded-md bg-[#0F2942]/92 px-2 py-1 text-white shadow-xs backdrop-blur-[2px] border border-white/15">
+        <div className="inline-flex items-center gap-1.5 rounded-md bg-[#0F2942]/90 px-2 py-1 text-white shadow-xs backdrop-blur-[2px] border border-white/15">
           <span className="text-[10px] font-extrabold tracking-tight">NHÂN TRÍ</span>
-          <span className="text-[9px] font-semibold text-sky-200">SINCE 2023</span>
+          {!isCard && <span className="text-[9px] font-semibold text-sky-200">SINCE 2023</span>}
           {coverCode && (
             <>
               <span className="text-white/35">·</span>
@@ -153,9 +157,11 @@ export const BrandedArticleImage: React.FC<BrandedArticleImageProps> = ({
             </>
           )}
         </div>
-        <span className="truncate rounded-md bg-white/94 px-2 py-0.5 text-[10px] font-bold text-[#0F2942] shadow-xs max-w-[54%]">
-          {categoryLabel || pillarMeta.shortName}
-        </span>
+        {!isCard && (
+          <span className="truncate rounded-md bg-white/94 px-2 py-0.5 text-[10px] font-bold text-[#0F2942] shadow-xs max-w-[54%]">
+            {categoryLabel || pillarMeta.shortName}
+          </span>
+        )}
       </div>
 
       {/* Bottom-right subtle domain mark when Safe Bottom Bar is hidden (inline mode) */}
@@ -165,17 +171,20 @@ export const BrandedArticleImage: React.FC<BrandedArticleImageProps> = ({
         </div>
       )}
 
-      {/* Safe Bottom Bar (#0F2942) */}
+      {/* Safe Bottom Bar (#0F2942) — concise on 3-col cards so hotline is never clipped; full campuses on hero */}
       {showSafeBottomBar && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-[#0F2942]/94 px-2.5 py-1.5 text-white border-t border-white/15">
-          <p
-            className={`truncate font-medium tracking-tight text-sky-100/95 ${
-              compact ? 'text-[9.5px]' : 'text-[10.5px]'
-            }`}
-          >
-            <strong className="font-bold text-white">daythemnhantri.com</strong> · CS1: 35 Lý Thường Kiệt · CS2: 80B Lê Lợi, Long Xuyên · Zalo Cô Mẫn:{' '}
-            <strong className="font-mono-num text-amber-300">0383.88.45.75</strong>
-          </p>
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-[#0F2942]/92 px-2.5 py-1.5 text-white border-t border-white/15">
+          {isCard ? (
+            <div className="flex items-center justify-between gap-2 text-[10px] tracking-tight text-sky-100/95">
+              <span className="truncate font-semibold text-white">daythemnhantri.com · Long Xuyên</span>
+              <span className="shrink-0 font-mono-num font-bold text-amber-300">Zalo 0383.88.45.75</span>
+            </div>
+          ) : (
+            <p className="truncate text-[10.5px] font-medium tracking-tight text-sky-100/95">
+              <strong className="font-bold text-white">daythemnhantri.com</strong> · CS1: 35 Lý Thường Kiệt · CS2: 80B Lê Lợi, Long Xuyên · Zalo Cô Mẫn:{' '}
+              <strong className="font-mono-num text-amber-300">0383.88.45.75</strong>
+            </p>
+          )}
         </div>
       )}
     </div>
