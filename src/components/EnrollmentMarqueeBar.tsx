@@ -1,5 +1,5 @@
-import React from 'react';
-import { Megaphone, Phone } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Megaphone, Phone, X } from 'lucide-react';
 import type { SeasonVisualTheme } from '../lib/seasonalThemeEngine';
 import { sanitizeSafeUrl } from '../lib/bannerUrlUtils';
 import { InlineEditable } from './InlineEditable';
@@ -15,11 +15,12 @@ interface EnrollmentMarqueeBarProps {
   onSaveText: (val: string) => void;
 }
 
+const MARQUEE_DISMISS_STORAGE_KEY = 'nhantri_marquee_dismissed_v1';
+
 /**
- * Full-width horizontal scrolling enrollment marquee banner at the top of the Frontend.
+ * Slim (<= 36px) full-width horizontal scrolling enrollment marquee banner at the top of the Frontend.
+ * - Dismissible per browser session via sessionStorage (always visible in Admin edit mode)
  * - Uses duplicated seamless GPU translate3d track (`.nt-marquee-track`)
- * - Automatically pauses on hover / keyboard focus
- * - Falls back to inline editor when Admin inline-edit mode is active
  */
 export const EnrollmentMarqueeBar: React.FC<EnrollmentMarqueeBarProps> = ({
   text,
@@ -31,6 +32,29 @@ export const EnrollmentMarqueeBar: React.FC<EnrollmentMarqueeBarProps> = ({
   editMode,
   onSaveText,
 }) => {
+  const [dismissed, setDismissed] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (window.sessionStorage.getItem(MARQUEE_DISMISS_STORAGE_KEY) === '1') {
+        setDismissed(true);
+      }
+    } catch {
+      // Ignore storage access errors in restricted frames
+    }
+  }, []);
+
+  if (dismissed && !editMode) return null;
+
+  const handleDismiss = () => {
+    setDismissed(true);
+    try {
+      window.sessionStorage.setItem(MARQUEE_DISMISS_STORAGE_KEY, '1');
+    } catch {
+      // Ignore storage access errors
+    }
+  };
+
   const safeZaloHref = sanitizeSafeUrl(zaloUrl, false) || `tel:${hotlineDigits}`;
   const marqueeChunks = [
     text,
@@ -45,7 +69,7 @@ export const EnrollmentMarqueeBar: React.FC<EnrollmentMarqueeBarProps> = ({
       role="region"
       aria-label="Thông báo chiêu sinh"
     >
-      <div className="max-w-[1600px] mx-auto px-3 sm:px-5 py-2 flex items-center gap-3">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 h-9 flex items-center gap-2.5 sm:gap-3">
         {/* Left fixed label */}
         <div className="inline-flex items-center gap-1.5 shrink-0 pr-2 border-r border-white/25">
           <Megaphone className={`w-3.5 h-3.5 ${seasonTheme.marqueeAccentClass}`} />
@@ -67,7 +91,7 @@ export const EnrollmentMarqueeBar: React.FC<EnrollmentMarqueeBarProps> = ({
           </div>
         ) : (
           <div className="nt-marquee-wrap flex-1 min-w-0 overflow-hidden relative">
-            <div className="nt-marquee-track text-xs sm:text-[13px] font-medium tracking-tight">
+            <div className="nt-marquee-track text-xs font-medium tracking-tight">
               {[0, 1].map((dupIdx) => (
                 <div
                   key={dupIdx}
@@ -94,16 +118,30 @@ export const EnrollmentMarqueeBar: React.FC<EnrollmentMarqueeBarProps> = ({
           </div>
         )}
 
-        {/* Right fixed Zalo CTA */}
-        <a
-          href={safeZaloHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="hidden sm:inline-flex items-center gap-1.5 pl-3 border-l border-white/25 text-[11px] font-bold text-white hover:text-amber-200 transition-colors shrink-0 whitespace-nowrap"
-        >
-          <Phone className="w-3.5 h-3.5" />
-          <span>Zalo: {hotlineZalo}</span>
-        </a>
+        {/* Right fixed Zalo CTA + Dismiss button */}
+        <div className="flex items-center gap-2 shrink-0">
+          <a
+            href={safeZaloHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hidden sm:inline-flex items-center gap-1.5 pl-3 border-l border-white/25 text-[11px] font-bold text-white hover:text-amber-200 transition-colors whitespace-nowrap"
+          >
+            <Phone className="w-3.5 h-3.5" />
+            <span>Zalo: {hotlineZalo}</span>
+          </a>
+
+          {!editMode && (
+            <button
+              type="button"
+              onClick={handleDismiss}
+              aria-label="Đóng thông báo chiêu sinh"
+              title="Ẩn thông báo này"
+              className="w-6 h-6 inline-flex items-center justify-center rounded-md text-white/80 hover:text-white hover:bg-white/15 transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

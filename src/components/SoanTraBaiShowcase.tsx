@@ -157,7 +157,7 @@ export const SoanTraBaiShowcase: React.FC<SoanTraBaiShowcaseProps> = ({
   return (
     <section
       id="quy-trinh"
-      className={`${seasonTheme.surfaceTintClass} border-y ${seasonTheme.cardBorderClass} py-14 sm:py-20 relative overflow-hidden`}
+      className={`scroll-mt-20 ${seasonTheme.surfaceTintClass} border-y ${seasonTheme.cardBorderClass} py-14 sm:py-20 relative overflow-hidden`}
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 relative z-10">
         {/* Section Heading */}

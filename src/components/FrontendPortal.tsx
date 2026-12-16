@@ -1,22 +1,21 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowRight,
   BookOpen,
   Calculator,
   Check,
   ChevronDown,
-  Copy,
   DoorOpen,
   ExternalLink,
+  Globe,
   GraduationCap,
   LayoutDashboard,
   LogIn,
   LogOut,
   MapPin,
   Menu,
+  MoreHorizontal,
   Pencil,
   Phone,
-  Send,
   Sparkles,
   Users,
   X,
@@ -50,7 +49,6 @@ import { resolveFooterCampusLocations } from '../lib/campusLocationUtils';
 import {
   applyVisibilityToCourse,
   DEFAULT_LEVEL_VISIBILITY,
-  EDUCATION_LEVELS,
   formatGradesShortRange,
   formatLevelVisibilitySummary,
   getPublishedGradesForLevel,
@@ -79,6 +77,10 @@ import { EnrollmentMarqueeBar } from './EnrollmentMarqueeBar';
 import { HeroIntroCarousel } from './HeroIntroCarousel';
 import { OnboardingStepsInfographic } from './OnboardingStepsInfographic';
 import { CoursePackagesShowcase } from './CoursePackagesShowcase';
+import {
+  ConsultationInteractiveHub,
+  type ConsultationHubTab,
+} from './ConsultationInteractiveHub';
 import { DEFAULT_PRICING_RULES } from '../lib/defaultPricingRules';
 import { resolveContactLinks } from '../lib/brandWatermark';
 import type { UnifiedSheetContext } from './UnifiedRegistrationSheet';
@@ -135,9 +137,6 @@ const UnifiedRegistrationSheet = lazy(() =>
 );
 const DiagnosticQuizSheet = lazy(() =>
   import('./DiagnosticQuizSheet').then((m) => ({ default: m.DiagnosticQuizSheet })),
-);
-const ScheduleMatcherWidget = lazy(() =>
-  import('./ScheduleMatcherWidget').then((m) => ({ default: m.ScheduleMatcherWidget })),
 );
 
 interface FrontendPortalProps {
@@ -248,6 +247,8 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   authBusy,
 }) => {
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [utilityMenuOpen, setUtilityMenuOpen] = useState(false);
+  const [consultHubTab, setConsultHubTab] = useState<ConsultationHubTab>('ESTIMATOR');
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [showQuickLookup, setShowQuickLookup] = useState(false);
   const [showZpdManual, setShowZpdManual] = useState(false);
@@ -261,6 +262,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   const [teacherDriveSaving, setTeacherDriveSaving] = useState(false);
   const [previewSeason, setPreviewSeason] = useState<SeasonKey | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const utilityMenuRef = useRef<HTMLDivElement>(null);
 
   const canInlineEdit = isAdminOrSuper(currentUser?.role);
   const isEditingActive = canInlineEdit && editMode;
@@ -282,6 +284,9 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
     function handleOutsideClick(e: MouseEvent) {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
         setDropdownOpen(false);
+      }
+      if (utilityMenuRef.current && !utilityMenuRef.current.contains(e.target as Node)) {
+        setUtilityMenuOpen(false);
       }
     }
     document.addEventListener('mousedown', handleOutsideClick);
@@ -1099,28 +1104,66 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             )}
           </div>
 
-          {/* Zone 3: Primary Actions (Clean single-line on all devices) */}
+          {/* Zone 3: Primary Actions (Desktop: Primary Trial CTA + Auth + Compact Utility Menu) */}
           <div className="flex items-center gap-1.5 shrink-0">
             <div className="hidden md:flex items-center gap-1.5">
               <PWAInstallButton variant="header" />
 
-              <button
-                type="button"
-                onClick={() => setShowZpdManual(true)}
-                title="Mở Cẩm nang hướng dẫn"
-                className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-2.5 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <BookOpen className="w-3.5 h-3.5 text-blue-900 shrink-0" />
-                <span>Cẩm nang</span>
-              </button>
+              {/* Compact Utility Popover grouping Cẩm nang + EN/VI */}
+              <div className="relative" ref={utilityMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setUtilityMenuOpen((v) => !v)}
+                  aria-expanded={utilityMenuOpen}
+                  aria-label="Cẩm nang và ngôn ngữ"
+                  title="Cẩm nang hướng dẫn & Ngôn ngữ"
+                  className="inline-flex items-center justify-center gap-1 min-h-[38px] px-2.5 text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <MoreHorizontal className="w-4 h-4 shrink-0" />
+                  <span className="hidden xl:inline">{lang === 'vi' ? 'VI' : 'EN'}</span>
+                </button>
 
+                {utilityMenuOpen && (
+                  <div className="absolute right-0 mt-2 w-52 bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-50 space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUtilityMenuOpen(false);
+                        setShowZpdManual(true);
+                      }}
+                      className="w-full min-h-[40px] px-3 py-2 rounded-lg text-left text-xs font-semibold text-blue-950 hover:bg-blue-50 flex items-center gap-2 cursor-pointer"
+                    >
+                      <BookOpen className="w-4 h-4 text-blue-900 shrink-0" />
+                      <span>Cẩm nang hướng dẫn</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUtilityMenuOpen(false);
+                        onToggleLang();
+                      }}
+                      className="w-full min-h-[40px] px-3 py-2 rounded-lg text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Globe className="w-4 h-4 text-slate-500 shrink-0" />
+                        <span>Ngôn ngữ</span>
+                      </span>
+                      <span className="font-mono-num text-[11px] font-bold text-blue-900">
+                        {lang === 'vi' ? 'VI → EN' : 'EN → VI'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Prominent Desktop Primary CTA */}
               <button
                 type="button"
-                onClick={onToggleLang}
-                aria-label="Đổi ngôn ngữ"
-                className="inline-flex items-center justify-center min-h-[38px] px-2.5 text-xs font-semibold text-slate-600 hover:text-slate-950 hover:bg-slate-100 border border-slate-200/70 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={() => openUnifiedSheetFromEstimator('HEADER_CTA')}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 text-xs font-extrabold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                {lang === 'vi' ? 'EN' : 'VI'}
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>Đăng ký học thử</span>
               </button>
             </div>
 
@@ -1188,11 +1231,12 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
           >
             {(frontendMode === 'NEW_CUSTOMER'
               ? [
-                  { href: '#khoa-hoc', label: 'Khóa học & Biểu phí' },
-                  { href: '#quy-trinh', label: 'Quy trình Dạy & Học' },
-                  { href: '#doi-ngu-gv', label: 'Đội ngũ Giáo viên' },
-                  { href: '#tu-van', label: 'Dự toán 30s & Tư vấn' },
-                  { href: '#hoat-dong-nhantri', label: 'Tin tức & Hoạt động' },
+                  { href: '#khoa-hoc', label: 'Khóa học' },
+                  { href: '#tu-van', label: 'Dự toán & Xếp lịch' },
+                  { href: '#quy-trinh', label: 'Quy trình 1-1' },
+                  { href: '#doi-ngu-gv', label: 'Giáo viên' },
+                  { href: '#thu-vien-de', label: 'Kho Đề Thi' },
+                  { href: '#hoat-dong-nhantri', label: 'Tin tức' },
                 ]
               : frontendMode === 'TEACHER_STUDENT'
                 ? [
@@ -1399,9 +1443,15 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
         </div>
       )}
 
-      {/* Dynamic Promotional HERO_SPOTLIGHT Banner (managed in Backend Banner Studio) */}
+      {/* Dynamic Promotional HERO_SPOTLIGHT Banner — hidden on mobile (< md) when TOP_BAR is active to avoid stacked banners above Hero */}
       {promoBanners.some((b) => b.placement === 'HERO_SPOTLIGHT' && isBannerVisibleNow(b, frontendMode)) && (
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-5">
+        <div
+          className={`${
+            promoBanners.some((b) => b.placement === 'TOP_BAR' && isBannerVisibleNow(b, frontendMode))
+              ? 'hidden md:block '
+              : ''
+          }max-w-7xl mx-auto px-4 sm:px-6 pt-5`}
+        >
           <FrontendBannerSlot
             banners={promoBanners}
             placement="HERO_SPOTLIGHT"
@@ -1545,6 +1595,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                 if (target === 'TRIAL_REGISTER' || target === 'ZALO') {
                   openUnifiedSheetFromEstimator(target === 'ZALO' ? 'HERO_ZALO' : 'HERO_CTA');
                 } else if (target === 'ESTIMATOR') {
+                  setConsultHubTab('ESTIMATOR');
                   document.getElementById('du-toan-30s')?.scrollIntoView({ behavior: 'smooth' });
                 } else if (target === 'COURSES') {
                   document.getElementById('khoa-hoc')?.scrollIntoView({ behavior: 'smooth' });
@@ -1557,8 +1608,8 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             />
           </div>
 
-          {/* Step 2: 3 Standardized Course Packages (Tiểu học · THCS · THPT) + 4 STEM Độc bản */}
-          <section id="khoa-hoc" className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16 space-y-12 sm:space-y-14">
+          {/* Step 2: Standardized Course Packages + Compact 3-Step Onboarding Strip */}
+          <section id="khoa-hoc" className="scroll-mt-20 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16 space-y-10 sm:space-y-12">
             <div id="danh-sach-khoa-hoc">
               <CoursePackagesShowcase
                 courses={visibleCourses}
@@ -1608,373 +1659,66 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             />
           </section>
 
-          {/* Step 3: 30s Tuition Estimator + Unified 2-Step Trial & Placement Booking Funnel + 24/7 Advisor */}
-          <section id="tu-van" className="bg-slate-950 text-white py-16">
-            <div id="du-toan-30s" className="scroll-mt-20" />
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 grid lg:grid-cols-12 gap-8 lg:gap-10">
-              <div className="lg:col-span-7 space-y-6">
-                <div>
-                  <p className="text-xs font-semibold text-blue-300">
-                    Minh bạch học phí &amp; Đăng ký học thử miễn phí
-                  </p>
-                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight mt-1">
-                    Dự toán học phí 30s &amp; Giữ chỗ đánh giá đầu vào
-                  </h2>
-                </div>
-
-                <div className="space-y-4 bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-2">
-                      Chọn chương trình học (3 Cấp Văn hóa · 4 Khóa Công nghệ STEM Độc bản)
-                    </label>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {EDUCATION_LEVELS.filter((lv) => publishedLevels.includes(lv.code)).map((lv) => {
-                        const activeGrades = getPublishedGradesForLevel(lv.code, activeLevelVis);
-                        return (
-                          <button
-                            key={lv.code}
-                            type="button"
-                            onClick={() => {
-                              setCalcLevel(lv.code as EducationLevel);
-                              setCalcMode(lv.code as EducationLevel);
-                            }}
-                            className={`py-2.5 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                              calcMode === lv.code
-                                ? 'bg-blue-700 text-white'
-                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                            }`}
-                          >
-                            {lv.shortLabel} ({formatGradesShortRange(activeGrades)})
-                          </button>
-                        );
-                      })}
-                      {stemCoursesList.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setCalcMode('STEM')}
-                          className={`py-2.5 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                            calcMode === 'STEM'
-                              ? 'bg-amber-400 text-slate-950'
-                              : 'bg-slate-800 text-amber-300 hover:bg-slate-700 border border-amber-400/30'
-                          }`}
-                        >
-                          Công nghệ Độc bản ({stemCoursesList.length})
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {calcMode === 'STEM' && (
-                    <div className="space-y-2 pt-1">
-                      <p className="text-xs font-medium text-amber-300">
-                        Chọn 1 hoặc nhiều khóa Công nghệ STEM Độc bản (nhóm nhỏ 6–7 HS):
-                      </p>
-                      <div className="grid sm:grid-cols-2 gap-2">
-                        {stemCoursesList.map((sc) => {
-                          const checked = calcStemIds.includes(sc.id);
-                          return (
-                            <label
-                              key={sc.id}
-                              className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
-                                checked
-                                  ? 'bg-blue-900/40 border-blue-500 text-white'
-                                  : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700'
-                              }`}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={(e) => {
-                                  if (e.target.checked) {
-                                    setCalcStemIds((prev) => Array.from(new Set([...prev, sc.id])));
-                                  } else {
-                                    setCalcStemIds((prev) => {
-                                      const next = prev.filter((id) => id !== sc.id);
-                                      return next.length > 0 ? next : [sc.id];
-                                    });
-                                  }
-                                }}
-                                className="mt-0.5 rounded accent-amber-400"
-                              />
-                              <span className="min-w-0 flex-1">
-                                <span className="font-bold block leading-snug">{sc.title}</span>
-                                <span className="font-mono-num text-amber-300">
-                                  {formatVnd(sc.monthlyPrice)} {sc.unitLabel || '/ tháng'}
-                                </span>
-                              </span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {calcMode === 'CAP_3' && (
-                    <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-2">
-                        Số môn đăng ký: <span className="font-mono-num text-white">{calcSubjectsCount} môn</span>
-                      </label>
-                      <input
-                        type="range"
-                        min={1}
-                        max={5}
-                        value={calcSubjectsCount}
-                        onChange={(e) => setCalcSubjectsCount(Number(e.target.value))}
-                        className="w-full accent-blue-500"
-                      />
-                    </div>
-                  )}
-
-                  {calcMode !== 'CAP_3' && calcMode !== 'STEM' && (
-                    <div className="grid sm:grid-cols-2 gap-3 pt-1">
-                      <label className="flex items-center gap-2.5 text-sm text-slate-200 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={calcBoarding}
-                          onChange={(e) => setCalcBoarding(e.target.checked)}
-                          className="rounded accent-blue-500"
-                        />
-                        <span>Bán trú cơm nước (+{formatVnd(livePricingRules.boardingFee)})</span>
-                      </label>
-                      <label className="flex items-center gap-2.5 text-sm text-slate-200 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={calcShuttle}
-                          onChange={(e) => setCalcShuttle(e.target.checked)}
-                          className="rounded accent-blue-500"
-                        />
-                        <span>Đưa rước học sinh (+{formatVnd(livePricingRules.shuttleFee)})</span>
-                      </label>
-                    </div>
-                  )}
-
-                  <div className="space-y-2.5 pt-1">
-                    <label className="flex items-center gap-2.5 text-sm text-amber-300 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={calcAnnual}
-                        onChange={(e) => setCalcAnnual(e.target.checked)}
-                        className="rounded accent-amber-400"
-                      />
-                      <span>
-                        Đóng trước nguyên năm 12 tháng (Ưu đãi -{livePricingRules.annualDiscountPct}% trên học phí chính)
-                      </span>
-                    </label>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
-                      <span>Gia đình gửi nhiều con (cộng dồn % trên học phí chính):</span>
-                      <div className="inline-flex items-center gap-1">
-                        {[
-                          0,
-                          livePricingRules.sibling2Pct,
-                          livePricingRules.sibling3Pct,
-                          livePricingRules.sibling4Pct,
-                        ].map((pct, idx) => (
-                          <button
-                            key={`${pct}-${idx}`}
-                            type="button"
-                            onClick={() => setCalcSiblingPct(pct)}
-                            className={`px-2 py-1 rounded font-mono-num font-semibold cursor-pointer ${
-                              calcSiblingPct === pct
-                                ? 'bg-blue-600 text-white'
-                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                            }`}
-                          >
-                            {idx === 0 ? '1 con' : `-${pct}%`}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="pt-4 border-t border-slate-800 space-y-1.5 text-sm">
-                    <div className="flex justify-between text-slate-300">
-                      <span>Học phí chính khóa ({estimatedFee.monthsCount} tháng)</span>
-                      <span className="font-mono-num">{formatVnd(estimatedFee.baseAmount)}</span>
-                    </div>
-                    {estimatedFee.boardingAmount > 0 && (
-                      <div className="flex justify-between text-slate-300">
-                        <span>Bán trú cơm nước (không giảm %)</span>
-                        <span className="font-mono-num">{formatVnd(estimatedFee.boardingAmount)}</span>
-                      </div>
-                    )}
-                    {estimatedFee.shuttleAmount > 0 && (
-                      <div className="flex justify-between text-slate-300">
-                        <span>Đưa rước tận nơi (không giảm %)</span>
-                        <span className="font-mono-num">{formatVnd(estimatedFee.shuttleAmount)}</span>
-                      </div>
-                    )}
-                    {estimatedFee.siblingDiscountAmount > 0 && (
-                      <div className="flex justify-between text-emerald-400">
-                        <span>Ưu đãi nhiều con (-{estimatedFee.siblingDiscountPercent}% học phí chính)</span>
-                        <span className="font-mono-num">-{formatVnd(estimatedFee.siblingDiscountAmount)}</span>
-                      </div>
-                    )}
-                    {estimatedFee.annualDiscountAmount > 0 && (
-                      <div className="flex justify-between text-emerald-400">
-                        <span>Ưu đãi đóng 12 tháng (-{estimatedFee.annualDiscountPercent}% học phí chính)</span>
-                        <span className="font-mono-num">-{formatVnd(estimatedFee.annualDiscountAmount)}</span>
-                      </div>
-                    )}
-                    <div className="flex justify-between items-baseline pt-2 border-t border-slate-800">
-                      <span className="font-semibold text-white">
-                        {calcAnnual ? 'Quy đổi trung bình / tháng' : 'Học phí thực đóng / tháng'}
-                      </span>
-                      <span className="font-mono-num text-xl font-bold text-white">
-                        {formatVnd(estimatedFee.monthlyEquivalent)}
-                      </span>
-                    </div>
-                    {calcAnnual && (
-                      <div className="flex justify-between items-baseline text-xs text-amber-300">
-                        <span>Tổng đóng nguyên năm 12 tháng (tiết kiệm {formatVnd(estimatedFee.discountAmount)})</span>
-                        <span className="font-mono-num font-bold text-sm">
-                          {formatVnd(estimatedFee.totalAmount)}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Unified 2-Step Conversion CTA: Attaches live 30s Estimator config straight to D1 Sheet */}
-                  <div className="flex flex-wrap gap-2.5 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => openUnifiedSheetFromEstimator('ESTIMATOR_30S')}
-                      className="flex-1 min-h-[46px] py-2.5 px-5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-sm rounded-xl cursor-pointer whitespace-nowrap inline-flex items-center justify-center gap-2 transition-colors"
-                    >
-                      <span>Đăng ký giữ chỗ &amp; Học thử ngay</span>
-                      <ArrowRight className="w-4 h-4 shrink-0" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleCopyEstimateForZalo}
-                      className="min-h-[46px] inline-flex items-center justify-center gap-1.5 py-2.5 px-4 bg-blue-700 hover:bg-blue-600 text-white text-sm font-semibold rounded-xl cursor-pointer whitespace-nowrap"
-                    >
-                      {estimateCopied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                      <span>{estimateCopied ? 'Đã chép dự toán' : 'Chép gửi Zalo tư vấn'}</span>
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-slate-400 leading-relaxed">
-                    Chỉ cần 3 thông tin (Họ tên, SĐT/Zalo, Khối lớp) trong 15 giây — tự động đính kèm cấu hình học phí trên và nhận mã giữ chỗ <strong className="text-slate-200 font-mono-num">DK-XXXXXX</strong>.
-                  </p>
-                </div>
-              </div>
-
-              {siteConfig.enableAiAdvisor && (
-                <div className="lg:col-span-5 flex flex-col justify-between bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5">
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-2 text-blue-300 text-xs font-semibold">
-                      <Sparkles className="w-4 h-4" />
-                      <span>Cố vấn Tư vấn &amp; Tra cứu Tự động 24/7</span>
-                    </div>
-                    <h3 className="text-xl font-bold">Hỏi nhanh lịch học, bán trú hoặc bù Thể dục</h3>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    {[
-                      'Học phí các khóa Công nghệ STEM Lập trình & Robotics bao nhiêu?',
-                      isPrimaryLevelPublished
-                        ? 'Tiểu học theo Thông tư 29 Nhân Trí dạy những kỹ năng gì?'
-                        : 'Lộ trình luyện thi vào Lớp 10 chuyên & công lập tại Nhân Trí thế nào?',
-                      'Gói lớp 7 trọn gói có bán trú cơm nước bao nhiêu?',
-                      'Con bị trùng tiết Thể dục sáng thứ 4 thì học bù thế nào?',
-                    ].map((q) => (
-                      <button
-                        key={q}
-                        type="button"
-                        onClick={() => handleAskAdvisor(q)}
-                        className="text-left text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
-                      >
-                        {q}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex-1 min-h-[150px] bg-slate-950/70 border border-slate-800 rounded-lg p-4 text-sm text-slate-200 whitespace-pre-line overflow-y-auto max-h-64">
-                    {aiLoading ? (
-                      <p className="text-slate-400">Đang tổng hợp câu trả lời từ dữ liệu Trung Tâm Nhân Trí...</p>
-                    ) : aiError ? (
-                      <p className="text-red-400">{aiError}</p>
-                    ) : aiAnswer ? (
-                      aiAnswer
-                    ) : (
-                      <p className="text-slate-400">
-                        Chọn câu hỏi mẫu phía trên hoặc nhập thắc mắc của Quý Phụ huynh / Học sinh bên dưới.
-                      </p>
-                    )}
-                  </div>
-
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      handleAskAdvisor();
-                    }}
-                    className="flex gap-2"
-                  >
-                    <input
-                      type="text"
-                      value={aiQuestion}
-                      onChange={(e) => setAiQuestion(e.target.value)}
-                      placeholder="Nhập câu hỏi tư vấn lịch học, học phí..."
-                      className="flex-1 px-3.5 py-2.5 text-sm bg-slate-950 border border-slate-700 rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
-                    />
-                    <button
-                      type="submit"
-                      disabled={aiLoading}
-                      className="px-4 py-2.5 bg-blue-700 hover:bg-blue-600 disabled:opacity-50 text-white text-sm font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                    >
-                      <Send className="w-4 h-4" />
-                      <span>Gửi</span>
-                    </button>
-                  </form>
-                </div>
-              )}
-            {/* Phase 3C: Interactive Growth Tools (5-Min Diagnostic Quiz CTA + PE-Conflict Schedule Matcher) */}
-            <div className="space-y-6 pt-2">
-              <div className="bg-slate-950 text-white rounded-2xl p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 border border-slate-800">
-                <div className="space-y-1">
-                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
-                    Chẩn đoán học lực GDPT 2018 · Miễn phí 100% · Chấm tức thì
-                  </p>
-                  <h3 className="text-lg sm:text-xl font-extrabold tracking-tight">
-                    Khám lỗ hổng kiến thức 5 phút (Toán · Văn · Anh · KHTN Lớp 6–12)
-                  </h3>
-                  <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
-                    Làm nhanh 5 câu trọng tâm để biết ngay em đang hổng mảng <strong>Nền tảng</strong>, <strong>Vận dụng</strong> hay <strong>Trình bày</strong> và nhận lộ trình bù nền riêng tại Nhân Trí.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setDiagnosticQuizOpen(true)}
-                  className="min-h-[46px] px-5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer"
-                >
-                  <Sparkles className="w-4 h-4 shrink-0" />
-                  <span>Khám lỗ hổng ngay (5 phút)</span>
-                </button>
-              </div>
-
-              <Suspense
-                fallback={
-                  <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500">
-                    Đang tải công cụ Xếp lịch chống trùng tiết Thể dục...
-                  </div>
-                }
-              >
-                <ScheduleMatcherWidget
-                  onReserveSchedule={(plan) => {
-                    openUnifiedSheet({
-                      source: 'SCHEDULE_MATCHER',
-                      level: calcMode === 'STEM' ? 'CAP_2' : calcLevel,
-                      campus: plan.campus,
-                      school: plan.schoolName,
-                      peConflictNote: plan.peConflictNote,
-                      note: plan.summaryText,
-                    });
-                  }}
-                />
-              </Suspense>
-            </div>
-            </div>
-          </section>
+          {/* Step 3: Compact 3-Tab Interactive Consultation Hub (Tuition 30s | PE Matcher | 24/7 Advisor) + 5-Min Diagnostic CTA */}
+          <ConsultationInteractiveHub
+            activeTab={consultHubTab}
+            onChangeTab={setConsultHubTab}
+            publishedLevels={publishedLevels}
+            activeLevelVis={activeLevelVis}
+            stemCoursesList={stemCoursesList}
+            livePricingRules={livePricingRules}
+            isPrimaryLevelPublished={isPrimaryLevelPublished}
+            enableAiAdvisor={Boolean(siteConfig.enableAiAdvisor)}
+            calcLevel={calcLevel}
+            calcMode={calcMode}
+            calcStemIds={calcStemIds}
+            calcSubjectsCount={calcSubjectsCount}
+            calcBoarding={calcBoarding}
+            calcShuttle={calcShuttle}
+            calcAnnual={calcAnnual}
+            calcSiblingPct={calcSiblingPct}
+            estimatedFee={estimatedFee}
+            estimateCopied={estimateCopied}
+            onSelectLevelMode={(lv) => {
+              setCalcLevel(lv);
+              setCalcMode(lv);
+            }}
+            onSelectStemMode={() => setCalcMode('STEM')}
+            onToggleStemCourse={(courseId, checked) => {
+              if (checked) {
+                setCalcStemIds((prev) => Array.from(new Set([...prev, courseId])));
+              } else {
+                setCalcStemIds((prev) => {
+                  const next = prev.filter((id) => id !== courseId);
+                  return next.length > 0 ? next : [courseId];
+                });
+              }
+            }}
+            onChangeSubjectsCount={setCalcSubjectsCount}
+            onChangeBoarding={setCalcBoarding}
+            onChangeShuttle={setCalcShuttle}
+            onChangeAnnual={setCalcAnnual}
+            onChangeSiblingPct={setCalcSiblingPct}
+            onRegisterFromEstimator={() => openUnifiedSheetFromEstimator('ESTIMATOR_30S')}
+            onCopyEstimateForZalo={handleCopyEstimateForZalo}
+            aiQuestion={aiQuestion}
+            aiAnswer={aiAnswer}
+            aiLoading={aiLoading}
+            aiError={aiError}
+            onChangeAiQuestion={setAiQuestion}
+            onAskAdvisor={handleAskAdvisor}
+            onOpenDiagnosticQuiz={() => setDiagnosticQuizOpen(true)}
+            onReserveSchedule={(plan) => {
+              openUnifiedSheet({
+                source: 'SCHEDULE_MATCHER',
+                level: calcMode === 'STEM' ? 'CAP_2' : calcLevel,
+                campus: plan.campus,
+                school: plan.schoolName,
+                peConflictNote: plan.peConflictNote,
+                note: plan.summaryText,
+              });
+            }}
+          />
 
           {/* Step 4: 4-Step Close-Mentoring Process (Lazy-loaded below the fold) */}
           <Suspense
@@ -2232,8 +1976,8 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
         </div>
       </footer>
 
-      {/* Slim Floating 1-Click Visual Inline Editor Bar (SuperAdmin & Admin Only, clears mobile bottom nav) */}
-      {canInlineEdit && !activeExam && (
+      {/* Slim Floating 1-Click Visual Inline Editor Bar (hidden while conversion/diagnostic modals are open) */}
+      {canInlineEdit && !activeExam && !unifiedSheetOpen && !diagnosticQuizOpen && (
         <div className="fixed bottom-20 md:bottom-4 right-3 md:right-4 z-40 flex items-center gap-2 bg-slate-950/95 text-white border border-slate-700 rounded-xl px-3 py-2 shadow-xl max-w-[calc(100vw-1.5rem)]">
           <div className="text-[11px] pr-2 border-r border-slate-700 hidden sm:block">
             <p className="font-bold text-blue-300">{roleLabel(currentUser!.role, 'vi')}</p>
@@ -2573,12 +2317,13 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             <button
               type="button"
               onClick={() => {
+                setConsultHubTab('ESTIMATOR');
                 document.getElementById('du-toan-30s')?.scrollIntoView({ behavior: 'smooth' });
               }}
               className="flex-1 min-h-[44px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Calculator className="w-4 h-4 text-blue-900 shrink-0" />
-              <span>Tính học phí</span>
+              <span>Học phí</span>
             </button>
             <button
               type="button"

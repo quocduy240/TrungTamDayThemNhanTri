@@ -141,7 +141,7 @@ export const FacultyDirectoryShowcase: React.FC<FacultyDirectoryShowcaseProps> =
   const displayedTeachers = showAll ? filteredTeachers : filteredTeachers.slice(0, 6);
 
   return (
-    <section id="doi-ngu-gv" className="max-w-7xl mx-auto px-4 sm:px-6 py-16 sm:py-20">
+    <section id="doi-ngu-gv" className="scroll-mt-20 max-w-7xl mx-auto px-4 sm:px-6 py-16 sm:py-20">
       {/* Header + 2-Mode Layout Switcher */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
         <div>

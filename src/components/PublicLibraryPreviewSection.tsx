@@ -146,7 +146,7 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
   return (
     <section
       id="thu-vien-de"
-      className="bg-slate-50 border-t border-slate-200 py-14 sm:py-16"
+      className="scroll-mt-20 bg-slate-50 border-t border-slate-200 py-14 sm:py-16"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
         {/* Header Row */}
