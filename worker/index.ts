@@ -2,6 +2,9 @@ import {
   parseScorePaperDeterministic,
   runDeterministicAdvisor,
 } from '../src/lib/deterministicCore.ts';
+import { handleSeoEdgeRoutes } from './lib/seoEdgeRoutes.ts';
+import { handlePocketCheckinRoutes } from './lib/pocketCheckinRoutes.ts';
+import { handleParentDigestRoutes } from './lib/parentDigestRoutes.ts';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
   FANPAGE_POSTS_FEED,
@@ -9004,6 +9007,34 @@ export async function handleApiRequest(
   });
   if (unifiedLeadResp) return unifiedLeadResp;
 
+  const pocketResp = await handlePocketCheckinRoutes({
+    request,
+    method,
+    pathname,
+    url,
+    env,
+    ctx,
+    user,
+    requireRole,
+    readJson,
+    json,
+    loadState,
+  });
+  if (pocketResp) return pocketResp;
+
+  const digestResp = await handleParentDigestRoutes({
+    request,
+    method,
+    pathname,
+    env,
+    user,
+    requireRole,
+    readJson,
+    json,
+    loadState,
+  });
+  if (digestResp) return digestResp;
+
   if (method === 'POST' && pathname === '/api/v1/leads') {
     const db = await loadState(env);
     const body = await readJson<Record<string, unknown>>();
@@ -9713,6 +9744,8 @@ export default {
         directBrandMatch[2],
       );
     }
+    const seoResponse = await handleSeoEdgeRoutes(request, env, loadStateFromEdge);
+    if (seoResponse) return seoResponse;
     if (env.ASSETS) {
       const assetRes = await env.ASSETS.fetch(request);
       const contentType = (assetRes.headers.get('content-type') || '').toLowerCase();

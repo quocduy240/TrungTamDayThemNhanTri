@@ -12,6 +12,50 @@ import {
 } from '../worker/lib/unifiedLeadsRepository.ts';
 
 const LEADS_FILE_PATH = path.resolve(process.cwd(), 'data', 'unified-leads.json');
+const ATTRIBUTIONS_FILE_PATH = path.resolve(process.cwd(), 'data', 'lead-attributions.json');
+
+interface LocalLeadAttribution {
+  leadId: string;
+  trackingCode: string;
+  referralCode: string;
+  utmSource: string;
+  utmCampaign: string;
+  diagnosticSummary: string;
+  createdAt: string;
+}
+
+function saveLocalAttribution(entry: LocalLeadAttribution): void {
+  if (!entry.referralCode && !entry.utmSource && !entry.utmCampaign && !entry.diagnosticSummary) {
+    return;
+  }
+  try {
+    const dir = path.dirname(ATTRIBUTIONS_FILE_PATH);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    let list: LocalLeadAttribution[] = [];
+    if (fs.existsSync(ATTRIBUTIONS_FILE_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(ATTRIBUTIONS_FILE_PATH, 'utf8'));
+      if (Array.isArray(parsed)) list = parsed as LocalLeadAttribution[];
+    }
+    const idx = list.findIndex((a) => a.leadId === entry.leadId);
+    if (idx >= 0) {
+      const cur = list[idx];
+      list[idx] = {
+        ...cur,
+        referralCode: entry.referralCode || cur.referralCode,
+        utmSource: entry.utmSource || cur.utmSource,
+        utmCampaign: entry.utmCampaign || cur.utmCampaign,
+        diagnosticSummary: entry.diagnosticSummary || cur.diagnosticSummary,
+      };
+    } else {
+      list.unshift(entry);
+    }
+    const tmpPath = `${ATTRIBUTIONS_FILE_PATH}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(list.slice(0, 500), null, 2), 'utf8');
+    fs.renameSync(tmpPath, ATTRIBUTIONS_FILE_PATH);
+  } catch {
+    // Non-blocking local attribution write
+  }
+}
 
 function readLocalLeads(): UnifiedLeadRecord[] {
   try {
@@ -140,6 +184,15 @@ export function createOrMergeLocalUnifiedLead(
     };
     leads[dedupIdx] = updated;
     writeLocalLeads(leads);
+    saveLocalAttribution({
+      leadId: updated.id,
+      trackingCode: updated.trackingCode,
+      referralCode: String(input.referralCode || '').trim().toUpperCase().slice(0, 32),
+      utmSource: String(input.utmSource || '').trim().slice(0, 64),
+      utmCampaign: String(input.utmCampaign || '').trim().slice(0, 80),
+      diagnosticSummary: String(input.diagnosticSummary || '').trim().slice(0, 500),
+      createdAt: nowIso,
+    });
     return { ok: true, lead: updated, deduplicated: true };
   }
 
@@ -177,6 +230,15 @@ export function createOrMergeLocalUnifiedLead(
 
   leads.unshift(created);
   writeLocalLeads(leads);
+  saveLocalAttribution({
+    leadId: created.id,
+    trackingCode: created.trackingCode,
+    referralCode: String(input.referralCode || '').trim().toUpperCase().slice(0, 32),
+    utmSource: String(input.utmSource || '').trim().slice(0, 64),
+    utmCampaign: String(input.utmCampaign || '').trim().slice(0, 80),
+    diagnosticSummary: String(input.diagnosticSummary || '').trim().slice(0, 500),
+    createdAt: nowIso,
+  });
   return { ok: true, lead: created, deduplicated: false };
 }
 

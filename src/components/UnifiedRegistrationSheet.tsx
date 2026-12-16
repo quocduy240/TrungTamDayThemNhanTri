@@ -20,7 +20,8 @@ import type {
 import { formatVnd, registerUnifiedLead, updateUnifiedLeadStep2 } from '../lib/api';
 import { getPublishedGradesForLevel, getPublishedLevels } from '../lib/gradeLevelConfig';
 import { resolveContactLinks } from '../lib/brandWatermark';
-import { sanitizeSafeUrl } from '../lib/contentStudioEngine';
+import { sanitizeSafeUrl } from '../lib/bannerUrlUtils';
+import { readCapturedAttribution } from '../lib/referralAttribution';
 import { SchoolSelectField } from './SchoolSelectField';
 
 export interface UnifiedSheetContext {
@@ -30,6 +31,8 @@ export interface UnifiedSheetContext {
   level?: EducationLevel;
   grade?: number;
   campus?: 'CS1' | 'CS2';
+  school?: string;
+  peConflictNote?: string;
   selectedSubjects?: string[];
   hasBoarding?: boolean;
   hasShuttle?: boolean;
@@ -38,6 +41,7 @@ export interface UnifiedSheetContext {
   estimatedMonthlyFee?: number;
   estimatedTotalFee?: number;
   note?: string;
+  diagnosticSummary?: string;
 }
 
 interface UnifiedRegistrationSheetProps {
@@ -124,12 +128,12 @@ export const UnifiedRegistrationSheet: React.FC<UnifiedRegistrationSheetProps> =
     setWasDeduplicated(false);
     setCopiedCode(false);
     setCopiedZalo(false);
-    setSchool('');
+    setSchool(context.school || '');
     setPreferredTestSlot('');
-    setPeConflictNote('');
+    setPeConflictNote(context.peConflictNote || '');
     setEnrichSaved(false);
     setEnrichError('');
-  }, [open, defaultGrade, context.source, context.courseId]);
+  }, [open, defaultGrade, context.source, context.courseId, context.school, context.peConflictNote]);
 
   useEffect(() => {
     if (!open) return;
@@ -223,6 +227,7 @@ export const UnifiedRegistrationSheet: React.FC<UnifiedRegistrationSheetProps> =
 
     setSubmitting(true);
     try {
+      const attr = readCapturedAttribution();
       const res = await registerUnifiedLead({
         source: context.source || 'UNIFIED_SHEET',
         applicantRole: 'PARENT',
@@ -231,6 +236,7 @@ export const UnifiedRegistrationSheet: React.FC<UnifiedRegistrationSheetProps> =
         phone: digits,
         grade,
         level: context.level || inferLevelForGrade(grade),
+        school: context.school || school.trim() || undefined,
         campus: context.campus || 'CS1',
         courseId: context.courseId,
         selectedSubjects: context.selectedSubjects,
@@ -240,13 +246,18 @@ export const UnifiedRegistrationSheet: React.FC<UnifiedRegistrationSheetProps> =
         siblingCount: context.siblingCount || 1,
         estimatedMonthlyFee: context.estimatedMonthlyFee || 0,
         estimatedTotalFee: context.estimatedTotalFee || context.estimatedMonthlyFee || 0,
+        peConflictNote: context.peConflictNote || peConflictNote.trim() || undefined,
         note: context.note || undefined,
+        referralCode: attr.referralCode,
+        utmSource: attr.utmSource,
+        utmCampaign: attr.utmCampaign,
+        diagnosticSummary: context.diagnosticSummary || undefined,
       });
       setSavedLead(res.lead);
       setWasDeduplicated(Boolean(res.deduplicated));
-      setSchool(res.lead.school || '');
+      setSchool(res.lead.school || context.school || '');
       setPreferredTestSlot(res.lead.preferredTestSlot || '');
-      setPeConflictNote(res.lead.peConflictNote || '');
+      setPeConflictNote(res.lead.peConflictNote || context.peConflictNote || '');
     } catch (err: unknown) {
       setErrorMsg(
         err instanceof Error

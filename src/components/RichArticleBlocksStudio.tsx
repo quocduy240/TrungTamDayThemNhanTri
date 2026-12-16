@@ -63,7 +63,7 @@ import {
   DYNAMIC_TOKEN_CATALOG,
   resolveDynamicTokens,
 } from '../lib/dynamicTokensEngine';
-import { ARTICLE_PILLARS } from '../lib/masterArticlesCatalog';
+import { ARTICLE_PILLARS } from '../lib/articlePillarMeta';
 import type {
   AuthUser,
   CoursePackage,

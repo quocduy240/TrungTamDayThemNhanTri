@@ -162,6 +162,16 @@ export default defineConfig(() => {
                 priority: 25,
               },
               {
+                name: 'vendor-motion',
+                test: /node_modules[\\/](?:motion|framer-motion)/,
+                priority: 24,
+              },
+              {
+                name: 'vendor-katex-mafs-three',
+                test: /node_modules[\\/](?:katex|mafs|three)/,
+                priority: 24,
+              },
+              {
                 name: 'vendor-lucide',
                 test: /node_modules[\\/]lucide-react/,
                 priority: 20,

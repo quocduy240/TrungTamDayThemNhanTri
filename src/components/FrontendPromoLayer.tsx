@@ -1,11 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, BookOpen, Calendar, Megaphone, Search, X } from 'lucide-react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowRight, BookOpen, Calendar, Search, X } from 'lucide-react';
 import {
   DEFAULT_EDITORIAL_ARTICLES,
-  isBannerVisibleNow,
   sanitizeRichHtml,
-  sanitizeSafeUrl,
 } from '../lib/contentStudioEngine';
+import { sanitizeSafeUrl } from '../lib/bannerUrlUtils';
 import { autoSelectContextualImageForArticle } from '../lib/activityImageGallery';
 import { resolveDynamicTokens } from '../lib/dynamicTokensEngine';
 import { fetchArticleBySlug, fetchArticleSummaries } from '../lib/api';
@@ -14,14 +13,14 @@ import {
   splitArticleHtmlForInlineImage,
 } from '../lib/brandGalleryConfig';
 import { BrandedArticleImage } from './BrandedArticleImage';
-import type {
-  BannerPlacement,
-  DynamicTokensPayload,
-  EditorialArticle,
-  FrontendMode,
-  PromoBanner,
-} from '../types';
-import { Gdpt2018FrontendTranscriptLookup } from './Gdpt2018ScorebookPanel';
+import type { DynamicTokensPayload, EditorialArticle } from '../types';
+export { FrontendBannerSlot, type FrontendBannerSlotProps } from './FrontendBannerSlot';
+
+const Gdpt2018FrontendTranscriptLookup = lazy(() =>
+  import('./Gdpt2018ScorebookPanel').then((m) => ({
+    default: m.Gdpt2018FrontendTranscriptLookup,
+  })),
+);
 
 const ARTICLE_PILLARS: Array<{ id: 1 | 2 | 3 | 4 | 5 | 6; code: string; shortName: string }> = [
   { id: 1, code: 'A', shortName: '1. Triết lý & Cai màn hình' },
@@ -32,319 +31,12 @@ const ARTICLE_PILLARS: Array<{ id: 1 | 2 | 3 | 4 | 5 | 6; code: string; shortNam
   { id: 6, code: 'F', shortName: '6. Học liệu & Công nghệ Độc bản' },
 ];
 
-export interface FrontendBannerSlotProps {
-  banners: PromoBanner[];
-  placement: BannerPlacement;
-  mode: FrontendMode;
-  onNavigateAnchor?: (href: string) => void;
-}
-
-const POPUP_DISMISS_PREFIX = 'nhantri_popup_dismissed_v1_';
-
-export const FrontendBannerSlot: React.FC<FrontendBannerSlotProps> = ({
-  banners,
-  placement,
-  mode,
-  onNavigateAnchor,
-}) => {
-  const [dismissedIds, setDismissedIds] = useState<string[]>([]);
-
-  const matchingBanners = useMemo(() => {
-    return (banners || [])
-      .filter((b) => b.placement === placement && isBannerVisibleNow(b, mode))
-      .sort((a, b) => (b.priority || 0) - (a.priority || 0));
-  }, [banners, placement, mode]);
-
-  useEffect(() => {
-    if (placement !== 'POPUP') return;
-    try {
-      const hidden: string[] = [];
-      for (const b of matchingBanners) {
-        if (window.sessionStorage.getItem(`${POPUP_DISMISS_PREFIX}${b.id}`) === '1') {
-          hidden.push(b.id);
-        }
-      }
-      setDismissedIds(hidden);
-    } catch {
-      // Ignore storage access errors in restricted frames
-    }
-  }, [matchingBanners, placement]);
-
-  const visibleBanners = matchingBanners.filter((b) => !dismissedIds.includes(b.id));
-  if (visibleBanners.length === 0) return null;
-
-  const dismissBanner = (id: string) => {
-    setDismissedIds((prev) => [...prev, id]);
-    if (placement === 'POPUP') {
-      try {
-        window.sessionStorage.setItem(`${POPUP_DISMISS_PREFIX}${id}`, '1');
-      } catch {
-        // Ignore storage errors
-      }
-    }
-  };
-
-  const handleCtaClick = (banner: PromoBanner) => {
-    const safeHref = sanitizeSafeUrl(banner.ctaHref, false);
-    if (!safeHref) return;
-    if (placement === 'POPUP') dismissBanner(banner.id);
-    if (safeHref.startsWith('#')) {
-      if (onNavigateAnchor) {
-        onNavigateAnchor(safeHref);
-      } else {
-        const target = document.getElementById(safeHref.slice(1));
-        target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-      return;
-    }
-    if (safeHref.startsWith('/')) {
-      if (onNavigateAnchor) {
-        onNavigateAnchor(safeHref);
-        return;
-      }
-      window.history.pushState({}, '', safeHref);
-      window.dispatchEvent(new PopStateEvent('popstate'));
-      return;
-    }
-    const anchor = document.createElement('a');
-    anchor.href = safeHref;
-    if (/^https?:\/\//i.test(safeHref)) {
-      anchor.target = '_blank';
-      anchor.rel = 'noopener noreferrer';
-    }
-    anchor.style.display = 'none';
-    document.body.appendChild(anchor);
-    anchor.click();
-    document.body.removeChild(anchor);
-  };
-
-  // 1. TOP_BAR placement
-  if (placement === 'TOP_BAR') {
-    const top = visibleBanners[0];
-    return (
-      <div
-        className="relative w-full px-4 py-2.5 text-xs shadow-sm sm:px-6"
-        style={{
-          background: `linear-gradient(90deg, ${top.bgStart}, ${top.bgEnd})`,
-          color: top.textColor,
-        }}
-      >
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <Megaphone className="h-4 w-4 shrink-0" style={{ color: top.accentColor }} />
-            <span
-              className="font-extrabold uppercase tracking-wider"
-              style={{ color: top.accentColor }}
-            >
-              {top.kicker}
-            </span>
-            <span className="hidden opacity-40 sm:inline">|</span>
-            <span className="font-semibold">{top.headline}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            {top.ctaLabel && (
-              <button
-                type="button"
-                onClick={() => handleCtaClick(top)}
-                className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-extrabold text-slate-950 transition hover:opacity-95"
-                style={{ backgroundColor: top.accentColor }}
-              >
-                {top.ctaLabel}
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => dismissBanner(top.id)}
-              aria-label="Ẩn thông báo"
-              className="flex h-7 w-7 items-center justify-center rounded-md opacity-75 hover:bg-white/15 hover:opacity-100"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // 2. POPUP placement
-  if (placement === 'POPUP') {
-    const pop = visibleBanners[0];
-    const safeImg = sanitizeSafeUrl(pop.imageUrl || '', true);
-    return (
-      <div
-        className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm"
-        role="dialog"
-        aria-modal="true"
-        aria-label={pop.headline}
-      >
-        <div
-          className={`relative w-full max-w-2xl overflow-hidden rounded-2xl p-6 shadow-2xl sm:p-8 ${
-            pop.borderStyle === 'FESTIVE' ? 'ring-2 ring-amber-300' : 'border border-white/20'
-          }`}
-          style={{
-            background: `linear-gradient(135deg, ${pop.bgStart}, ${pop.bgEnd})`,
-            color: pop.textColor,
-          }}
-        >
-          {safeImg && pop.layoutStyle === 'FULL_BG' && (
-            <>
-              <img src={safeImg} alt="" className="absolute inset-0 h-full w-full object-cover" />
-              <div
-                className="absolute inset-0 bg-slate-950"
-                style={{ opacity: pop.overlayOpacity }}
-              />
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => dismissBanner(pop.id)}
-            aria-label="Đóng thông báo nổi"
-            className="absolute right-4 top-4 z-20 flex h-10 w-10 items-center justify-center rounded-xl bg-black/25 text-white transition hover:bg-black/45"
-          >
-            <X className="h-5 w-5" />
-          </button>
-
-          <div className="relative z-10 grid grid-cols-1 items-center gap-6 md:grid-cols-12">
-            <div className={safeImg && pop.layoutStyle === 'SPLIT_IMAGE' ? 'md:col-span-7' : 'md:col-span-12 text-center'}>
-              <p
-                className="text-xs font-extrabold uppercase tracking-widest"
-                style={{ color: pop.accentColor }}
-              >
-                {pop.kicker}
-              </p>
-              <h3 className="mt-2 text-2xl font-extrabold leading-tight sm:text-3xl">
-                {pop.headline}
-              </h3>
-              <p className="mt-3 text-sm leading-relaxed opacity-90">{pop.subheadline}</p>
-              <div className="mt-6 flex flex-wrap items-center justify-center gap-3 md:justify-start">
-                {pop.ctaLabel && (
-                  <button
-                    type="button"
-                    onClick={() => handleCtaClick(pop)}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-extrabold text-slate-950 shadow-md transition hover:opacity-95"
-                    style={{ backgroundColor: pop.accentColor }}
-                  >
-                    {pop.ctaLabel}
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => dismissBanner(pop.id)}
-                  className="min-h-[44px] rounded-xl border border-white/30 px-4 py-2.5 text-xs font-bold text-white/90 hover:bg-white/10"
-                >
-                  Để sau
-                </button>
-              </div>
-            </div>
-            {safeImg && pop.layoutStyle === 'SPLIT_IMAGE' && (
-              <div className="md:col-span-5">
-                <img
-                  src={safeImg}
-                  alt={pop.headline}
-                  className="h-52 w-full rounded-xl border border-white/25 object-cover shadow-lg"
-                />
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // 3. HERO_SPOTLIGHT & MID_PAGE cards
-  return (
-    <div className="space-y-4">
-      {visibleBanners.slice(0, 2).map((b) => {
-        const safeImg = sanitizeSafeUrl(b.imageUrl || '', true);
-        const isSplit = Boolean(safeImg && b.layoutStyle === 'SPLIT_IMAGE');
-        const isCentered = b.textAlign === 'center' && !isSplit;
-        return (
-          <section
-            key={b.id}
-            className={`relative overflow-hidden rounded-2xl p-6 shadow-lg sm:p-8 ${
-              b.borderStyle === 'FESTIVE'
-                ? 'ring-2 ring-amber-300/80'
-                : b.borderStyle === 'CLEAN'
-                ? 'border border-white/20'
-                : ''
-            }`}
-            style={{
-              background: `linear-gradient(135deg, ${b.bgStart}, ${b.bgEnd})`,
-              color: b.textColor,
-            }}
-          >
-            {safeImg && b.layoutStyle === 'FULL_BG' && (
-              <>
-                <img src={safeImg} alt="" className="absolute inset-0 h-full w-full object-cover" />
-                <div
-                  className="absolute inset-0 bg-slate-950"
-                  style={{ opacity: b.overlayOpacity }}
-                />
-              </>
-            )}
-
-            <div
-              className={`relative z-10 grid grid-cols-1 items-center gap-6 ${
-                isSplit ? 'md:grid-cols-12' : ''
-              }`}
-            >
-              <div
-                className={`${isSplit ? 'md:col-span-7' : ''} ${
-                  isCentered ? 'mx-auto max-w-3xl text-center' : 'text-left'
-                }`}
-              >
-                <p
-                  className="text-xs font-extrabold uppercase tracking-widest"
-                  style={{ color: b.accentColor }}
-                >
-                  {b.kicker}
-                </p>
-                <h3
-                  className="mt-2 font-extrabold leading-tight"
-                  style={{ fontSize: `${Math.round(24 * (b.fontSizeScale || 1))}px` }}
-                >
-                  {b.headline}
-                </h3>
-                <p className="mt-2.5 text-sm leading-relaxed opacity-90 sm:text-base">
-                  {b.subheadline}
-                </p>
-                {b.ctaLabel && (
-                  <div className="mt-5">
-                    <button
-                      type="button"
-                      onClick={() => handleCtaClick(b)}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-extrabold text-slate-950 shadow-sm transition hover:opacity-95"
-                      style={{ backgroundColor: b.accentColor }}
-                    >
-                      {b.ctaLabel}
-                      <ArrowRight className="h-4 w-4" />
-                    </button>
-                  </div>
-                )}
-              </div>
-              {isSplit && safeImg && (
-                <div className="md:col-span-5">
-                  <img
-                    src={safeImg}
-                    alt={b.headline}
-                    className="h-52 w-full rounded-xl border border-white/25 object-cover shadow-md sm:h-60"
-                  />
-                </div>
-              )}
-            </div>
-          </section>
-        );
-      })}
-    </div>
-  );
-};
 
 export interface FrontendEditorialFeedProps {
   articles: EditorialArticle[];
   totalArticlesCount?: number;
   dynamicTokens?: DynamicTokensPayload;
+  initialArticleSlug?: string | null;
   onJumpToTarget?: (courseId?: string, linkedModule?: string) => void;
 }
 
@@ -352,6 +44,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
   articles,
   totalArticlesCount,
   dynamicTokens,
+  initialArticleSlug,
   onJumpToTarget,
 }) => {
   const [activeArticle, setActiveArticle] = useState<EditorialArticle | null>(null);
@@ -362,6 +55,19 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
   const [selectedPillar, setSelectedPillar] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(9);
+  const deepLinkConsumedRef = React.useRef<string | null>(null);
+
+  const closeArticleModal = useCallback(() => {
+    setActiveArticle(null);
+    setArticleDetailError(null);
+    setLoadingArticleDetail(false);
+    if (
+      typeof window !== 'undefined' &&
+      /^\/bai-viet\/[^/]+/i.test(window.location.pathname)
+    ) {
+      window.history.pushState(null, '', '/');
+    }
+  }, []);
 
   const ensureFullCatalogLoaded = useCallback(async () => {
     if (catalogArticles || loadingCatalog) return;
@@ -379,9 +85,17 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
   }, [catalogArticles, loadingCatalog]);
 
   const handleOpenArticle = useCallback(
-    async (art: EditorialArticle) => {
+    async (art: EditorialArticle, syncUrl = true) => {
       setArticleDetailError(null);
       setActiveArticle(art);
+      if (
+        syncUrl &&
+        art.slug &&
+        typeof window !== 'undefined' &&
+        window.location.pathname !== `/bai-viet/${encodeURIComponent(art.slug)}`
+      ) {
+        window.history.pushState(null, '', `/bai-viet/${encodeURIComponent(art.slug)}`);
+      }
       if (art.contentHtml && !art.isSummaryOnly) {
         setLoadingArticleDetail(false);
         return;
@@ -422,6 +136,27 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
     },
     [dynamicTokens],
   );
+
+  useEffect(() => {
+    const slug = (initialArticleSlug || '').trim();
+    if (!slug || deepLinkConsumedRef.current === slug) return;
+    deepLinkConsumedRef.current = slug;
+    const match = (articles || []).find((a) => a.slug === slug);
+    const placeholder: EditorialArticle = match || {
+      id: slug,
+      slug,
+      title: 'Đang tải bài viết...',
+      excerpt: '',
+      contentHtml: '',
+      category: 'Cẩm nang Nhân Trí',
+      authorName: 'Trung Tâm Nhân Trí',
+      featured: false,
+      status: 'PUBLISHED',
+      updatedAt: new Date().toISOString(),
+      isSummaryOnly: true,
+    };
+    void handleOpenArticle(placeholder, false);
+  }, [initialArticleSlug, articles, handleOpenArticle]);
 
   const published = useMemo(() => {
     const baseSource =
@@ -491,7 +226,9 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
   return (
     <div className="space-y-8">
       {/* Cổng Tra cứu Điểm số & Học bạ Chuẩn GDPT 2018 (Lớp 6–12) */}
-      <Gdpt2018FrontendTranscriptLookup layoutVariant="HORIZONTAL_BAR" />
+      <Suspense fallback={null}>
+        <Gdpt2018FrontendTranscriptLookup layoutVariant="HORIZONTAL_BAR" />
+      </Suspense>
 
       {published.length > 0 && (
         <section className="space-y-6">
@@ -671,11 +408,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setActiveArticle(null);
-                      setArticleDetailError(null);
-                      setLoadingArticleDetail(false);
-                    }}
+                    onClick={closeArticleModal}
                     aria-label="Đóng bài viết"
                     className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-white hover:text-slate-900 cursor-pointer"
                   >
@@ -753,7 +486,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                           onMicroCtaClick={() => {
                             const cid = activeArticle.linkedCourseId;
                             const linkedMod = activeArticle.linkedModule;
-                            setActiveArticle(null);
+                            closeArticleModal();
                             onJumpToTarget?.(cid, linkedMod);
                           }}
                         />
@@ -814,7 +547,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                             onClick={() => {
                               const cid = activeArticle.linkedCourseId;
                               const linkedMod = activeArticle.linkedModule;
-                              setActiveArticle(null);
+                              closeArticleModal();
                               onJumpToTarget?.(cid, linkedMod);
                             }}
                             className="px-4 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5"

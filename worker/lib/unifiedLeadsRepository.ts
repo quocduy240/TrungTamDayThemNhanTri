@@ -10,6 +10,8 @@ export async function ensureUnifiedLeadsTable(db: D1Database): Promise<void> {
     'CREATE INDEX IF NOT EXISTS idx_unified_leads_status_created ON unified_leads (status, created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_unified_leads_phone_digits ON unified_leads (phone_digits, created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_unified_leads_tracking ON unified_leads (tracking_code)',
+    "CREATE TABLE IF NOT EXISTS lead_attributions (lead_id TEXT PRIMARY KEY, tracking_code TEXT NOT NULL DEFAULT '', referral_code TEXT NOT NULL DEFAULT '', utm_source TEXT NOT NULL DEFAULT '', utm_campaign TEXT NOT NULL DEFAULT '', diagnostic_summary TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now')))",
+    'CREATE INDEX IF NOT EXISTS idx_lead_attr_referral ON lead_attributions (referral_code, created_at DESC)',
   ];
   for (const sql of statements) {
     try {
@@ -43,6 +45,10 @@ export interface UnifiedLeadCreateInput {
   preferredTestSlot?: string;
   peConflictNote?: string;
   note?: string;
+  referralCode?: string;
+  utmSource?: string;
+  utmCampaign?: string;
+  diagnosticSummary?: string;
   ipHash?: string;
 }
 
@@ -359,6 +365,16 @@ export async function createOrMergeUnifiedLead(
       .bind(existing.id)
       .first<RawUnifiedLeadRow>();
 
+    await upsertLeadAttribution(db, {
+      leadId: existing.id,
+      trackingCode: existing.tracking_code,
+      referralCode: input.referralCode,
+      utmSource: input.utmSource,
+      utmCampaign: input.utmCampaign,
+      diagnosticSummary: input.diagnosticSummary,
+      createdAt: nowIso,
+    });
+
     return {
       ok: true,
       lead: mapRowToUnifiedLead(refreshed || existing),
@@ -417,6 +433,16 @@ export async function createOrMergeUnifiedLead(
     .prepare('SELECT * FROM unified_leads WHERE id = ?')
     .bind(id)
     .first<RawUnifiedLeadRow>();
+
+  await upsertLeadAttribution(db, {
+    leadId: id,
+    trackingCode,
+    referralCode: input.referralCode,
+    utmSource: input.utmSource,
+    utmCampaign: input.utmCampaign,
+    diagnosticSummary: input.diagnosticSummary,
+    createdAt: nowIso,
+  });
 
   return {
     ok: true,
@@ -586,4 +612,46 @@ export async function updateUnifiedLeadStatus(
     .bind(existing.id)
     .first<RawUnifiedLeadRow>();
   return refreshed ? mapRowToUnifiedLead(refreshed) : null;
+}
+
+async function upsertLeadAttribution(
+  db: D1Database,
+  params: {
+    leadId: string;
+    trackingCode: string;
+    referralCode?: string;
+    utmSource?: string;
+    utmCampaign?: string;
+    diagnosticSummary?: string;
+    createdAt: string;
+  },
+): Promise<void> {
+  const referralCode = String(params.referralCode || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9._-]/g, '')
+    .slice(0, 32);
+  const utmSource = String(params.utmSource || '').trim().slice(0, 64);
+  const utmCampaign = String(params.utmCampaign || '').trim().slice(0, 80);
+  const diagnosticSummary = String(params.diagnosticSummary || '').trim().slice(0, 500);
+  if (!referralCode && !utmSource && !utmCampaign && !diagnosticSummary) return;
+
+  try {
+    await db
+      .prepare(
+        'INSERT INTO lead_attributions (lead_id, tracking_code, referral_code, utm_source, utm_campaign, diagnostic_summary, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(lead_id) DO UPDATE SET referral_code = CASE WHEN excluded.referral_code != \'\' THEN excluded.referral_code ELSE lead_attributions.referral_code END, utm_source = CASE WHEN excluded.utm_source != \'\' THEN excluded.utm_source ELSE lead_attributions.utm_source END, utm_campaign = CASE WHEN excluded.utm_campaign != \'\' THEN excluded.utm_campaign ELSE lead_attributions.utm_campaign END, diagnostic_summary = CASE WHEN excluded.diagnostic_summary != \'\' THEN excluded.diagnostic_summary ELSE lead_attributions.diagnostic_summary END',
+      )
+      .bind(
+        params.leadId,
+        params.trackingCode,
+        referralCode,
+        utmSource,
+        utmCampaign,
+        diagnosticSummary,
+        params.createdAt,
+      )
+      .run();
+  } catch {
+    // Non-blocking attribution insert
+  }
 }

@@ -1,32 +1,22 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
-  BellRing,
   BookOpen,
   Calculator,
-  Calendar,
   Check,
   ChevronDown,
-  ChevronRight,
   Copy,
-  CreditCard,
   DoorOpen,
-  Download,
   ExternalLink,
-  FileBarChart2,
   GraduationCap,
   LayoutDashboard,
-  Link2,
   LogIn,
   LogOut,
   MapPin,
   Menu,
   Pencil,
   Phone,
-  Play,
-  Printer,
   Send,
-  ShieldCheck,
   Sparkles,
   Users,
   X,
@@ -45,21 +35,17 @@ import type {
   SiteConfig,
   TimetableSlot,
   UserRole,
+  VisionAnalysisMode,
 } from '../types';
 import {
   apiRequest,
-  buildZaloReportText,
-  downloadStudentIcs,
   formatVnd,
   isAdminOrSuper,
   roleLabel,
   type BootstrapPayload,
   type WorkspacePayload,
 } from '../lib/api';
-import { buildTuitionTransferMemo, buildVietQrUrl } from '../lib/vietqr';
-import { calculateTuitionBreakdown, findFamilyForStudent } from '../lib/tuitionCalculator';
-import { studentBelongsToClass } from '../lib/timetableEngine';
-import { resolveTeacherAvatarDisplay } from '../lib/teacherAvatarLibrary';
+import { calculateTuitionBreakdown } from '../lib/tuitionCalculator';
 import { resolveFooterCampusLocations } from '../lib/campusLocationUtils';
 import {
   applyVisibilityToCourse,
@@ -78,69 +64,51 @@ import {
 import { BrandLogo } from './BrandLogo';
 import { InlineEditable } from './InlineEditable';
 import { PWAInstallButton } from './PWAInstallPrompt';
-import {
-  ClassroomAuthGate,
-  ParentAuthGate,
-  type StudentLoginResult,
-} from './PortalAuthGates';
-import { SocialActivityLibrary } from './SocialActivityLibrary';
+import type { StudentLoginResult } from './PortalAuthGates';
 import { ShareMenu } from './ShareMenu';
-import { FrontendBannerSlot, FrontendEditorialFeed } from './FrontendPromoLayer';
-import {
-  MicroRemediationChallenge,
-  StudentProgressStreakCard,
-} from './SmartLearningRetentionWidgets';
-import {
-  ParentTodayStatusDashboard,
-  StudentDailyChecklistCard,
-  StudentDigitalPortfolioCard,
-  TeacherQuickGroupReviewPanel,
-} from './RolePortalWidgets';
-import {
-  StudentAssignedExamsAndSyncCard,
-  UnifiedStudent360Timeline,
-} from './Sync360HubWidgets';
-import { submitSyncedClassExam } from '../lib/api';
-import type { VisionAnalysisMode } from '../types';
-import { isBannerVisibleNow, sanitizeSafeUrl } from '../lib/contentStudioEngine';
+import { FrontendBannerSlot } from './FrontendBannerSlot';
+import { isBannerVisibleNow, sanitizeSafeUrl } from '../lib/bannerUrlUtils';
 import {
   getSeasonTheme,
   resolveActiveSeason,
   sanitizeHeroSlides,
   sanitizeSeasonalThemeConfig,
-  type HeroSlideActionTarget,
   type SeasonKey,
 } from '../lib/seasonalThemeEngine';
-import { ModuleQuickGuideBar } from './ModuleQuickGuideBar';
 import { EnrollmentMarqueeBar } from './EnrollmentMarqueeBar';
 import { HeroIntroCarousel } from './HeroIntroCarousel';
-import { SoanTraBaiShowcase } from './SoanTraBaiShowcase';
 import { OnboardingStepsInfographic } from './OnboardingStepsInfographic';
 import { CoursePackagesShowcase } from './CoursePackagesShowcase';
-import { FacultyDirectoryShowcase } from './FacultyDirectoryShowcase';
-import { PublicLibraryPreviewSection } from './PublicLibraryPreviewSection';
-import { DEFAULT_PRICING_RULES } from '../lib/dynamicTokensEngine';
-import {
-  ClassroomPortalFeatureShowcase,
-  ParentPortalFeatureShowcase,
-  PortalSeasonalBackdropMotif,
-  PortalSeasonalTopBar,
-  PortalVisualPhotoStage,
-  resolveExamSubjectCoverImage,
-} from './PortalModeVisualEnhancements';
+import { DEFAULT_PRICING_RULES } from '../lib/defaultPricingRules';
 import { resolveContactLinks } from '../lib/brandWatermark';
+import type { UnifiedSheetContext } from './UnifiedRegistrationSheet';
+import { SchoolSelectField } from './SchoolSelectField';
 
+const ClassroomPortalView = lazy(() =>
+  import('./portal/ClassroomPortalView').then((m) => ({ default: m.ClassroomPortalView })),
+);
+const ParentPortalView = lazy(() =>
+  import('./portal/ParentPortalView').then((m) => ({ default: m.ParentPortalView })),
+);
+const FrontendEditorialFeed = lazy(() =>
+  import('./FrontendPromoLayer').then((m) => ({ default: m.FrontendEditorialFeed })),
+);
+const SocialActivityLibrary = lazy(() =>
+  import('./SocialActivityLibrary').then((m) => ({ default: m.SocialActivityLibrary })),
+);
+const SoanTraBaiShowcase = lazy(() =>
+  import('./SoanTraBaiShowcase').then((m) => ({ default: m.SoanTraBaiShowcase })),
+);
+const FacultyDirectoryShowcase = lazy(() =>
+  import('./FacultyDirectoryShowcase').then((m) => ({ default: m.FacultyDirectoryShowcase })),
+);
+const PublicLibraryPreviewSection = lazy(() =>
+  import('./PublicLibraryPreviewSection').then((m) => ({
+    default: m.PublicLibraryPreviewSection,
+  })),
+);
 const BrandedPrintModal = lazy(() =>
   import('./BrandedPrintModal').then((m) => ({ default: m.BrandedPrintModal })),
-);
-const ExamSmartWorkbench = lazy(() =>
-  import('./ExamSmartWorkbench').then((m) => ({ default: m.ExamSmartWorkbench })),
-);
-const UnifiedStudentScheduleHub = lazy(() =>
-  import('./UnifiedStudentScheduleHub').then((m) => ({ default: m.UnifiedStudentScheduleHub })),
-);
-const QuickClassBanner = lazy(() =>
-  import('./QuickClassHub').then((m) => ({ default: m.QuickClassBanner })),
 );
 const QuickClassLookupModal = lazy(() =>
   import('./QuickClassHub').then((m) => ({ default: m.QuickClassLookupModal })),
@@ -148,14 +116,8 @@ const QuickClassLookupModal = lazy(() =>
 const UniversalCameraIntakeModal = lazy(() =>
   import('./UniversalCameraIntakeModal').then((m) => ({ default: m.UniversalCameraIntakeModal })),
 );
-const LiveSyncTimetableHub = lazy(() =>
-  import('./LiveSyncTimetableHub').then((m) => ({ default: m.LiveSyncTimetableHub })),
-);
 const ResultsAndAiReportPreview = lazy(() =>
   import('./ResultsAndAiReportPreview').then((m) => ({ default: m.ResultsAndAiReportPreview })),
-);
-const SchoolGradebookAppView = lazy(() =>
-  import('./SchoolGradebookAppView').then((m) => ({ default: m.SchoolGradebookAppView })),
 );
 const ZpdFrontendManualModal = lazy(() =>
   import('./ZpdFrontendManualModal').then((m) => ({ default: m.ZpdFrontendManualModal })),
@@ -166,14 +128,17 @@ const CommunitySocialFeed = lazy(() =>
 const GoogleDrivePickerModal = lazy(() =>
   import('./GoogleDrivePickerModal').then((m) => ({ default: m.GoogleDrivePickerModal })),
 );
-const StudentSmartScorePortal = lazy(() =>
-  import('./StudentSmartScorePortal').then((m) => ({ default: m.StudentSmartScorePortal })),
-);
+import { captureReferralFromUrl } from '../lib/referralAttribution';
+
 const UnifiedRegistrationSheet = lazy(() =>
   import('./UnifiedRegistrationSheet').then((m) => ({ default: m.UnifiedRegistrationSheet })),
 );
-import type { UnifiedSheetContext } from './UnifiedRegistrationSheet';
-import { SchoolSelectField } from './SchoolSelectField';
+const DiagnosticQuizSheet = lazy(() =>
+  import('./DiagnosticQuizSheet').then((m) => ({ default: m.DiagnosticQuizSheet })),
+);
+const ScheduleMatcherWidget = lazy(() =>
+  import('./ScheduleMatcherWidget').then((m) => ({ default: m.ScheduleMatcherWidget })),
+);
 
 interface FrontendPortalProps {
   bootstrap: BootstrapPayload;
@@ -250,35 +215,6 @@ const MODE_OPTIONS: {
     icon: <GraduationCap className="w-3.5 h-3.5" />,
   },
 ];
-
-const DAYS: DayOfWeek[] = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
-const DAY_LABELS: Record<DayOfWeek, string> = {
-  T2: 'Thứ 2',
-  T3: 'Thứ 3',
-  T4: 'Thứ 4',
-  T5: 'Thứ 5',
-  T6: 'Thứ 6',
-  T7: 'Thứ 7',
-};
-
-function normalizeAssetUrl(url?: string): string {
-  const fallback = '/assets/aistudio/IMG_9559_62d21d91.webp';
-  if (!url) return fallback;
-  return url.replace(/\/assets\/aistudio\/([^/?#]+)\.jpe?g$/i, '/assets/aistudio/$1.webp');
-}
-
-function getTodayWeekday(): DayOfWeek {
-  const jsDay = new Date().getDay(); // 0=Sun, 1=Mon..6=Sat
-  const map: Record<number, DayOfWeek> = {
-    1: 'T2',
-    2: 'T3',
-    3: 'T4',
-    4: 'T5',
-    5: 'T6',
-    6: 'T7',
-  };
-  return map[jsDay] || 'T2';
-}
 
 export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   bootstrap,
@@ -393,43 +329,28 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   });
   const [guestHubTab, setGuestHubTab] = useState<'ARTICLES' | 'MEDIA' | 'COMMUNITY'>('ARTICLES');
   const [estimateCopied, setEstimateCopied] = useState(false);
-
-  // --- Mode 1 (Teacher & Student) State ---
-  const todayDay = useMemo(() => getTodayWeekday(), []);
-  const [showTodayOnly, setShowTodayOnly] = useState(false);
-  const [filterClass, setFilterClass] = useState<string>('ALL');
-  const [filterPeriod, setFilterPeriod] = useState<'ALL' | 'SANG' | 'CHIEU' | 'TOI'>('ALL');
-  const [activeExam, setActiveExam] = useState<NationalExam | null>(null);
-  const [examAnswers, setExamAnswers] = useState<Record<number, number>>({});
-  const [examResult, setExamResult] = useState<{ correct: number; total: number; score: number } | null>(null);
-
-  // Auto-filter timetable to the authenticated student's center class
-  useEffect(() => {
-    if (currentUser?.role === 'STUDENT' && workspace?.students?.[0]?.centerClass) {
-      setFilterClass(workspace.students[0].centerClass);
-    } else if (!currentUser) {
-      setFilterClass('ALL');
-    }
-  }, [currentUser, workspace]);
-
-  // --- Mode 2 (Parent) State (Strictly private — never lists other students) ---
-  const [selectedChildId, setSelectedChildId] = useState<string>('');
-  const [linkCodeInput, setLinkCodeInput] = useState('');
-  const [linkSecretInput, setLinkSecretInput] = useState('');
-  const [linkBusy, setLinkBusy] = useState(false);
-  const [linkNotice, setLinkNotice] = useState<{ ok: boolean; text: string } | null>(null);
-  const [transferBusyId, setTransferBusyId] = useState<string | null>(null);
-  const [transferNotice, setTransferNotice] = useState('');
-  const [qrCopiedField, setQrCopiedField] = useState('');
-  const [showFamilyCombinedQr, setShowFamilyCombinedQr] = useState(false);
-  const [zaloCopied, setZaloCopied] = useState(false);
-  const [parentFeedbackSent, setParentFeedbackSent] = useState('');
-  const [parentFeedbackForm, setParentFeedbackForm] = useState({
-    authorName: '',
-    phone: '',
-    subject: '',
-    message: '',
+  const [initialArticleSlug] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const match = window.location.pathname.match(/^\/bai-viet\/([a-z0-9-]+)\/?$/i);
+    return match ? decodeURIComponent(match[1]) : null;
   });
+
+  const [diagnosticQuizOpen, setDiagnosticQuizOpen] = useState(false);
+
+  useEffect(() => {
+    captureReferralFromUrl();
+    if (typeof window === 'undefined') return;
+    if (/^\/khoa-hoc(\/|$)/i.test(window.location.pathname)) {
+      const timer = window.setTimeout(() => {
+        document.getElementById('khoa-hoc')?.scrollIntoView({ behavior: 'smooth' });
+      }, 220);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, []);
+
+  // Shared selected exam when jumping from Public Library into Classroom Portal
+  const [activeExam, setActiveExam] = useState<NationalExam | null>(null);
 
   const activeLevelVis = useMemo(
     () =>
@@ -472,19 +393,6 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
     const raw = workspace?.exams || bootstrap.exams || [];
     return raw.filter((ex) => isGradePublished(ex.grade, activeLevelVis));
   }, [workspace, bootstrap, activeLevelVis]);
-
-  const classOptions = useMemo(() => {
-    const set = new Set(liveTimetable.map((s) => s.centerClass));
-    return Array.from(set).sort();
-  }, [liveTimetable]);
-
-  const filteredTimetable = useMemo(() => {
-    return liveTimetable.filter((slot) => {
-      if (filterClass !== 'ALL' && slot.centerClass !== filterClass) return false;
-      if (filterPeriod !== 'ALL' && slot.period !== filterPeriod) return false;
-      return true;
-    });
-  }, [liveTimetable, filterClass, filterPeriod]);
 
   const livePricingRules = useMemo(
     () => workspace?.pricingRules || bootstrap.pricingRules || DEFAULT_PRICING_RULES,
@@ -665,121 +573,6 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
     });
   }, [selectedCourse, enrollForm, siteConfig.annualDiscountPercent]);
 
-  // Strictly private Parent portal student list: ONLY explicitly linked children of currentUser
-  // Never exposes center-wide student directory (even when Admin/Staff previews Parent mode)
-  const parentStudents = useMemo(() => {
-    const list = workspace?.students || [];
-    if (!currentUser || list.length === 0) return [];
-    const linkedIds = new Set<string>([
-      ...(currentUser.linkedStudentIds || []),
-      ...(currentUser.linkedStudentId ? [currentUser.linkedStudentId] : []),
-    ]);
-    if (linkedIds.size > 0) {
-      return list.filter((s) => linkedIds.has(s.id));
-    }
-    if (currentUser.role === 'PARENT') {
-      const userEmail = String(currentUser.email || '').trim().toLowerCase();
-      if (userEmail) {
-        const emailMatched = list.filter((s) =>
-          (s.parentEmails || []).some((em) => String(em || '').trim().toLowerCase() === userEmail),
-        );
-        if (emailMatched.length > 0) return emailMatched;
-      }
-      // Backend already scopes workspace.students for authenticated PARENT accounts
-      return list.length <= 5 ? list : [];
-    }
-    return [];
-  }, [workspace, currentUser]);
-
-  const focusedStudent = useMemo(() => {
-    if (parentStudents.length === 0) return null;
-    if (selectedChildId) {
-      const matched = parentStudents.find((s) => s.id === selectedChildId);
-      if (matched) return matched;
-    }
-    return parentStudents[0];
-  }, [parentStudents, selectedChildId]);
-  const focusedScores = useMemo(() => {
-    if (!focusedStudent || !workspace) return [];
-    return workspace.scores.filter((sc) => sc.studentId === focusedStudent.id);
-  }, [focusedStudent, workspace]);
-  const focusedAttendance = useMemo(() => {
-    if (!focusedStudent || !workspace) return [];
-    return workspace.attendance.filter((a) => a.studentId === focusedStudent.id);
-  }, [focusedStudent, workspace]);
-  const focusedTuition = useMemo(() => {
-    if (!focusedStudent || !workspace) return [];
-    return workspace.tuition.filter((t) => t.studentId === focusedStudent.id);
-  }, [focusedStudent, workspace]);
-
-  const focusedTimetable = useMemo(() => {
-    if (!focusedStudent || !workspace) return [];
-    const dayOrder: Record<DayOfWeek, number> = { T2: 1, T3: 2, T4: 3, T5: 4, T6: 5, T7: 6 };
-    return workspace.timetable
-      .filter((sl) => studentBelongsToClass(focusedStudent, sl.centerClass))
-      .sort((a, b) => dayOrder[a.day] - dayOrder[b.day] || a.timeRange.localeCompare(b.timeRange));
-  }, [focusedStudent, workspace]);
-
-  const parentFamily = useMemo(() => {
-    if (!focusedStudent || !workspace?.families?.length) return null;
-    return findFamilyForStudent(focusedStudent, workspace.families) || null;
-  }, [focusedStudent, workspace]);
-
-  const familyBillingSummary = useMemo(() => {
-    const allowedIds = new Set(parentStudents.map((s) => s.id));
-    const records = (workspace?.tuition || []).filter((t) => allowedIds.has(t.studentId));
-    const totalAmount = records.reduce((s, t) => s + t.totalAmount, 0);
-    const totalPaid = records.reduce((s, t) => s + t.paidAmount, 0);
-    const totalRemaining = Math.max(0, totalAmount - totalPaid);
-    const unpaidChildren = records.filter((t) => t.totalAmount - t.paidAmount > 0);
-    return { records, totalAmount, totalPaid, totalRemaining, unpaidChildren };
-  }, [workspace, parentStudents]);
-
-  async function handleParentLinkSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!onLinkStudent || !linkCodeInput.trim()) return;
-    setLinkBusy(true);
-    setLinkNotice(null);
-    try {
-      const res = await onLinkStudent(
-        linkCodeInput.trim().toUpperCase(),
-        linkSecretInput.trim() || undefined,
-      );
-      setLinkNotice({ ok: true, text: `Đã liên kết thành công hồ sơ em ${res.studentName}.` });
-      setLinkCodeInput('');
-      setLinkSecretInput('');
-    } catch (err: unknown) {
-      setLinkNotice({
-        ok: false,
-        text: err instanceof Error ? err.message : 'Mã liên kết chưa hợp lệ.',
-      });
-    } finally {
-      setLinkBusy(false);
-    }
-  }
-
-  async function handleReportTransfer(tuitionId: string) {
-    setTransferBusyId(tuitionId);
-    setTransferNotice('');
-    try {
-      const res = await apiRequest<{ message: string }>(
-        `/api/v1/tuition/${tuitionId}/confirm-transfer`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ paymentMethod: 'VIETQR' }),
-        },
-      );
-      setTransferNotice(res.message);
-      if (onRefreshWorkspace) await onRefreshWorkspace();
-    } catch (err: unknown) {
-      setTransferNotice(
-        err instanceof Error ? err.message : 'Không thể gửi báo đã chuyển khoản ngay lúc này.',
-      );
-    } finally {
-      setTransferBusyId(null);
-    }
-  }
-
   function handleCopyEstimateForZalo() {
     const activeGrades = getPublishedGradesForLevel(calcLevel, activeLevelVis);
     const rangeLabel = formatGradesShortRange(activeGrades);
@@ -948,58 +741,6 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
 
   const [cameraIntakeOpen, setCameraIntakeOpen] = useState(false);
   const [cameraIntakeMode, setCameraIntakeMode] = useState<VisionAnalysisMode>('SCORE_PAPER');
-  const [activeAssignmentId, setActiveAssignmentId] = useState<string | null>(null);
-
-  function handleSubmitQuickExam() {
-    if (!activeExam) return;
-    let correct = 0;
-    const missedIds: string[] = [];
-    activeExam.questions.forEach((q, idx) => {
-      if (examAnswers[idx] === q.correctIndex) {
-        correct += 1;
-      } else {
-        missedIds.push(q.id);
-      }
-    });
-    const score = Math.round(((correct / activeExam.questions.length) * 10) * 100) / 100;
-    setExamResult({ correct, total: activeExam.questions.length, score });
-    if (currentUser && workspace?.students?.[0]) {
-      const targetStudentId = currentUser.linkedStudentId || workspace.students[0].id;
-      void submitSyncedClassExam({
-        assignmentId: activeAssignmentId || undefined,
-        examId: activeExam.id,
-        studentId: targetStudentId,
-        correctCount: correct,
-        totalQuestions: activeExam.questions.length,
-        missedQuestionIds: missedIds,
-      })
-        .then(() => onRefreshWorkspace?.())
-        .catch(() => {
-          // Keep local exam result visible even if offline
-        });
-    }
-  }
-
-  async function handleSendParentFeedback(e: React.FormEvent) {
-    e.preventDefault();
-    if (!parentFeedbackForm.authorName || !parentFeedbackForm.message) return;
-    try {
-      await apiRequest('/api/v1/tickets', {
-        method: 'POST',
-        body: JSON.stringify({
-          authorName: parentFeedbackForm.authorName,
-          phone: parentFeedbackForm.phone,
-          category: 'FEEDBACK',
-          subject: parentFeedbackForm.subject || 'Góp ý / Trao đổi từ Cổng Phụ huynh',
-          message: parentFeedbackForm.message,
-        }),
-      });
-      setParentFeedbackSent('Đã gửi thông điệp tới Ban Học vụ Trung Tâm Nhân Trí.');
-      setParentFeedbackForm({ authorName: '', phone: '', subject: '', message: '' });
-    } catch {
-      setParentFeedbackSent('Không thể gửi ngay lúc này, vui lòng liên hệ trực tiếp Zalo trung tâm.');
-    }
-  }
 
   const activeModeMeta = MODE_OPTIONS.find((m) => m.id === frontendMode) || MODE_OPTIONS[0];
   const contactLinks = resolveContactLinks(siteConfig);
@@ -1094,94 +835,113 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
         </div>
 
         {guestHubTab === 'ARTICLES' && (
-          <FrontendEditorialFeed
-            articles={editorialArticles}
-            totalArticlesCount={editorialArticlesTotal}
-            dynamicTokens={liveDynamicTokens}
-            onJumpToTarget={(courseId, linkedModule) => {
-              const modLower = String(linkedModule || '').toLowerCase();
-              if (
-                modLower === 'library' ||
-                modLower === 'exams' ||
-                modLower.includes('đề thi') ||
-                modLower.includes('bài soạn') ||
-                modLower.includes('kho đề') ||
-                modLower.includes('r2')
-              ) {
-                document.getElementById('thu-vien-de')?.scrollIntoView({ behavior: 'smooth' });
-                return;
-              }
-              if (
-                modLower.includes('đội ngũ') ||
-                modLower.includes('bộ lọc gv') ||
-                modLower.includes('lớp ngữ văn') ||
-                modLower.includes('lớp anh') ||
-                modLower.includes('lớp toán')
-              ) {
-                document.getElementById('doi-ngu-gv')?.scrollIntoView({ behavior: 'smooth' });
-                return;
-              }
-              if (modLower.includes('cổng phụ huynh')) {
-                onChangeFrontendMode('PARENT');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-                return;
-              }
-              if (modLower.includes('cổng học sinh')) {
-                onChangeFrontendMode('TEACHER_STUDENT');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-                return;
-              }
-              if (
-                courseId &&
-                (stemCoursesList.some((c) => c.id === courseId || c.courseKey === courseId) ||
-                  ['software_coding', 'arduino_robotics', 'video_creator', 'advanced_it'].includes(courseId))
-              ) {
-                const matchedStem = stemCoursesList.find(
-                  (c) => c.id === courseId || c.courseKey === courseId,
+          <Suspense
+            fallback={
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-6 text-xs text-slate-500">
+                Đang tải Cẩm nang &amp; Bản tin Trung Tâm Nhân Trí...
+              </div>
+            }
+          >
+            <FrontendEditorialFeed
+              articles={editorialArticles}
+              totalArticlesCount={editorialArticlesTotal}
+              dynamicTokens={liveDynamicTokens}
+              initialArticleSlug={initialArticleSlug}
+              onJumpToTarget={(courseId, linkedModule) => {
+                const modLower = String(linkedModule || '').toLowerCase();
+                if (
+                  modLower === 'library' ||
+                  modLower === 'exams' ||
+                  modLower.includes('đề thi') ||
+                  modLower.includes('bài soạn') ||
+                  modLower.includes('kho đề') ||
+                  modLower.includes('r2')
+                ) {
+                  document.getElementById('thu-vien-de')?.scrollIntoView({ behavior: 'smooth' });
+                  return;
+                }
+                if (
+                  modLower.includes('đội ngũ') ||
+                  modLower.includes('bộ lọc gv') ||
+                  modLower.includes('lớp ngữ văn') ||
+                  modLower.includes('lớp anh') ||
+                  modLower.includes('lớp toán')
+                ) {
+                  document.getElementById('doi-ngu-gv')?.scrollIntoView({ behavior: 'smooth' });
+                  return;
+                }
+                if (modLower.includes('cổng phụ huynh')) {
+                  onChangeFrontendMode('PARENT');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                  return;
+                }
+                if (modLower.includes('cổng học sinh')) {
+                  onChangeFrontendMode('TEACHER_STUDENT');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                  return;
+                }
+                if (
+                  courseId &&
+                  (stemCoursesList.some((c) => c.id === courseId || c.courseKey === courseId) ||
+                    ['software_coding', 'arduino_robotics', 'video_creator', 'advanced_it'].includes(
+                      courseId,
+                    ))
+                ) {
+                  const matchedStem = stemCoursesList.find(
+                    (c) => c.id === courseId || c.courseKey === courseId,
+                  );
+                  setCalcMode('STEM');
+                  setCalcStemIds([matchedStem?.id || courseId]);
+                  openUnifiedSheet({
+                    source: 'ARTICLE_CTA',
+                    courseId: matchedStem?.id || courseId,
+                    courseTitle: matchedStem?.title || 'Khóa Công nghệ STEM Độc bản',
+                    level: 'CAP_2',
+                    estimatedMonthlyFee: matchedStem?.monthlyPrice || 0,
+                    estimatedTotalFee: matchedStem?.monthlyPrice || 0,
+                  });
+                  return;
+                }
+                let targetLevel: EducationLevel = calcLevel;
+                if (courseId === 'cap1' || courseId === 'primary_skills') {
+                  targetLevel = 'CAP_1';
+                  setCalcLevel('CAP_1');
+                  setCalcMode('CAP_1');
+                } else if (courseId === 'cap2' || courseId === 'thcs_full') {
+                  targetLevel = 'CAP_2';
+                  setCalcLevel('CAP_2');
+                  setCalcMode('CAP_2');
+                } else if (courseId === 'cap3' || courseId === 'thpt_subject') {
+                  targetLevel = 'CAP_3';
+                  setCalcLevel('CAP_3');
+                  setCalcMode('CAP_3');
+                }
+                const matchedCourse = visibleCourses.find(
+                  (c) => c.category !== 'STEM_DOC_BAN' && c.level === targetLevel,
                 );
-                setCalcMode('STEM');
-                setCalcStemIds([matchedStem?.id || courseId]);
                 openUnifiedSheet({
                   source: 'ARTICLE_CTA',
-                  courseId: matchedStem?.id || courseId,
-                  courseTitle: matchedStem?.title || 'Khóa Công nghệ STEM Độc bản',
-                  level: 'CAP_2',
-                  estimatedMonthlyFee: matchedStem?.monthlyPrice || 0,
-                  estimatedTotalFee: matchedStem?.monthlyPrice || 0,
+                  courseId: matchedCourse?.id || courseId,
+                  courseTitle: matchedCourse?.title,
+                  level: targetLevel,
+                  estimatedMonthlyFee: matchedCourse?.monthlyPrice || estimatedFee.monthlyEquivalent,
+                  estimatedTotalFee: matchedCourse?.monthlyPrice || estimatedFee.monthlyEquivalent,
                 });
-                return;
-              }
-              let targetLevel: EducationLevel = calcLevel;
-              if (courseId === 'cap1' || courseId === 'primary_skills') {
-                targetLevel = 'CAP_1';
-                setCalcLevel('CAP_1');
-                setCalcMode('CAP_1');
-              } else if (courseId === 'cap2' || courseId === 'thcs_full') {
-                targetLevel = 'CAP_2';
-                setCalcLevel('CAP_2');
-                setCalcMode('CAP_2');
-              } else if (courseId === 'cap3' || courseId === 'thpt_subject') {
-                targetLevel = 'CAP_3';
-                setCalcLevel('CAP_3');
-                setCalcMode('CAP_3');
-              }
-              const matchedCourse = visibleCourses.find(
-                (c) => c.category !== 'STEM_DOC_BAN' && c.level === targetLevel,
-              );
-              openUnifiedSheet({
-                source: 'ARTICLE_CTA',
-                courseId: matchedCourse?.id || courseId,
-                courseTitle: matchedCourse?.title,
-                level: targetLevel,
-                estimatedMonthlyFee: matchedCourse?.monthlyPrice || estimatedFee.monthlyEquivalent,
-                estimatedTotalFee: matchedCourse?.monthlyPrice || estimatedFee.monthlyEquivalent,
-              });
-            }}
-          />
+              }}
+            />
+          </Suspense>
         )}
 
         {guestHubTab === 'MEDIA' && (
-          <SocialActivityLibrary channels={socialChannels} posts={socialPosts} />
+          <Suspense
+            fallback={
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-6 text-xs text-slate-500">
+                Đang tải Video &amp; Hoạt động Trung tâm...
+              </div>
+            }
+          >
+            <SocialActivityLibrary channels={socialChannels} posts={socialPosts} />
+          </Suspense>
         )}
 
         {guestHubTab === 'COMMUNITY' && frontendMode === 'NEW_CUSTOMER' && (
@@ -1651,1746 +1411,108 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
       )}
 
       {/* ===================================================================== */}
-      {/* MODE 1: GIÁO VIÊN & HỌC SINH (VÀO LỚP — CÓ CỔNG XÁC THỰC)             */}
+      {/* MODE 1: GIÁO VIÊN & HỌC SINH (LAZY-LOADED)                            */}
       {/* ===================================================================== */}
       {frontendMode === 'TEACHER_STUDENT' && (
-        <main>
-          {authPolicy.requireAuthForClassroom && !currentUser ? (
-            <>
-              <ClassroomAuthGate
-                policy={authPolicy}
-                siteConfig={siteConfig}
-                authBusy={authBusy}
-                seasonTheme={seasonTheme}
-                activeSeason={activeSeason}
-                allowVisitorPreview={seasonalConfig.allowVisitorPreview}
-                onPreviewSeason={(s) => setPreviewSeason(s)}
-                zaloUrl={contactLinks.zaloUrl}
-                onStudentLogin={onStudentLogin}
-                onSignInGmail={onSignInGmail}
-                onQuickPreviewRole={onQuickPreviewRole}
-                onOpenQuickLookup={() => setShowQuickLookup(true)}
-              />
-              <ClassroomPortalFeatureShowcase
-                seasonTheme={seasonTheme}
-                stats={{
-                  timetableCount: liveTimetable.length,
-                  teachersCount: bootstrap.stats.teachersCount || bootstrap.teachers.length,
-                  examsCount: liveExams.length,
-                  editorialArticlesTotal,
-                  studentsCount: bootstrap.stats.activeStudents,
-                }}
-                allowDemoPreview={authPolicy.allowDemoPreview}
-                onOpenQuickLookup={() => setShowQuickLookup(true)}
-                onQuickPreviewStudent={
-                  onQuickPreviewRole ? () => onQuickPreviewRole('STUDENT') : undefined
-                }
-                onQuickPreviewTeacher={
-                  onQuickPreviewRole ? () => onQuickPreviewRole('TEACHER') : undefined
-                }
-              />
-              {fanpageFeedSection}
-            </>
-          ) : (
-            <>
-              {currentUser && (
-                <div className="bg-blue-50/70 border-b border-blue-200/80">
-                  <div className="max-w-7xl mx-auto px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex flex-wrap items-center gap-2 text-slate-800">
-                      <ShieldCheck className="w-4 h-4 text-blue-900 shrink-0" />
-                      <span>
-                        Đang vào lớp: <strong>{currentUser.name}</strong> ·{' '}
-                        <span className="font-semibold text-blue-900">
-                          {roleLabel(currentUser.role, lang)}
-                        </span>
-                      </span>
-                      {currentUser.role === 'STUDENT' && workspace?.students?.[0] && (
-                        <span className="font-mono-num text-slate-600">
-                          · {workspace.students[0].code} ({workspace.students[0].centerClass})
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3">
-                      {onOpenNotificationPrefs && (
-                        <button
-                          type="button"
-                          onClick={onOpenNotificationPrefs}
-                          className="inline-flex items-center gap-1 font-semibold text-amber-800 hover:text-amber-950 hover:underline cursor-pointer whitespace-nowrap"
-                        >
-                          <BellRing className="w-3.5 h-3.5" />
-                          <span>Cài đặt nhắc trước 10 phút</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => onLogout()}
-                        className="inline-flex items-center gap-1 font-semibold text-red-700 hover:underline cursor-pointer whitespace-nowrap"
-                      >
-                        <LogOut className="w-3.5 h-3.5" />
-                        <span>Đổi tài khoản / Đăng xuất</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Live Quick Class Entry Banner (Auto-surfaced for logged-in Student / Teacher) */}
-              {currentUser && workspace && (
-                <section className="bg-white border-b border-slate-200">
-                  <div className="max-w-7xl mx-auto px-6 py-5">
-                    <Suspense
-                      fallback={
-                        <div className="p-6 text-center text-xs text-slate-500">
-                          Đang tải phân hệ...
-                        </div>
-                      }
-                    >
-                      <QuickClassBanner
-                        user={currentUser}
-                        timetable={liveTimetable}
-                        students={workspace.students}
-                        checkins={workspace.classCheckins || []}
-                        leadMinutes={
-                          workspace.myNotificationPref?.leadMinutes ??
-                          bootstrap.notificationLeadMinutes ??
-                          10
-                        }
-                        onCheckedIn={() => {
-                          onRefreshWorkspace?.();
-                        }}
-                        onOpenExamForSubject={() => {
-                          document
-                            .getElementById('luyen-de-gdpt')
-                            ?.scrollIntoView({ behavior: 'smooth' });
-                        }}
-                        onJumpToAttendance={onJumpToAttendance}
-                        onOpenNotificationPrefs={onOpenNotificationPrefs}
-                      />
-                    </Suspense>
-                  </div>
-                </section>
-              )}
-
-              {currentUser?.role === 'STUDENT' && workspace && workspace.students?.[0] && (
-                <section className="bg-slate-50 border-b border-slate-200">
-                  <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 space-y-4">
-                    <StudentProgressStreakCard
-                      student={workspace.students[0]}
-                      attendance={workspace.attendance || []}
-                      scores={workspace.scores || []}
-                      viewerMode="STUDENT"
-                    />
-                    <StudentDailyChecklistCard
-                      student={workspace.students[0]}
-                      checklists={workspace.studyChecklists || []}
-                      attendance={workspace.attendance || []}
-                      pedagogicalNotes={workspace.pedagogicalNotes || []}
-                      lessonPreps={liveLessonPreps}
-                      exams={liveExams}
-                      onStartExam={(exam) => {
-                        setActiveAssignmentId(null);
-                        setActiveExam(exam);
-                        setExamAnswers({});
-                        setExamResult(null);
-                        document
-                          .getElementById('luyen-de-gdpt')
-                          ?.scrollIntoView({ behavior: 'smooth' });
-                      }}
-                      onRefresh={onRefreshWorkspace}
-                    />
-                    <StudentDigitalPortfolioCard
-                      student={workspace.students[0]}
-                      attendance={workspace.attendance || []}
-                      pedagogicalNotes={workspace.pedagogicalNotes || []}
-                    />
-                    <Suspense
-                      fallback={
-                        <div className="p-6 text-center text-xs text-slate-500">
-                          Đang tải phân hệ...
-                        </div>
-                      }
-                    >
-                      <SchoolGradebookAppView
-                        student={workspace.students[0]}
-                        schoolScores={workspace.schoolScores || []}
-                        centerPracticeScores={workspace.centerPracticeScores || []}
-                        legacyScores={workspace.scores || []}
-                        auditLogs={workspace.schoolScoreAuditLogs || []}
-                        interventionAlerts={workspace.interventionAlerts || []}
-                        pendingUploads={workspace.pendingGradebookUploads || []}
-                        exams={liveExams}
-                        teacherResources={workspace.teacherResources || []}
-                        viewerRole="STUDENT"
-                        onRefresh={onRefreshWorkspace}
-                        onStartExam={(exam) => {
-                          setActiveAssignmentId(null);
-                          setActiveExam(exam);
-                          setExamAnswers({});
-                          setExamResult(null);
-                          document
-                            .getElementById('luyen-de-gdpt')
-                            ?.scrollIntoView({ behavior: 'smooth' });
-                        }}
-                      />
-                    </Suspense>
-                    <StudentAssignedExamsAndSyncCard
-                      student={workspace.students[0]}
-                      assignments={workspace.classExamAssignments || []}
-                      exams={liveExams}
-                      onStartExam={(exam, asgId) => {
-                        setActiveAssignmentId(asgId);
-                        setActiveExam(exam);
-                        setExamAnswers({});
-                        setExamResult(null);
-                        document
-                          .getElementById('luyen-de-gdpt')
-                          ?.scrollIntoView({ behavior: 'smooth' });
-                      }}
-                      onOpenCameraIntake={() => {
-                        setCameraIntakeMode('SCORE_PAPER');
-                        setCameraIntakeOpen(true);
-                      }}
-                    />
-                    <Suspense
-                      fallback={
-                        <div className="p-4 text-xs text-slate-500 bg-white border border-slate-200 rounded-xl">
-                          Đang tải Thời khóa biểu cá nhân &amp; TKB Chính khóa trường...
-                        </div>
-                      }
-                    >
-                      <UnifiedStudentScheduleHub
-                        student={workspace.students[0]}
-                        allTimetableSlots={liveTimetable}
-                        specialBlocks={
-                          workspace.timetableSpecialBlocks || bootstrap.timetableSpecialBlocks || []
-                        }
-                        schoolSchedules={workspace.schoolSchedules || []}
-                        scores={workspace.scores || []}
-                        siteConfig={siteConfig}
-                        viewerRole="STUDENT"
-                        canEditProfile
-                        canEditSchoolTimetable
-                        onProfileOrScheduleSaved={onRefreshWorkspace}
-                      />
-                    </Suspense>
-                    <Suspense
-                      fallback={
-                        <div className="p-6 text-center text-xs text-slate-500">
-                          Đang tải phân hệ...
-                        </div>
-                      }
-                    >
-                      <LiveSyncTimetableHub
-                        currentUser={currentUser}
-                        timetableChanges={workspace.timetableChanges || []}
-                        timetableChangeAcks={workspace.timetableChangeAcks || []}
-                        schoolSchedules={workspace.schoolSchedules || []}
-                        onRefresh={onRefreshWorkspace}
-                        onOpenCameraForTimetable={() => {
-                          setCameraIntakeMode('SCHOOL_TIMETABLE');
-                          setCameraIntakeOpen(true);
-                        }}
-                      />
-                    </Suspense>
-                  </div>
-                </section>
-              )}
-
-              {currentUser?.role === 'TEACHER' && (
-                <section className="bg-blue-950 text-white border-b border-blue-900">
-                  <div className="max-w-7xl mx-auto px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-amber-300 uppercase tracking-wider">
-                        Không gian nhanh của Giáo viên · {currentUser.name}
-                      </p>
-                      <p className="text-xs text-blue-100 mt-0.5">
-                        Chụp ảnh đề giấy giao lớp, cập nhật điểm kèm ảnh bài thi, tải bảng Excel hoặc gửi tài liệu Google Drive.
-                      </p>
-                      {teacherDriveFeedback && (
-                        <p className="text-xs text-emerald-300 font-semibold mt-1">{teacherDriveFeedback}</p>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <a
-                        href="/#exam-studio?draftId=tks-active-draft"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#C8102E] hover:bg-[#A30D25] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm whitespace-nowrap transition-colors"
-                      >
-                        <BookOpen className="w-3.5 h-3.5" />
-                        <span>Soạn Đề Thi &amp; Tài Liệu (Chuẩn Bộ GD&amp;ĐT)</span>
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCameraIntakeMode('EXAM_DIGITIZE');
-                          setCameraIntakeOpen(true);
-                        }}
-                        className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                      >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>Chụp ảnh &amp; Nhập liệu (Đề / Điểm / TKB)</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={teacherDriveSaving}
-                        onClick={() => {
-                          setTeacherDriveFeedback('');
-                          setTeacherDrivePickerOpen(true);
-                        }}
-                        className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>{teacherDriveSaving ? 'Đang gửi...' : 'Gửi tài liệu từ Google Drive'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenCms('teacher-portal')}
-                        className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <LayoutDashboard className="w-3.5 h-3.5" />
-                        <span>Mở Hồ sơ, Lịch rảnh &amp; TKB</span>
-                      </button>
-                    </div>
-                  </div>
-                </section>
-              )}
-
-              {/* Phase 3: Mobile-First Teacher 1-Touch Group Review & Today Evening Makeup List */}
-              {workspace &&
-                currentUser &&
-                ['TEACHER', 'MANAGER', 'ADMIN', 'SUPER_ADMIN'].includes(currentUser.role) && (
-                  <section className="bg-slate-50 border-b border-slate-200">
-                    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5">
-                      <TeacherQuickGroupReviewPanel
-                        students={workspace.students || []}
-                        makeupRequests={workspace.makeupRequests || []}
-                        onRefresh={onRefreshWorkspace}
-                      />
-                    </div>
-                  </section>
-                )}
-
-              {/* Stylized 4-Season Academic Hero */}
-              <section
-                className={`${seasonTheme.surfaceTintClass} border-b ${seasonTheme.cardBorderClass} relative overflow-hidden`}
-              >
-                <PortalSeasonalBackdropMotif theme={seasonTheme} />
-                <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-10 sm:pt-7 sm:pb-12 relative z-10 space-y-5">
-                  <PortalSeasonalTopBar
-                    seasonTheme={seasonTheme}
-                    activeSeason={activeSeason}
-                    allowVisitorPreview={seasonalConfig.allowVisitorPreview}
-                    onPreviewSeason={(s) => setPreviewSeason(s)}
-                    shareTitle={`${siteConfig.centerName} — Cổng Vào Lớp`}
-                    shareText={siteConfig.heroSubtitleTeacherStudent}
-                    zaloUrl={contactLinks.zaloUrl}
-                  />
-
-                  <div
-                    className={`rounded-2xl overflow-hidden border ${seasonTheme.heroFrameBorderClass} bg-white shadow-xl shadow-slate-900/10`}
-                  >
-                    <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
-                      <div className="lg:col-span-7 p-6 sm:p-8 lg:p-10 flex flex-col justify-between space-y-6">
-                        <div className="space-y-3.5">
-                          <p
-                            className="text-xs font-extrabold tracking-wide uppercase flex flex-wrap items-center gap-2"
-                            style={{ color: seasonTheme.accentPrimaryHex }}
-                          >
-                            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                            <span>Cổng Vào Lớp · Giáo viên &amp; Học sinh</span>
-                            <span aria-hidden="true" className="text-slate-300">·</span>
-                            <InlineEditable
-                              value={siteConfig.slogan}
-                              editMode={isEditingActive}
-                              onSave={(val) => onQuickSaveConfig({ slogan: val })}
-                              className="text-slate-500 font-semibold normal-case tracking-normal"
-                            />
-                          </p>
-                          <InlineEditable
-                            as="h1"
-                            value={siteConfig.heroTitleTeacherStudent}
-                            editMode={isEditingActive}
-                            onSave={(val) => onQuickSaveConfig({ heroTitleTeacherStudent: val })}
-                            className="text-2xl sm:text-3xl lg:text-[36px] font-extrabold tracking-tight text-slate-950 leading-[1.16]"
-                          />
-                          <InlineEditable
-                            as="p"
-                            multiline
-                            value={siteConfig.heroSubtitleTeacherStudent}
-                            editMode={isEditingActive}
-                            onSave={(val) => onQuickSaveConfig({ heroSubtitleTeacherStudent: val })}
-                            className="text-sm sm:text-[15px] text-slate-600 leading-relaxed max-w-2xl"
-                          />
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                          <a
-                            href="#tkb-tuan"
-                            className={`inline-flex items-center gap-2 px-4 sm:px-5 min-h-[44px] text-xs sm:text-sm font-bold rounded-xl shadow-md transition-all whitespace-nowrap ${seasonTheme.buttonPrimaryClass}`}
-                          >
-                            <Calendar className="w-4 h-4 shrink-0" />
-                            <span>Xem Thời khóa biểu Tuần</span>
-                          </a>
-                          <a
-                            href="#luyen-de-gdpt"
-                            className={`inline-flex items-center gap-2 px-4 min-h-[44px] text-xs sm:text-sm font-bold rounded-xl transition-colors whitespace-nowrap ${seasonTheme.buttonSecondaryClass}`}
-                          >
-                            <BookOpen className="w-4 h-4 shrink-0" />
-                            <span>Luyện đề GDPT 2018</span>
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (currentUser) {
-                                onOpenCms('scores');
-                              } else {
-                                onSignInGmail('AUTO').catch(() => {});
-                              }
-                            }}
-                            className="inline-flex items-center gap-2 px-4 min-h-[44px] text-xs sm:text-sm font-bold text-amber-950 bg-amber-100/90 hover:bg-amber-200/80 border border-amber-300 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
-                          >
-                            <Sparkles className="w-4 h-4 text-amber-700 shrink-0" />
-                            <span>Chụp bài kiểm tra</span>
-                          </button>
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-4 pt-5 border-t border-slate-100 text-xs">
-                          <div>
-                            <p
-                              className="font-mono-num text-lg sm:text-xl font-extrabold"
-                              style={{ color: seasonTheme.accentPrimaryHex }}
-                            >
-                              {liveTimetable.length} ca học
-                            </p>
-                            <p className="text-slate-500 mt-0.5">Sáng · Chiều · Tối đồng bộ</p>
-                          </div>
-                          <div>
-                            <p
-                              className="font-mono-num text-lg sm:text-xl font-extrabold"
-                              style={{ color: seasonTheme.accentPrimaryHex }}
-                            >
-                              {bootstrap.teachers.length} giáo viên
-                            </p>
-                            <p className="text-slate-500 mt-0.5">Đứng lớp &amp; Trả bài trực tiếp</p>
-                          </div>
-                          <div>
-                            <p className="font-mono-num text-lg sm:text-xl font-extrabold text-amber-700">
-                              {liveExams.length} bộ đề
-                            </p>
-                            <p className="text-slate-500 mt-0.5">Chuẩn quốc gia GDPT 2018</p>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="lg:col-span-5">
-                        <PortalVisualPhotoStage
-                          seasonTheme={seasonTheme}
-                          minHeightClass="min-h-[250px] sm:min-h-[300px] lg:min-h-full"
-                          slides={[
-                            {
-                              id: 'ts-hero-1',
-                              eyebrow: siteConfig.centerName,
-                              title: 'Lớp học năng động · Kèm sát từng học sinh',
-                              caption: siteConfig.heroCaption || siteConfig.philosophy,
-                              imageUrl:
-                                normalizeAssetUrl(siteConfig.heroImageUrl) ||
-                                '/assets/activities/classroom_review.jpg',
-                            },
-                            {
-                              id: 'ts-hero-2',
-                              eyebrow: 'Ôn luyện chuẩn GDPT 2018',
-                              title: 'Làm đề trực tuyến — Xem lời giải tức thì',
-                              caption: isPrimaryLevelPublished
-                                ? 'Kho đề bám sát chương trình Tiểu học – THCS – Tuyển sinh 10 An Giang.'
-                                : 'Kho đề bám sát chương trình THCS – THPT & Tuyển sinh 10 An Giang.',
-                              imageUrl: '/assets/activities/exam_prep.jpg',
-                            },
-                            {
-                              id: 'ts-hero-3',
-                              eyebrow: 'Tổ Giáo viên Trả kiểm bài Nhân Trí',
-                              title: 'Vững bài cũ, sẵn sàng bài mới mỗi buổi học',
-                              caption:
-                                'Tự động bố trí ca tối 17h30–19h00 khi trùng giờ Thể dục tại trường.',
-                              imageUrl: '/assets/activities/math_geometry.jpg',
-                            },
-                          ]}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-          {/* Live Dynamic Weekly Timetable Viewer */}
-          <section id="tkb-tuan" className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-14 space-y-6">
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-              <div>
-                <p
-                  className="text-xs font-extrabold uppercase tracking-wide"
-                  style={{ color: seasonTheme.accentPrimaryHex }}
-                >
-                  Đồng bộ lịch giáo viên &amp; lịch học sinh
-                </p>
-                <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 mt-0.5">
-                  Thời khóa biểu động tuần hiện tại
-                </h2>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={filterClass}
-                  onChange={(e) => setFilterClass(e.target.value)}
-                  className="min-h-[40px] px-3 text-xs font-semibold bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-blue-900"
-                >
-                  <option value="ALL">Tất cả khối lớp ({classOptions.length})</option>
-                  {classOptions.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-
-                <div className="inline-flex border border-slate-200 rounded-xl overflow-hidden text-xs font-bold bg-white shadow-xs">
-                  {[
-                    { id: 'ALL', label: 'Cả ngày' },
-                    { id: 'SANG', label: 'Sáng' },
-                    { id: 'CHIEU', label: 'Chiều' },
-                    { id: 'TOI', label: 'Tối / Bù TD' },
-                  ].map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setFilterPeriod(p.id as 'ALL' | 'SANG' | 'CHIEU' | 'TOI')}
-                      className={`px-3 min-h-[40px] cursor-pointer transition-colors whitespace-nowrap ${
-                        filterPeriod === p.id
-                          ? 'text-white'
-                          : 'bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                      style={
-                        filterPeriod === p.id
-                          ? { backgroundColor: seasonTheme.accentPrimaryHex }
-                          : undefined
-                      }
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="inline-flex border border-slate-200 rounded-xl overflow-hidden text-xs font-bold bg-white shadow-xs">
-                  <button
-                    type="button"
-                    onClick={() => setShowTodayOnly(true)}
-                    className={`px-3 min-h-[40px] cursor-pointer transition-colors whitespace-nowrap ${
-                      showTodayOnly
-                        ? 'text-white'
-                        : 'bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                    style={
-                      showTodayOnly
-                        ? { backgroundColor: seasonTheme.accentPrimaryHex }
-                        : undefined
-                    }
-                  >
-                    Hôm nay ({DAY_LABELS[todayDay]})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowTodayOnly(false)}
-                    className={`px-3 min-h-[40px] cursor-pointer transition-colors whitespace-nowrap ${
-                      !showTodayOnly
-                        ? 'text-white'
-                        : 'bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                    style={
-                      !showTodayOnly
-                        ? { backgroundColor: seasonTheme.accentPrimaryHex }
-                        : undefined
-                    }
-                  >
-                    Cả tuần
-                  </button>
-                </div>
-
-                {currentUser && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenCms('timetable')}
-                    className="h-9 px-3 text-xs font-semibold text-blue-900 bg-blue-50 hover:bg-blue-100 rounded-lg cursor-pointer"
-                  >
-                    Xếp lịch / Dạy thay
-                  </button>
-                )}
-              </div>
+        <Suspense
+          fallback={
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 py-16 text-center text-sm text-slate-500">
+              Đang mở Cổng Vào Lớp Giáo viên &amp; Học sinh...
             </div>
-
-            <div className={`grid gap-4 ${showTodayOnly ? 'md:grid-cols-1 max-w-2xl' : 'md:grid-cols-2 lg:grid-cols-3'}`}>
-              {(showTodayOnly ? [todayDay] : DAYS).map((day) => {
-                const daySlots = filteredTimetable.filter((s) => s.day === day);
-                const isToday = day === todayDay;
-                return (
-                  <div
-                    key={day}
-                    className={`bg-white rounded-2xl overflow-hidden flex flex-col border transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${
-                      isToday
-                        ? `${seasonTheme.accentBorderClass} ring-1 ring-slate-900/5 shadow-sm`
-                        : 'border-slate-200/90'
-                    }`}
-                  >
-                    <div
-                      className={`px-4 py-3 border-b flex items-center justify-between ${
-                        isToday
-                          ? `${seasonTheme.accentSoftBgClass} ${seasonTheme.accentBorderClass}`
-                          : 'bg-slate-50/80 border-slate-200'
-                      }`}
-                    >
-                      <span className="text-xs font-extrabold text-slate-950 flex items-center gap-2">
-                        <span>{DAY_LABELS[day]}</span>
-                        {isToday && (
-                          <span
-                            className="text-[11px] font-bold"
-                            style={{ color: seasonTheme.accentPrimaryHex }}
-                          >
-                            · Hôm nay
-                          </span>
-                        )}
-                      </span>
-                      <span className="font-mono-num text-[11px] font-semibold text-slate-500">
-                        {daySlots.length} ca
-                      </span>
-                    </div>
-                    <div className="divide-y divide-slate-100 flex-1">
-                      {daySlots.length === 0 ? (
-                        <p className="p-4 text-xs text-slate-400">Không có lịch theo bộ lọc hiện tại.</p>
-                      ) : (
-                        daySlots.map((slot) => (
-                          <div key={slot.id} className="p-3.5 space-y-1 hover:bg-slate-50/70 transition-colors">
-                            <div className="flex items-center justify-between gap-2 text-[11px]">
-                              <span
-                                className="font-mono-num font-bold"
-                                style={{ color: seasonTheme.accentPrimaryHex }}
-                              >
-                                {slot.timeRange}
-                              </span>
-                              <span className="font-bold text-slate-700">{slot.centerClass}</span>
-                            </div>
-                            <p className="text-sm font-extrabold text-slate-950">{slot.subject}</p>
-                            <p className="text-xs text-slate-600">
-                              {slot.teacherName} · {slot.room}
-                              {slot.slotType === 'BU_THE_DUC' && (
-                                <span className="text-red-700 font-semibold"> · Học bù Thể dục</span>
-                              )}
-                            </p>
-                            {slot.note && (
-                              <p className="text-[11px] text-slate-500 italic">{slot.note}</p>
-                            )}
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Interactive National GDPT 2018 Exam Practice */}
-          {siteConfig.enableOnlineExams && (
-            <section
-              id="luyen-de-gdpt"
-              className={`${seasonTheme.surfaceTintClass} border-y ${seasonTheme.cardBorderClass} py-12 sm:py-16`}
-            >
-              <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6">
-                <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-                  <div>
-                    <p
-                      className="text-xs font-extrabold uppercase tracking-wide"
-                      style={{ color: seasonTheme.accentPrimaryHex }}
-                    >
-                      Thực hành trực tiếp &amp; Chấm điểm tức thì
-                    </p>
-                    <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 mt-0.5">
-                      Thư viện Đề chuẩn Quốc gia (GDPT 2018)
-                    </h2>
-                  </div>
-                  <p className="text-xs sm:text-sm text-slate-600 max-w-md">
-                    Học sinh có thể làm bài ngay tại đây; đăng nhập Gmail để tự động lưu điểm vào Học bạ Online.
-                  </p>
-                </div>
-
-                {activeExam ? (
-                  <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
-                    <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-200">
-                      <div>
-                        <p className="text-xs text-blue-900 font-semibold">
-                          Khối {activeExam.grade} · {activeExam.subject} · {activeExam.durationMinutes} phút
-                        </p>
-                        <h3 className="text-lg font-bold text-slate-950 mt-0.5">{activeExam.title}</h3>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const { buildExamDocumentHtml } = await import(
-                              '../lib/brandedDocumentExporter'
-                            );
-                            const ansByQ: Record<string, number> = {};
-                            activeExam.questions.forEach((q, idx) => {
-                              if (examAnswers[idx] !== undefined) ansByQ[q.id] = examAnswers[idx];
-                            });
-                            setFrontendPrintDoc({
-                              title: `${activeExam.title}${examResult ? ' (Kèm Đáp án)' : ''}`,
-                              fileName: `DeThi_NhanTri_Lop${activeExam.grade}_${activeExam.id.slice(0, 6)}.html`,
-                              html: buildExamDocumentHtml({
-                                exam: activeExam,
-                                includeAnswerKey: Boolean(examResult),
-                                studentName: currentUser?.name,
-                                studentAnswers: ansByQ,
-                                scoreOutOf10: examResult?.score,
-                                siteConfig,
-                              }),
-                            });
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer whitespace-nowrap"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                          <span>{examResult ? 'In đề + Đáp án (Logo)' : 'In / Tải đề (Logo)'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveExam(null);
-                            setExamResult(null);
-                            setExamAnswers({});
-                          }}
-                          className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
-                        >
-                          Quay lại danh sách đề
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="space-y-5">
-                      {activeExam.questions.map((q, idx) => (
-                        <div key={q.id} className="space-y-2.5">
-                          <p className="text-sm font-semibold text-slate-950">
-                            Câu {idx + 1}. {q.prompt}
-                          </p>
-                          <div className="grid sm:grid-cols-2 gap-2">
-                            {q.options.map((opt, optIdx) => {
-                              const picked = examAnswers[idx] === optIdx;
-                              const showGrading = examResult !== null;
-                              const isRight = optIdx === q.correctIndex;
-                              let cls = 'border-slate-200 hover:border-blue-400 bg-white text-slate-800';
-                              if (showGrading && isRight) {
-                                cls = 'border-emerald-600 bg-emerald-50 text-emerald-950 font-semibold';
-                              } else if (showGrading && picked && !isRight) {
-                                cls = 'border-red-500 bg-red-50 text-red-900';
-                              } else if (picked) {
-                                cls = 'border-blue-900 bg-blue-50 text-blue-950 font-semibold';
-                              }
-                              return (
-                                <button
-                                  key={optIdx}
-                                  type="button"
-                                  disabled={showGrading}
-                                  onClick={() => setExamAnswers((prev) => ({ ...prev, [idx]: optIdx }))}
-                                  className={`text-left px-3.5 py-2.5 text-xs border rounded-lg transition-colors cursor-pointer ${cls}`}
-                                >
-                                  <span className="font-mono-num font-bold mr-2">
-                                    {String.fromCharCode(65 + optIdx)}.
-                                  </span>
-                                  {opt}
-                                </button>
-                              );
-                            })}
-                          </div>
-                          {examResult && (
-                            <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-                              Giải thích: {q.explanation}
-                            </p>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-4">
-                      {examResult ? (
-                        <div className="text-sm">
-                          <span className="text-slate-600">Kết quả: </span>
-                          <span className="font-mono-num font-bold text-blue-950 text-base">
-                            {examResult.score}/10
-                          </span>
-                          <span className="text-slate-500 ml-2">
-                            (Đúng {examResult.correct}/{examResult.total} câu)
-                          </span>
-                        </div>
-                      ) : (
-                        <p className="text-xs text-slate-500">
-                          Đã chọn {Object.keys(examAnswers).length}/{activeExam.questions.length} câu hỏi.
-                        </p>
-                      )}
-                      {!examResult && (
-                        <button
-                          type="button"
-                          onClick={handleSubmitQuickExam}
-                          className="px-5 py-2.5 text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer"
-                        >
-                          Nộp bài &amp; Xem đáp án
-                        </button>
-                      )}
-                    </div>
-                    {examResult && (
-                      <MicroRemediationChallenge exam={activeExam} answers={examAnswers} />
-                    )}
-                    <Suspense
-                      fallback={
-                        <div className="p-4 text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl">
-                          Đang tải bảng nháp toán học &amp; máy tính thông minh...
-                        </div>
-                      }
-                    >
-                      <ExamSmartWorkbench examTitle={activeExam.title} />
-                    </Suspense>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                    {liveExams.map((ex) => (
-                      <article
-                        key={ex.id}
-                        className="group bg-white border border-slate-200/90 rounded-2xl overflow-hidden flex flex-col sm:flex-row items-stretch shadow-xs hover:shadow-lg hover:-translate-y-0.5 transition-all duration-200"
-                      >
-                        <div className="sm:w-36 md:w-40 aspect-[16/9] sm:aspect-auto bg-slate-100 shrink-0 overflow-hidden">
-                          <img
-                            src={resolveExamSubjectCoverImage(ex.subject)}
-                            alt={`Đề luyện tập môn ${ex.subject} khối ${ex.grade}`}
-                            loading="lazy"
-                            referrerPolicy="no-referrer"
-                            onError={(e) => {
-                              e.currentTarget.src = '/assets/activities/exam_prep.jpg';
-                            }}
-                            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                          />
-                        </div>
-                        <div className="p-4 sm:p-5 flex-1 min-w-0 flex flex-col justify-between gap-3">
-                          <div className="space-y-1">
-                            <p
-                              className="text-xs font-bold font-mono-num"
-                              style={{ color: seasonTheme.accentPrimaryHex }}
-                            >
-                              Khối {ex.grade} · {ex.subject} · {ex.durationMinutes} phút · {ex.questions.length} câu
-                            </p>
-                            <h3 className="text-sm sm:text-base font-extrabold text-slate-950 leading-snug">
-                              {ex.title}
-                            </h3>
-                            <p className="text-xs text-slate-600 line-clamp-2">{ex.curriculumStandard}</p>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2 pt-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveExam(ex);
-                                setExamAnswers({});
-                                setExamResult(null);
-                              }}
-                              className={`min-h-[38px] px-4 py-1.5 text-xs font-bold rounded-xl transition-all whitespace-nowrap cursor-pointer ${seasonTheme.buttonPrimaryClass}`}
-                            >
-                              Làm bài ngay
-                            </button>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const { buildExamDocumentHtml } = await import(
-                                  '../lib/brandedDocumentExporter'
-                                );
-                                setFrontendPrintDoc({
-                                  title: ex.title,
-                                  fileName: `DeThi_NhanTri_Lop${ex.grade}_${ex.id.slice(0, 6)}.html`,
-                                  html: buildExamDocumentHtml({
-                                    exam: ex,
-                                    includeAnswerKey: false,
-                                    studentName: currentUser?.name,
-                                    siteConfig,
-                                  }),
-                                });
-                              }}
-                              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
-                              title="In hoặc tải đề thi có gắn Logo & Watermark Nhân Trí"
-                            >
-                              <Printer className="w-3.5 h-3.5" />
-                              <span>In đề</span>
-                            </button>
-                          </div>
-                        </div>
-                      </article>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </section>
-          )}
-
-              {fanpageFeedSection}
-            </>
-          )}
-        </main>
+          }
+        >
+          <ClassroomPortalView
+            bootstrap={bootstrap}
+            workspace={workspace}
+            siteConfig={siteConfig}
+            authPolicy={authPolicy}
+            currentUser={currentUser}
+            lang={lang}
+            isEditingActive={isEditingActive}
+            authBusy={authBusy}
+            seasonTheme={seasonTheme}
+            activeSeason={activeSeason}
+            seasonalConfig={seasonalConfig}
+            onPreviewSeason={(s) => setPreviewSeason(s)}
+            zaloUrl={contactLinks.zaloUrl}
+            liveTimetable={liveTimetable}
+            liveExams={liveExams}
+            liveLessonPreps={liveLessonPreps}
+            editorialArticlesTotal={editorialArticlesTotal}
+            isPrimaryLevelPublished={isPrimaryLevelPublished}
+            activeExam={activeExam}
+            onChangeActiveExam={setActiveExam}
+            teacherDriveFeedback={teacherDriveFeedback}
+            teacherDriveSaving={teacherDriveSaving}
+            onOpenTeacherDrivePicker={() => {
+              setTeacherDriveFeedback('');
+              setTeacherDrivePickerOpen(true);
+            }}
+            onOpenCameraIntake={(mode) => {
+              setCameraIntakeMode(mode);
+              setCameraIntakeOpen(true);
+            }}
+            onOpenQuickLookup={() => setShowQuickLookup(true)}
+            onOpenPrintDoc={setFrontendPrintDoc}
+            onQuickSaveConfig={onQuickSaveConfig}
+            onRefreshWorkspace={onRefreshWorkspace}
+            onStudentLogin={onStudentLogin}
+            onSignInGmail={onSignInGmail}
+            onQuickPreviewRole={onQuickPreviewRole}
+            onLogout={onLogout}
+            onOpenCms={onOpenCms}
+            onOpenNotificationPrefs={onOpenNotificationPrefs}
+            onJumpToAttendance={onJumpToAttendance}
+            fanpageFeedSection={fanpageFeedSection}
+          />
+        </Suspense>
       )}
 
       {/* ===================================================================== */}
-      {/* MODE 2: PHỤ HUYNH (PARENT PORTAL — XÁC THỰC SĐT + PIN HOẶC GMAIL)     */}
+      {/* MODE 2: PHỤ HUYNH (LAZY-LOADED)                                       */}
       {/* ===================================================================== */}
       {frontendMode === 'PARENT' && (
-        <main>
-          <section
-            className={`${seasonTheme.surfaceTintClass} border-b ${seasonTheme.cardBorderClass} relative overflow-hidden`}
-          >
-            <PortalSeasonalBackdropMotif theme={seasonTheme} />
-
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-10 sm:pt-7 sm:pb-12 relative z-10 space-y-6">
-              <PortalSeasonalTopBar
-                seasonTheme={seasonTheme}
-                activeSeason={activeSeason}
-                allowVisitorPreview={seasonalConfig.allowVisitorPreview}
-                onPreviewSeason={(s) => setPreviewSeason(s)}
-                shareTitle={`${siteConfig.centerName} — Cổng Phụ huynh`}
-                shareText={siteConfig.heroSubtitleParent}
-                zaloUrl={contactLinks.zaloUrl}
-              />
-
-              {/* Editorial Parent Portal Masthead */}
-              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-                <div className="max-w-3xl space-y-2">
-                  <p
-                    className="text-xs font-extrabold uppercase tracking-wide flex items-center gap-1.5"
-                    style={{ color: seasonTheme.accentPrimaryHex }}
-                  >
-                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                    <span>Cổng Phụ huynh · Học bạ Online &amp; Thanh toán học phí VietQR</span>
-                  </p>
-                  <InlineEditable
-                    as="h1"
-                    value={siteConfig.heroTitleParent}
-                    editMode={isEditingActive}
-                    onSave={(val) => onQuickSaveConfig({ heroTitleParent: val })}
-                    className="text-2xl sm:text-3xl lg:text-[38px] font-extrabold tracking-tight text-slate-950 leading-[1.15]"
-                  />
-                  <InlineEditable
-                    as="p"
-                    multiline
-                    value={siteConfig.heroSubtitleParent}
-                    editMode={isEditingActive}
-                    onSave={(val) => onQuickSaveConfig({ heroSubtitleParent: val })}
-                    className="text-sm sm:text-[15px] text-slate-600 leading-relaxed"
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-semibold text-slate-600 shrink-0">
-                  <span>Học bạ GDPT 2018</span>
-                  <span aria-hidden="true" className="text-slate-300">·</span>
-                  <span>Lịch học đồng bộ</span>
-                  <span aria-hidden="true" className="text-slate-300">·</span>
-                  <span>VietQR minh bạch</span>
-                </div>
-              </div>
-
-              {!workspace || !currentUser || currentUser.role === 'STUDENT' ? (
-                <ParentAuthGate
-                  policy={authPolicy}
-                  siteConfig={siteConfig}
-                  authBusy={authBusy}
-                  seasonTheme={seasonTheme}
-                  onParentPhoneLogin={onParentPhoneLogin}
-                  onSignInGmail={onSignInGmail}
-                  onOpenRoleModal={onOpenRoleModal}
-                  onQuickPreviewRole={onQuickPreviewRole}
-                />
-              ) : (
-                <div className="space-y-6">
-                  {/* Signed-in Parent Session Strip */}
-                  <div className="bg-blue-50/70 border border-blue-200/80 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex flex-wrap items-center gap-2 text-slate-800">
-                      <ShieldCheck className="w-4 h-4 text-blue-900 shrink-0" />
-                      <span>
-                        Phiên Cổng Phụ huynh: <strong>{currentUser.name}</strong> ·{' '}
-                        <span className="font-semibold text-blue-900">
-                          {roleLabel(currentUser.role, lang)}
-                        </span>
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3">
-                      {onOpenNotificationPrefs && (
-                        <button
-                          type="button"
-                          onClick={onOpenNotificationPrefs}
-                          className="inline-flex items-center gap-1 font-semibold text-amber-800 hover:text-amber-950 hover:underline cursor-pointer whitespace-nowrap"
-                        >
-                          <BellRing className="w-3.5 h-3.5" />
-                          <span>Cài đặt nhắc lịch 10 phút</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => onLogout()}
-                        className="inline-flex items-center gap-1 font-semibold text-red-700 hover:underline cursor-pointer whitespace-nowrap"
-                      >
-                        <LogOut className="w-3.5 h-3.5" />
-                        <span>Đăng xuất</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <ModuleQuickGuideBar
-                    guideId="parent-portal-flow"
-                    title="Theo dõi việc học của con trong 3 bước"
-                    accent="emerald"
-                    steps={[
-                      {
-                        step: '01',
-                        label: 'Chọn tên con (nếu gia đình có nhiều bé)',
-                        hint: 'Chuyển nhanh giữa các con ngay thanh chọn bên dưới, dữ liệu tự cập nhật riêng từng bé.',
-                      },
-                      {
-                        step: '02',
-                        label: 'Xem TKB Nhân Trí & TKB Chính khóa trường',
-                        hint: 'Đối chiếu lịch học thêm với lịch ở trường, kiểm tra cảnh báo trùng giờ và tải/in lịch.',
-                      },
-                      {
-                        step: '03',
-                        label: 'Xem điểm, ảnh bài thi & học phí VietQR',
-                        hint: 'Kiểm tra điểm từng môn, lời nhận xét của thầy cô và quét mã học phí minh bạch.',
-                      },
-                    ]}
-                  />
-
-                  {/* Strictly Private Linked-Child Action Bar (Never displays general center student list) */}
-                  <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-2.5 flex-1">
-                        {parentStudents.length === 1 && focusedStudent ? (
-                          <div className="inline-flex items-center gap-2 px-3 min-h-[38px] bg-slate-50 border border-slate-200 rounded-lg text-xs">
-                            <GraduationCap className="w-4 h-4 text-blue-900 shrink-0" />
-                            <span className="font-bold text-slate-950">{focusedStudent.fullName}</span>
-                            <span className="text-slate-500 font-mono-num">
-                              · {focusedStudent.centerClass}
-                            </span>
-                          </div>
-                        ) : parentStudents.length > 1 ? (
-                          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
-                            <span>Hồ sơ con trong gia đình:</span>
-                            <select
-                              value={focusedStudent?.id || ''}
-                              onChange={(e) => setSelectedChildId(e.target.value)}
-                              className="min-h-[38px] px-3 text-xs font-bold text-slate-950 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
-                            >
-                              {parentStudents.map((st) => (
-                                <option key={st.id} value={st.id}>
-                                  {st.fullName} · {st.centerClass}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        ) : null}
-
-                        {onLinkStudent && (
-                          <form onSubmit={handleParentLinkSubmit} className="flex flex-wrap items-center gap-1.5">
-                            <div className="relative">
-                              <Link2 className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                              <input
-                                type="text"
-                                value={linkCodeInput}
-                                onChange={(e) => setLinkCodeInput(e.target.value.toUpperCase())}
-                                placeholder="Mã PH (VD: PH-NT7A1)"
-                                maxLength={16}
-                                className="min-h-[38px] pl-8 pr-2.5 w-40 text-xs font-mono-num uppercase border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
-                              />
-                            </div>
-                            <input
-                              type="password"
-                              value={linkSecretInput}
-                              onChange={(e) => setLinkSecretInput(e.target.value)}
-                              placeholder="PIN / 4 số cuối SĐT"
-                              maxLength={12}
-                              className="min-h-[38px] px-2.5 w-36 text-xs font-mono-num border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
-                            />
-                            <button
-                              type="submit"
-                              disabled={linkBusy || !linkCodeInput.trim()}
-                              className="min-h-[38px] px-3 text-xs font-semibold text-blue-950 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
-                            >
-                              {linkBusy ? 'Đang nối...' : 'Liên kết con'}
-                            </button>
-                          </form>
-                        )}
-                      </div>
-
-                      {focusedStudent && (
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              downloadStudentIcs(focusedStudent.id, `TKB-NhanTri-${focusedStudent.code}.ics`)
-                            }
-                            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 text-xs font-semibold text-blue-900 bg-blue-50 hover:bg-blue-100 rounded-lg cursor-pointer"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>Tải Google Calendar (.ics)</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const txt = buildZaloReportText(
-                                focusedStudent,
-                                workspace.scores,
-                                workspace.timetable,
-                                workspace.attendance,
-                              );
-                              navigator.clipboard?.writeText(txt);
-                              setZaloCopied(true);
-                              setTimeout(() => setZaloCopied(false), 2500);
-                            }}
-                            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer"
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>{zaloCopied ? 'Đã sao chép mẫu Zalo' : 'Sao chép báo cáo Zalo'}</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {linkNotice && (
-                      <p
-                        className={`text-xs font-medium ${
-                          linkNotice.ok ? 'text-emerald-700' : 'text-red-700'
-                        }`}
-                      >
-                        {linkNotice.text}
-                      </p>
-                    )}
-
-                    {parentStudents.length === 0 && (
-                      <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 space-y-1.5">
-                        <p className="font-bold text-slate-950 flex items-center gap-1.5">
-                          <ShieldCheck className="w-4 h-4 text-blue-900 shrink-0" />
-                          <span>Chế độ bảo mật riêng tư Phụ huynh</span>
-                        </p>
-                        <p className="leading-relaxed text-slate-600">
-                          Để bảo vệ quyền riêng tư học sinh, Cổng Phụ huynh không hiển thị danh sách học sinh chung của trung tâm. Vui lòng nhập <strong>Mã liên kết Phụ huynh (PH-...)</strong> và <strong>Mã PIN / 4 số cuối SĐT</strong> ở ô phía trên để gắn hồ sơ con em của gia đình bạn.
-                        </p>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Phase 3: Parent "Hôm nay con thế nào?" 3-Card Status + 1-Touch Evening Makeup (17h30-19h00) */}
-                  {focusedStudent && (
-                    <ParentTodayStatusDashboard
-                      student={focusedStudent}
-                      attendance={workspace.attendance || []}
-                      scores={workspace.scores || []}
-                      pedagogicalNotes={workspace.pedagogicalNotes || []}
-                      makeupRequests={workspace.makeupRequests || []}
-                      studyChecklists={workspace.studyChecklists || []}
-                      tuition={workspace.tuition || []}
-                      onRefresh={onRefreshWorkspace}
-                    />
-                  )}
-
-                  {/* Circular 22 Official School Gradebook ("KQ Học Tập") + Smartphone Photo Sync & Progress Chart */}
-                  {focusedStudent && (
-                    <Suspense
-                      fallback={
-                        <div className="p-6 text-center text-xs text-slate-500">
-                          Đang tải phân hệ...
-                        </div>
-                      }
-                    >
-                      <SchoolGradebookAppView
-                        student={focusedStudent}
-                        schoolScores={workspace.schoolScores || []}
-                        centerPracticeScores={workspace.centerPracticeScores || []}
-                        legacyScores={workspace.scores || []}
-                        auditLogs={workspace.schoolScoreAuditLogs || []}
-                        interventionAlerts={workspace.interventionAlerts || []}
-                        pendingUploads={workspace.pendingGradebookUploads || []}
-                        exams={liveExams}
-                        teacherResources={workspace.teacherResources || []}
-                        viewerRole="PARENT"
-                        onRefresh={onRefreshWorkspace}
-                      />
-                    </Suspense>
-                  )}
-
-                  {/* Consolidated Multi-Child Family Tuition Summary */}
-                  {familyBillingSummary.records.length > 0 &&
-                    (parentStudents.length > 1 || Boolean(parentFamily)) && (
-                      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div>
-                            <p className="text-xs font-semibold text-blue-900">
-                              Tổng hợp Học phí Gia đình ({parentStudents.length} học sinh)
-                            </p>
-                            <h3 className="text-base font-bold text-slate-950 mt-0.5">
-                              {parentFamily?.parentName || currentUser?.name}
-                              {parentFamily && parentFamily.siblingDiscountPercent > 0 && (
-                                <span className="ml-2 text-xs font-semibold text-emerald-700">
-                                  · Ưu đãi nhiều con -{parentFamily.siblingDiscountPercent}% trên học phí chính
-                                </span>
-                              )}
-                            </h3>
-                          </div>
-                          <div className="text-right">
-                            <p className="text-[11px] text-slate-500">Tổng còn cần đóng cả gia đình</p>
-                            <p
-                              className={`font-mono-num text-lg font-extrabold ${
-                                familyBillingSummary.totalRemaining > 0
-                                  ? 'text-red-700'
-                                  : 'text-emerald-700'
-                              }`}
-                            >
-                              {formatVnd(familyBillingSummary.totalRemaining)}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                          {familyBillingSummary.records.map((rec) => {
-                            const due = Math.max(0, rec.totalAmount - rec.paidAmount);
-                            return (
-                              <div
-                                key={rec.id}
-                                className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs space-y-1"
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="font-bold text-slate-950 truncate">
-                                    {rec.studentName}
-                                  </span>
-                                  <span
-                                    className={`font-semibold shrink-0 ${
-                                      due === 0 ? 'text-emerald-700' : 'text-amber-700'
-                                    }`}
-                                  >
-                                    {due === 0 ? 'Đã đóng' : 'Chưa đóng'}
-                                  </span>
-                                </div>
-                                <p className="text-slate-500">
-                                  {rec.centerClass} · {rec.monthLabel}
-                                </p>
-                                <p className="font-mono-num font-bold text-slate-900">
-                                  {due > 0 ? `Còn: ${formatVnd(due)}` : `Đã thu: ${formatVnd(rec.paidAmount)}`}
-                                </p>
-                                {rec.discountAmount > 0 && (
-                                  <p className="text-[11px] text-emerald-700 font-mono-num">
-                                    Đã giảm: -{formatVnd(rec.discountAmount)}
-                                  </p>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-
-                        {familyBillingSummary.totalRemaining > 0 &&
-                          familyBillingSummary.unpaidChildren.length > 1 &&
-                          siteConfig.enableOnlinePayment && (
-                            <div className="pt-2 border-t border-slate-100 space-y-3">
-                              <button
-                                type="button"
-                                onClick={() => setShowFamilyCombinedQr((v) => !v)}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-900 bg-blue-50 hover:bg-blue-100 rounded-lg cursor-pointer"
-                              >
-                                <CreditCard className="w-3.5 h-3.5" />
-                                <span>
-                                  {showFamilyCombinedQr
-                                    ? 'Ẩn mã VietQR gộp cả gia đình'
-                                    : `Hiện mã VietQR gộp ${familyBillingSummary.unpaidChildren.length} con (${formatVnd(familyBillingSummary.totalRemaining)})`}
-                                </span>
-                              </button>
-                              {showFamilyCombinedQr && (
-                                <div className="flex flex-col sm:flex-row items-center gap-4 p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
-                                  <div className="w-40 bg-white p-1.5 rounded-lg border border-slate-200 shrink-0">
-                                    <img
-                                      src={buildVietQrUrl({
-                                        bankName: siteConfig.bankName,
-                                        accountNo: siteConfig.bankAccount,
-                                        accountName: siteConfig.bankOwner,
-                                        amount: familyBillingSummary.totalRemaining,
-                                        memo: buildTuitionTransferMemo(
-                                          'GIADINH',
-                                          parentFamily?.parentName || currentUser?.name || 'PHUHUYNH',
-                                        ),
-                                      })}
-                                      alt="Mã VietQR thanh toán học phí gộp cả gia đình"
-                                      loading="lazy"
-                                      className="w-full h-auto rounded"
-                                    />
-                                  </div>
-                                  <div className="text-xs text-slate-700 space-y-1">
-                                    <p className="font-bold text-slate-950">
-                                      Chuyển khoản 1 lần cho cả {familyBillingSummary.unpaidChildren.length} con
-                                    </p>
-                                    <p>
-                                      Số tiền:{' '}
-                                      <strong className="font-mono-num text-blue-950">
-                                        {formatVnd(familyBillingSummary.totalRemaining)}
-                                      </strong>
-                                    </p>
-                                    <p>
-                                      Nội dung:{' '}
-                                      <strong className="font-mono-num">
-                                        {buildTuitionTransferMemo(
-                                          'GIADINH',
-                                          parentFamily?.parentName || currentUser?.name || 'PHUHUYNH',
-                                        )}
-                                      </strong>
-                                    </p>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                      </div>
-                    )}
-
-                  {focusedStudent && (
-                    <div className="space-y-6">
-                      {workspace && (
-                        <StudentProgressStreakCard
-                          student={focusedStudent}
-                          attendance={workspace.attendance || []}
-                          scores={workspace.scores || []}
-                          viewerMode="PARENT"
-                        />
-                      )}
-                      {currentUser && workspace && (
-                        <Suspense
-                          fallback={
-                            <div className="p-6 text-center text-xs text-slate-500">
-                              Đang tải phân hệ...
-                            </div>
-                          }
-                        >
-                          <LiveSyncTimetableHub
-                            currentUser={currentUser}
-                            timetableChanges={workspace.timetableChanges || []}
-                            timetableChangeAcks={workspace.timetableChangeAcks || []}
-                            schoolSchedules={workspace.schoolSchedules || []}
-                            onRefresh={onRefreshWorkspace}
-                            onOpenCameraForTimetable={() => {
-                              setCameraIntakeMode('SCHOOL_TIMETABLE');
-                              setCameraIntakeOpen(true);
-                            }}
-                          />
-                        </Suspense>
-                      )}
-                      {workspace && (
-                        <UnifiedStudent360Timeline
-                          student={focusedStudent}
-                          scores={workspace.scores || []}
-                          attendance={workspace.attendance || []}
-                          timetableChanges={workspace.timetableChanges || []}
-                          schoolSchedules={workspace.schoolSchedules || []}
-                          classExamAssignments={workspace.classExamAssignments || []}
-                          pedagogicalNotes={workspace.pedagogicalNotes || []}
-                          notifications={workspace.notifications || []}
-                        />
-                      )}
-                      {currentUser && workspace && (
-                        <Suspense
-                          fallback={
-                            <div className="p-5 bg-white border border-slate-200 rounded-2xl text-xs text-slate-500">
-                              Đang mở Cổng nhập điểm thông minh bằng Smartphone...
-                            </div>
-                          }
-                        >
-                          <StudentSmartScorePortal
-                            currentUser={currentUser}
-                            students={focusedStudent ? [focusedStudent] : parentStudents}
-                            subjectCatalog={workspace.subjectCatalog || bootstrap.subjectCatalog || []}
-                            examArchives={workspace.examArchives || []}
-                            scoreAuditLogs={workspace.scoreAuditLogs || []}
-                            onRefresh={async () => {
-                              if (onRefreshWorkspace) await onRefreshWorkspace();
-                            }}
-                          />
-                        </Suspense>
-                      )}
-                      <div className="grid lg:grid-cols-12 gap-6">
-                      {/* Left: Học bạ & Chuyên cần */}
-                      <div className="lg:col-span-7 space-y-6">
-                        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-                          <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-100">
-                            <div>
-                              <p className="text-xs font-mono-num text-blue-900 font-semibold">
-                                {focusedStudent.code} · {focusedStudent.centerClass} · {focusedStudent.school}
-                              </p>
-                              <h2 className="text-lg font-bold text-slate-950 mt-0.5">
-                                {focusedStudent.fullName}
-                              </h2>
-                              <p className="text-xs text-slate-500">
-                                Giáo viên quản nhiệm: {focusedStudent.homeroomTeacher} ({focusedStudent.room})
-                              </p>
-                            </div>
-                            {focusedStudent.eveningMakeupSlot && (
-                              <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-1.5">
-                                {focusedStudent.eveningMakeupSlot}
-                              </div>
-                            )}
-                          </div>
-
-                          <div>
-                            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                              <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                                Học bạ Online gần đây
-                              </h3>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const { buildReportCardDocumentHtml } = await import(
-                                    '../lib/brandedDocumentExporter'
-                                  );
-                                  setFrontendPrintDoc({
-                                    title: `Học bạ Online — ${focusedStudent.fullName}`,
-                                    fileName: `HocBa_NhanTri_${focusedStudent.code}.html`,
-                                    html: buildReportCardDocumentHtml({
-                                      student: focusedStudent,
-                                      scores: focusedScores,
-                                      siteConfig,
-                                    }),
-                                  });
-                                }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md cursor-pointer whitespace-nowrap"
-                              >
-                                <Printer className="w-3 h-3" />
-                                <span>In / Tải Học bạ (Logo)</span>
-                              </button>
-                            </div>
-                            <div className="divide-y divide-slate-100 border border-slate-100 rounded-lg">
-                              {focusedScores.length === 0 ? (
-                                <p className="p-4 text-xs text-slate-400">Chưa có cột điểm mới.</p>
-                              ) : (
-                                focusedScores.map((sc) => (
-                                  <div key={sc.id} className="p-3.5 flex items-start justify-between gap-4">
-                                    <div className="space-y-1">
-                                      <p className="text-sm font-bold text-slate-950">
-                                        {sc.subject}{' '}
-                                        <span className="text-xs font-normal text-slate-500">
-                                          · {sc.date}
-                                        </span>
-                                      </p>
-                                      {sc.aiSummary && (
-                                        <p className="text-xs text-slate-600">{sc.aiSummary}</p>
-                                      )}
-                                    </div>
-                                    <span className="font-mono-num text-lg font-extrabold text-blue-950 shrink-0">
-                                      {sc.score.toFixed(1)}
-                                    </span>
-                                  </div>
-                                ))
-                              )}
-                            </div>
-                          </div>
-
-                          <div>
-                            <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2.5">
-                              Nhật ký Điểm danh
-                            </h3>
-                            <div className="space-y-2">
-                              {focusedAttendance.length === 0 ? (
-                                <p className="text-xs text-slate-400">Đi học đầy đủ các ca trong tuần.</p>
-                              ) : (
-                                focusedAttendance.slice(0, 4).map((a) => (
-                                  <div
-                                    key={a.id}
-                                    className="flex items-center justify-between text-xs p-2.5 bg-slate-50 rounded-lg"
-                                  >
-                                    <div>
-                                      <span className="font-mono-num font-semibold text-slate-800">{a.date}</span>
-                                      <span className="text-slate-500 ml-2">{a.shiftLabel}</span>
-                                    </div>
-                                    <span className="font-semibold text-blue-900">{a.status}</span>
-                                  </div>
-                                ))
-                              )}
-                            </div>
-                          </div>
-
-                          <Suspense
-                            fallback={
-                              <div className="p-4 text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl">
-                                Đang tải thời khóa biểu học sinh...
-                              </div>
-                            }
-                          >
-                            <UnifiedStudentScheduleHub
-                              student={focusedStudent}
-                              allTimetableSlots={liveTimetable}
-                              specialBlocks={
-                                workspace?.timetableSpecialBlocks ||
-                                bootstrap.timetableSpecialBlocks ||
-                                []
-                              }
-                              schoolSchedules={workspace?.schoolSchedules || []}
-                              scores={focusedScores}
-                              siteConfig={siteConfig}
-                              viewerRole="PARENT"
-                              canEditProfile={Boolean(currentUser)}
-                              canEditSchoolTimetable={Boolean(currentUser)}
-                              onProfileOrScheduleSaved={onRefreshWorkspace}
-                            />
-                          </Suspense>
-                        </div>
-                      </div>
-
-                      {/* Right: Học phí VietQR + Góp ý phụ huynh */}
-                      <div className="lg:col-span-5 space-y-6">
-                        {siteConfig.enableOnlinePayment && (
-                          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-                            <div className="flex items-center justify-between">
-                              <h3 className="text-sm font-bold text-slate-950 flex items-center gap-2">
-                                <CreditCard className="w-4 h-4 text-blue-900" />
-                                <span>Học phí &amp; Chuyển khoản VietQR</span>
-                              </h3>
-                              <button
-                                type="button"
-                                onClick={() => onOpenCms('tuition')}
-                                className="text-xs font-semibold text-blue-900 hover:underline cursor-pointer"
-                              >
-                                Chi tiết
-                              </button>
-                            </div>
-
-                            {focusedTuition.map((t) => {
-                              const due = Math.max(0, t.totalAmount - t.paidAmount);
-                              const memo = buildTuitionTransferMemo(t.centerClass, t.studentName);
-                              const qrSrc =
-                                due > 0
-                                  ? buildVietQrUrl({
-                                      bankName: siteConfig.bankName,
-                                      accountNo: siteConfig.bankAccount,
-                                      accountName: siteConfig.bankOwner,
-                                      amount: due,
-                                      memo,
-                                    })
-                                  : '';
-                              return (
-                                <div
-                                  key={t.id}
-                                  className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5 text-xs"
-                                >
-                                  <div className="flex justify-between">
-                                    <span className="font-semibold text-slate-800">{t.monthLabel}</span>
-                                    <span
-                                      className={`font-bold ${
-                                        t.status === 'PAID'
-                                          ? 'text-emerald-700'
-                                          : t.status === 'OVERDUE'
-                                            ? 'text-red-700'
-                                            : 'text-amber-700'
-                                      }`}
-                                    >
-                                      {t.status === 'PAID'
-                                        ? 'Đã hoàn tất'
-                                        : t.status === 'OVERDUE'
-                                          ? 'Quá hạn'
-                                          : 'Sắp đến hạn'}
-                                    </span>
-                                  </div>
-                                  <div className="flex justify-between font-mono-num text-sm font-bold text-slate-950">
-                                    <span>{due > 0 ? 'Còn cần đóng:' : 'Tổng học phí:'}</span>
-                                    <span>{formatVnd(due > 0 ? due : t.totalAmount)}</span>
-                                  </div>
-                                  {t.discountAmount > 0 && (
-                                    <p className="text-[11px] text-emerald-700 font-mono-num">
-                                      Đã ưu đãi{' '}
-                                      {[
-                                        t.siblingDiscountPercent
-                                          ? `-${t.siblingDiscountPercent}% nhiều con`
-                                          : null,
-                                        t.annualDiscountPercent
-                                          ? `-${t.annualDiscountPercent}% đóng 12 tháng`
-                                          : t.billingCycle === 'ANNUAL_12M'
-                                            ? '-10% đóng 12 tháng'
-                                            : null,
-                                      ]
-                                        .filter(Boolean)
-                                        .join(' + ')}
-                                      : -{formatVnd(t.discountAmount)} (trên học phí chính)
-                                    </p>
-                                  )}
-
-                                  {due > 0 && qrSrc && (
-                                    <div className="pt-2 border-t border-slate-200 space-y-2.5">
-                                      <div className="w-44 mx-auto bg-white p-1.5 rounded-lg border border-slate-200">
-                                        <img
-                                          src={qrSrc}
-                                          alt={`Mã VietQR đóng học phí ${t.studentName}`}
-                                          loading="lazy"
-                                          className="w-full h-auto rounded"
-                                        />
-                                      </div>
-                                      <div className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-md px-2.5 py-1.5">
-                                        <span className="font-mono-num text-[11px] font-semibold text-blue-950 truncate">
-                                          {memo}
-                                        </span>
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            navigator.clipboard?.writeText(memo);
-                                            setQrCopiedField(t.id);
-                                            setTimeout(() => setQrCopiedField(''), 2000);
-                                          }}
-                                          className="text-[11px] font-semibold text-blue-900 hover:underline shrink-0 cursor-pointer"
-                                        >
-                                          {qrCopiedField === t.id ? 'Đã chép' : 'Chép ND'}
-                                        </button>
-                                      </div>
-                                      <button
-                                        type="button"
-                                        disabled={transferBusyId === t.id}
-                                        onClick={() => handleReportTransfer(t.id)}
-                                        className="w-full py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 disabled:opacity-50 rounded-lg cursor-pointer"
-                                      >
-                                        {transferBusyId === t.id
-                                          ? 'Đang gửi thông báo...'
-                                          : 'Tôi đã chuyển khoản — Báo Ban Học vụ đối soát'}
-                                      </button>
-                                    </div>
-                                  )}
-                                  <div className="pt-1 flex justify-end">
-                                    <button
-                                      type="button"
-                                      onClick={async () => {
-                                        const { buildTuitionReceiptDocumentHtml } = await import(
-                                          '../lib/brandedDocumentExporter'
-                                        );
-                                        setFrontendPrintDoc({
-                                          title:
-                                            t.status === 'PAID'
-                                              ? `Biên nhận Học phí — ${t.studentName}`
-                                              : `Phiếu Học phí — ${t.studentName}`,
-                                          fileName: `HocPhi_NhanTri_${t.id.slice(0, 8)}.html`,
-                                          html: buildTuitionReceiptDocumentHtml({
-                                            record: t,
-                                            siteConfig,
-                                          }),
-                                        });
-                                      }}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-blue-950 bg-white hover:bg-blue-50 border border-blue-200 rounded-md cursor-pointer"
-                                    >
-                                      <Printer className="w-3 h-3" />
-                                      <span>
-                                        {t.status === 'PAID'
-                                          ? 'In / Tải Biên nhận (Logo)'
-                                          : 'In / Tải Phiếu học phí (Logo)'}
-                                      </span>
-                                    </button>
-                                  </div>
-                                </div>
-                              );
-                            })}
-
-                            {transferNotice && (
-                              <p className="text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-2.5">
-                                {transferNotice}
-                              </p>
-                            )}
-
-                            <div className="p-3.5 bg-blue-50/60 border border-blue-100 rounded-lg text-xs space-y-1 text-slate-700">
-                              <p className="font-bold text-blue-950">Thông tin chuyển khoản chính thức</p>
-                              <p>Ngân hàng: <span className="font-semibold">{siteConfig.bankName}</span></p>
-                              <p>Số tài khoản: <span className="font-mono-num font-bold text-slate-950">{siteConfig.bankAccount}</span></p>
-                              <p>Chủ tài khoản: <span className="font-semibold">{siteConfig.bankOwner}</span></p>
-                              <p>Ví MoMo / ZaloPay: <span className="font-mono-num font-semibold">{siteConfig.momoPhone}</span></p>
-                            </div>
-                          </div>
-                        )}
-
-                        <form
-                          onSubmit={handleSendParentFeedback}
-                          className="bg-white border border-slate-200 rounded-xl p-5 space-y-3"
-                        >
-                          <h3 className="text-sm font-bold text-slate-950">
-                            Gửi góp ý / Xin phép nghỉ / Đổi ca học
-                          </h3>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                            <input
-                              required
-                              type="text"
-                              value={parentFeedbackForm.authorName}
-                              onChange={(e) =>
-                                setParentFeedbackForm({ ...parentFeedbackForm, authorName: e.target.value })
-                              }
-                              placeholder="Họ tên phụ huynh *"
-                              className="h-10 sm:h-9 px-3 text-xs border border-slate-300 rounded-lg"
-                            />
-                            <input
-                              type="tel"
-                              value={parentFeedbackForm.phone}
-                              onChange={(e) =>
-                                setParentFeedbackForm({ ...parentFeedbackForm, phone: e.target.value })
-                              }
-                              placeholder="SĐT Zalo"
-                              className="h-10 sm:h-9 px-3 text-xs border border-slate-300 rounded-lg"
-                            />
-                          </div>
-                          <input
-                            type="text"
-                            value={parentFeedbackForm.subject}
-                            onChange={(e) =>
-                              setParentFeedbackForm({ ...parentFeedbackForm, subject: e.target.value })
-                            }
-                            placeholder="Tiêu đề (VD: Xin học bù tối thứ 4)"
-                            className="w-full h-10 sm:h-9 px-3 text-xs border border-slate-300 rounded-lg"
-                          />
-                          <textarea
-                            required
-                            rows={2}
-                            value={parentFeedbackForm.message}
-                            onChange={(e) =>
-                              setParentFeedbackForm({ ...parentFeedbackForm, message: e.target.value })
-                            }
-                            placeholder="Nội dung nhắn gửi tới thầy cô..."
-                            className="w-full p-3 text-xs border border-slate-300 rounded-lg"
-                          />
-                          {parentFeedbackSent && (
-                            <p className="text-xs text-emerald-700 font-medium">{parentFeedbackSent}</p>
-                          )}
-                          <button
-                            type="submit"
-                            className="w-full min-h-[42px] py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg cursor-pointer"
-                          >
-                            Gửi tới Ban Học vụ
-                          </button>
-                        </form>
-                      </div>
-                    </div>
-                    </div>
-                  )}
-                </div>
-              )}
+        <Suspense
+          fallback={
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 py-16 text-center text-sm text-slate-500">
+              Đang mở Cổng Phụ huynh &amp; Học bạ Online...
             </div>
-          </section>
-
-          {/* Photo-rich Parent Portal Visual Tour & Onboarding Guide */}
-          {(!workspace || !currentUser || currentUser.role === 'STUDENT') && (
-            <ParentPortalFeatureShowcase
-              seasonTheme={seasonTheme}
-              stats={{
-                teachersCount: bootstrap.stats.teachersCount || bootstrap.teachers.length,
-                studentsCount: bootstrap.stats.activeStudents,
-                examsCount: liveExams.length,
-              }}
-              allowDemoPreview={authPolicy.allowDemoPreview}
-              onJumpToAuth={() =>
-                document.getElementById('parent-auth-gate')?.scrollIntoView({ behavior: 'smooth' })
-              }
-              onQuickPreviewParent={
-                onQuickPreviewRole ? () => onQuickPreviewRole('PARENT') : undefined
-              }
-            />
-          )}
-
-          {fanpageFeedSection}
-        </main>
+          }
+        >
+          <ParentPortalView
+            bootstrap={bootstrap}
+            workspace={workspace}
+            siteConfig={siteConfig}
+            authPolicy={authPolicy}
+            currentUser={currentUser}
+            lang={lang}
+            isEditingActive={isEditingActive}
+            authBusy={authBusy}
+            seasonTheme={seasonTheme}
+            activeSeason={activeSeason}
+            seasonalConfig={seasonalConfig}
+            onPreviewSeason={(s) => setPreviewSeason(s)}
+            zaloUrl={contactLinks.zaloUrl}
+            liveTimetable={liveTimetable}
+            liveExams={liveExams}
+            onQuickSaveConfig={onQuickSaveConfig}
+            onLinkStudent={onLinkStudent}
+            onRefreshWorkspace={onRefreshWorkspace}
+            onParentPhoneLogin={onParentPhoneLogin}
+            onSignInGmail={onSignInGmail}
+            onQuickPreviewRole={onQuickPreviewRole}
+            onLogout={onLogout}
+            onOpenRoleModal={onOpenRoleModal}
+            onOpenCms={onOpenCms}
+            onOpenNotificationPrefs={onOpenNotificationPrefs}
+            onOpenCameraIntake={(mode) => {
+              setCameraIntakeMode(mode);
+              setCameraIntakeOpen(true);
+            }}
+            onOpenPrintDoc={setFrontendPrintDoc}
+            fanpageFeedSection={fanpageFeedSection}
+          />
+        </Suspense>
       )}
 
       {/* ===================================================================== */}
@@ -3806,17 +1928,70 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                   </form>
                 </div>
               )}
+            {/* Phase 3C: Interactive Growth Tools (5-Min Diagnostic Quiz CTA + PE-Conflict Schedule Matcher) */}
+            <div className="space-y-6 pt-2">
+              <div className="bg-slate-950 text-white rounded-2xl p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 border border-slate-800">
+                <div className="space-y-1">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
+                    Chẩn đoán học lực GDPT 2018 · Miễn phí 100% · Chấm tức thì
+                  </p>
+                  <h3 className="text-lg sm:text-xl font-extrabold tracking-tight">
+                    Khám lỗ hổng kiến thức 5 phút (Toán · Văn · Anh · KHTN Lớp 6–12)
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
+                    Làm nhanh 5 câu trọng tâm để biết ngay em đang hổng mảng <strong>Nền tảng</strong>, <strong>Vận dụng</strong> hay <strong>Trình bày</strong> và nhận lộ trình bù nền riêng tại Nhân Trí.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDiagnosticQuizOpen(true)}
+                  className="min-h-[46px] px-5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>Khám lỗ hổng ngay (5 phút)</span>
+                </button>
+              </div>
+
+              <Suspense
+                fallback={
+                  <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500">
+                    Đang tải công cụ Xếp lịch chống trùng tiết Thể dục...
+                  </div>
+                }
+              >
+                <ScheduleMatcherWidget
+                  onReserveSchedule={(plan) => {
+                    openUnifiedSheet({
+                      source: 'SCHEDULE_MATCHER',
+                      level: calcMode === 'STEM' ? 'CAP_2' : calcLevel,
+                      campus: plan.campus,
+                      school: plan.schoolName,
+                      peConflictNote: plan.peConflictNote,
+                      note: plan.summaryText,
+                    });
+                  }}
+                />
+              </Suspense>
+            </div>
             </div>
           </section>
 
-          {/* Step 4: 4-Step Close-Mentoring Process (Soạn bài - Trả bài 1-1 - Tự động bù Thể dục - Báo cáo AI) */}
-          <SoanTraBaiShowcase
-            seasonTheme={seasonTheme}
-            gallery={bootstrap.gallery}
-            zaloUrl={contactLinks.zaloUrl}
-            onOpenTimetable={() => onChangeFrontendMode('TEACHER_STUDENT')}
-            onOpenParentPortal={() => onChangeFrontendMode('PARENT')}
-          />
+          {/* Step 4: 4-Step Close-Mentoring Process (Lazy-loaded below the fold) */}
+          <Suspense
+            fallback={
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 text-center text-xs text-slate-500">
+                Đang tải Quy trình Soạn bài &amp; Trả bài 1-1...
+              </div>
+            }
+          >
+            <SoanTraBaiShowcase
+              seasonTheme={seasonTheme}
+              gallery={bootstrap.gallery}
+              zaloUrl={contactLinks.zaloUrl}
+              onOpenTimetable={() => onChangeFrontendMode('TEACHER_STUDENT')}
+              onOpenParentPortal={() => onChangeFrontendMode('PARENT')}
+            />
+          </Suspense>
 
           {/* Step 5: Real Local Results & Interactive Sample Online Report Card Preview */}
           <Suspense
@@ -3832,35 +2007,58 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             />
           </Suspense>
 
-          {/* Step 6: Faculty Directory with Level/Subject Filters & Small-Group Slot Indicators */}
-          <FacultyDirectoryShowcase
-            teachers={bootstrap.teachers}
-            seasonTheme={seasonTheme}
-            onSelectTrialWithTeacher={(t) => {
-              openUnifiedSheet({
-                source: 'FACULTY_CARD',
-                level: calcMode === 'STEM' ? 'CAP_2' : calcLevel,
-                note: `Quan tâm lớp của ${t.name} (${t.subjects.join(', ')})`,
-              });
-            }}
-          />
+          {/* Step 6: Faculty Directory (Lazy-loaded below the fold) */}
+          <Suspense
+            fallback={
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 text-center text-xs text-slate-500">
+                Đang tải Đội ngũ Giáo viên Nhân Trí...
+              </div>
+            }
+          >
+            <FacultyDirectoryShowcase
+              teachers={bootstrap.teachers}
+              seasonTheme={seasonTheme}
+              onSelectTrialWithTeacher={(t) => {
+                openUnifiedSheet({
+                  source: 'FACULTY_CARD',
+                  level: calcMode === 'STEM' ? 'CAP_2' : calcLevel,
+                  note: `Quan tâm lớp của ${t.name} (${t.subjects.join(', ')})`,
+                });
+              }}
+            />
+          </Suspense>
 
-          {/* Step 7: Public Preview + Protected Full Access Exam & Lesson Prep Library */}
-          <PublicLibraryPreviewSection
-            exams={liveExams}
-            lessonPreps={liveLessonPreps}
-            currentUser={currentUser}
-            seasonTheme={seasonTheme}
-            onRequireLogin={onOpenRoleModal}
-            onStartExam={(exam) => {
-              setActiveExam(exam);
-              setExamAnswers({});
-              setExamResult(null);
-              setActiveAssignmentId(null);
-              onChangeFrontendMode('TEACHER_STUDENT');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-          />
+          {/* Step 7: Public Preview + Protected Full Access Exam & Lesson Prep Library (Lazy-loaded) */}
+          <Suspense
+            fallback={
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 text-center text-xs text-slate-500">
+                Đang tải Thư viện Đề thi &amp; Bài soạn...
+              </div>
+            }
+          >
+            <PublicLibraryPreviewSection
+              exams={liveExams}
+              lessonPreps={liveLessonPreps}
+              currentUser={currentUser}
+              seasonTheme={seasonTheme}
+              onRequireLogin={onOpenRoleModal}
+              onStartExam={(exam) => {
+                setActiveExam(exam);
+                onChangeFrontendMode('TEACHER_STUDENT');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onOpenTrialForItem={(item) => {
+                openUnifiedSheet({
+                  source: 'LIBRARY_EXAM_GATE',
+                  grade: item.grade,
+                  level: item.grade <= 5 ? 'CAP_1' : item.grade <= 9 ? 'CAP_2' : 'CAP_3',
+                  school: item.schoolTag && item.schoolTag !== 'Chung' ? item.schoolTag : undefined,
+                  selectedSubjects: [item.subject],
+                  note: `Nhận lịch học thử sau khi tải tài liệu: ${item.title}`,
+                });
+              }}
+            />
+          </Suspense>
 
           {/* Step 8: 60-Article Ecosystem & Activity Gallery */}
           {fanpageFeedSection}
@@ -4337,6 +2535,27 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
             activeLevelVis={activeLevelVis}
             schools={workspace?.schools || bootstrap.schools}
             siteConfig={siteConfig}
+          />
+        </Suspense>
+      )}
+
+      {/* Phase 3C: 5-Minute Zero-LLM Diagnostic Quiz Sheet */}
+      {diagnosticQuizOpen && (
+        <Suspense fallback={null}>
+          <DiagnosticQuizSheet
+            open={diagnosticQuizOpen}
+            onClose={() => setDiagnosticQuizOpen(false)}
+            defaultGrade={calcLevel === 'CAP_3' ? 10 : 8}
+            onClaimRoadmap={(res) => {
+              openUnifiedSheet({
+                source: 'DIAGNOSTIC_QUIZ',
+                grade: res.grade,
+                level: res.grade <= 5 ? 'CAP_1' : res.grade <= 9 ? 'CAP_2' : 'CAP_3',
+                selectedSubjects: [res.subjectLabel],
+                diagnosticSummary: res.summaryText,
+                note: `${res.summaryText} · Đề xuất: ${res.recommendedPackage}`,
+              });
+            }}
           />
         </Suspense>
       )}

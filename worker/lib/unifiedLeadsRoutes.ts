@@ -187,6 +187,11 @@ export async function handleUnifiedLeadRoutes(
         typeof body.preferredTestSlot === 'string' ? body.preferredTestSlot : undefined,
       peConflictNote: typeof body.peConflictNote === 'string' ? body.peConflictNote : undefined,
       note: typeof body.note === 'string' ? body.note : undefined,
+      referralCode: typeof body.referralCode === 'string' ? body.referralCode : undefined,
+      utmSource: typeof body.utmSource === 'string' ? body.utmSource : undefined,
+      utmCampaign: typeof body.utmCampaign === 'string' ? body.utmCampaign : undefined,
+      diagnosticSummary:
+        typeof body.diagnosticSummary === 'string' ? body.diagnosticSummary : undefined,
       ipHash,
     });
 

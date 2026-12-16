@@ -13,6 +13,9 @@ import {
 import type { AuthUser, LessonPrepRecord, NationalExam } from '../types';
 import type { SeasonVisualTheme } from '../lib/seasonalThemeEngine';
 import { downloadProtectedLibraryItem } from '../lib/api';
+import { LibraryLeadGateModal, type LibraryGateItem } from './LibraryLeadGateModal';
+
+const SOFT_UNLOCK_SESSION_KEY = 'nhantri_lib_soft_unlock_v1';
 
 interface PublicLibraryPreviewSectionProps {
   exams: NationalExam[];
@@ -21,6 +24,7 @@ interface PublicLibraryPreviewSectionProps {
   seasonTheme: SeasonVisualTheme;
   onRequireLogin: () => void;
   onStartExam: (exam: NationalExam) => void;
+  onOpenTrialForItem?: (item: LibraryGateItem) => void;
 }
 
 const SCHOOL_TAGS = [
@@ -40,6 +44,7 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
   seasonTheme,
   onRequireLogin,
   onStartExam,
+  onOpenTrialForItem,
 }) => {
   const [activeTab, setActiveTab] = useState<'EXAMS' | 'PREPS'>('EXAMS');
   const [schoolFilter, setSchoolFilter] = useState<string>('Tất cả trường');
@@ -47,8 +52,17 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
   const [searchQuery, setSearchQuery] = useState('');
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string>('');
+  const [softUnlocked, setSoftUnlocked] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.sessionStorage.getItem(SOFT_UNLOCK_SESSION_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [gateItem, setGateItem] = useState<LibraryGateItem | null>(null);
 
-  const isUnlocked = Boolean(currentUser);
+  const isMemberUnlocked = Boolean(currentUser);
+  const isUnlocked = isMemberUnlocked || softUnlocked;
 
   const filteredExams = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -81,16 +95,47 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
     });
   }, [lessonPreps, levelFilter, schoolFilter, searchQuery]);
 
-  async function handleDownload(kind: 'lesson-preps' | 'exams', id: string, title: string) {
-    if (!isUnlocked) {
-      onRequireLogin();
+  function triggerGuestSummaryExport(item: LibraryGateItem) {
+    const lines = [
+      'TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ — LONG XUYÊN, AN GIANG',
+      `TÀI LIỆU: ${item.title}`,
+      `Môn: ${item.subject} · Khối ${item.grade}${item.schoolTag ? ` · ${item.schoolTag}` : ''}`,
+      '',
+      ...(item.summary ? ['TÓM TẮT:', item.summary, ''] : []),
+      ...(item.keyTakeaways && item.keyTakeaways.length > 0
+        ? ['TRỌNG TÂM:', ...item.keyTakeaways.map((k, idx) => `  ${idx + 1}. ${k}`), '']
+        : []),
+      ...(item.questionPreview && item.questionPreview.length > 0
+        ? ['CÂU HỎI TIÊU BIỂU:', ...item.questionPreview.map((q, idx) => `  Câu ${idx + 1}: ${q}`), '']
+        : []),
+      'Hotline/Zalo Cô Mẫn: 0383.884.575 · https://daythemnhantri.com',
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `NhanTri_${item.subject}_Lop${item.grade}_${item.id}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function handleDownload(item: LibraryGateItem) {
+    if (!isMemberUnlocked && !softUnlocked) {
+      setGateItem(item);
       return;
     }
-    setDownloadingId(id);
+    if (!isMemberUnlocked && softUnlocked) {
+      triggerGuestSummaryExport(item);
+      setNotice(`Đã tải tài liệu "${item.title}" bằng quyền mở khóa nhanh trong phiên.`);
+      return;
+    }
+    setDownloadingId(item.id);
     setNotice('');
     try {
-      await downloadProtectedLibraryItem(kind, id, `${id}.txt`);
-      setNotice(`Đã tải thành công tài liệu "${title}".`);
+      await downloadProtectedLibraryItem(item.kind, item.id, `${item.id}.txt`);
+      setNotice(`Đã tải thành công tài liệu "${item.title}".`);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Không thể tải tài liệu lúc này.');
     } finally {
@@ -205,29 +250,36 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 text-xs">
             <div className="flex items-center gap-2 text-slate-600">
-              {isUnlocked ? (
+              {isMemberUnlocked ? (
                 <>
                   <Unlock className="w-4 h-4 text-emerald-600 shrink-0" />
                   <span>
                     Tài khoản <strong className="text-slate-900">{currentUser?.name}</strong> đã mở khóa quyền tải toàn văn đề thi &amp; bài soạn riêng.
                   </span>
                 </>
+              ) : softUnlocked ? (
+                <>
+                  <Unlock className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    Đã mở khóa nhanh kho đề &amp; bài soạn trong phiên hiện tại. Bạn có thể bấm <strong>Tải đề</strong> trực tiếp.
+                  </span>
+                </>
               ) : (
                 <>
                   <Lock className="w-4 h-4 text-amber-600 shrink-0" />
                   <span>
-                    Chế độ xem trước công khai · Đăng nhập tài khoản Học viên / Phụ huynh để tải PDF/đáp án chi tiết &amp; lưu lịch sử luyện đề.
+                    Chế độ xem trước · Bấm <strong>Tải miễn phí (10s)</strong> chỉ cần Tên + Zalo để nhận đề trường Long Xuyên ngay, không cần mật khẩu.
                   </span>
                 </>
               )}
             </div>
-            {!isUnlocked && (
+            {!isMemberUnlocked && (
               <button
                 type="button"
                 onClick={onRequireLogin}
                 className="font-bold text-blue-800 hover:underline cursor-pointer whitespace-nowrap"
               >
-                Đăng nhập mở khóa thư viện →
+                Đã là học viên? Đăng nhập →
               </button>
             )}
           </div>
@@ -281,15 +333,29 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
                     <button
                       type="button"
                       disabled={downloadingId === exam.id}
-                      onClick={() => handleDownload('exams', exam.id, exam.title)}
+                      onClick={() =>
+                        handleDownload({
+                          kind: 'exams',
+                          id: exam.id,
+                          title: exam.title,
+                          subject: exam.subject,
+                          grade: exam.grade,
+                          schoolTag: schoolFilter !== 'Tất cả trường' ? schoolFilter : undefined,
+                          summary: `Chuẩn ${exam.curriculumStandard || 'GDPT 2018'} · ${exam.durationMinutes} phút · ${exam.questions?.length || 0} câu hỏi.`,
+                          questionPreview: (exam.questions || [])
+                            .slice(0, 5)
+                            .map((q) => q.prompt)
+                            .filter(Boolean),
+                        })
+                      }
                       className={`py-2 px-3 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer border transition-colors ${
                         isUnlocked
                           ? 'border-slate-300 bg-white hover:bg-slate-50 text-slate-800'
                           : 'border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900'
                       }`}
                     >
-                      {isUnlocked ? <Download className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-                      <span>{isUnlocked ? 'Tải đề' : 'Mở khóa'}</span>
+                      {isUnlocked ? <Download className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                      <span>{isUnlocked ? 'Tải đề' : 'Tải miễn phí'}</span>
                     </button>
                   </div>
                 </article>
@@ -342,20 +408,31 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
                   <button
                     type="button"
                     disabled={downloadingId === prep.id}
-                    onClick={() => handleDownload('lesson-preps', prep.id, prep.title)}
+                    onClick={() =>
+                      handleDownload({
+                        kind: 'lesson-preps',
+                        id: prep.id,
+                        title: prep.title,
+                        subject: prep.subject,
+                        grade: prep.grade,
+                        schoolTag: prep.schoolTag,
+                        summary: prep.summary,
+                        keyTakeaways: prep.keyTakeaways,
+                      })
+                    }
                     className={`py-2 px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                       isUnlocked
                         ? 'bg-blue-900 hover:bg-blue-800 text-white'
                         : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200'
                     }`}
                   >
-                    {isUnlocked ? <Download className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                    {isUnlocked ? <Download className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
                     <span>
                       {downloadingId === prep.id
                         ? 'Đang tải...'
                         : isUnlocked
                           ? 'Tải bài soạn đầy đủ'
-                          : 'Đăng nhập để tải'}
+                          : 'Mở khóa tải (10s)'}
                     </span>
                   </button>
                 </div>
@@ -364,6 +441,23 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
           </div>
         )}
       </div>
+
+      <LibraryLeadGateModal
+        item={gateItem}
+        onClose={() => setGateItem(null)}
+        onUnlocked={(unlockedItem, code) => {
+          setSoftUnlocked(true);
+          try {
+            window.sessionStorage.setItem(SOFT_UNLOCK_SESSION_KEY, '1');
+          } catch {
+            // ignore storage quota errors
+          }
+          setNotice(
+            `Đã mở khóa nhanh (${code}) & tải tài liệu "${unlockedItem.title}".`,
+          );
+        }}
+        onOpenTrialCta={onOpenTrialForItem}
+      />
     </section>
   );
 };

@@ -18,7 +18,7 @@ import type {
   SeasonKey,
   SeasonVisualTheme,
 } from '../lib/seasonalThemeEngine';
-import { sanitizeSafeUrl } from '../lib/contentStudioEngine';
+import { sanitizeSafeUrl } from '../lib/bannerUrlUtils';
 
 interface HeroIntroCarouselProps {
   slides: HeroSlideItem[];

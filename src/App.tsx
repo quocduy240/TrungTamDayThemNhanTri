@@ -27,10 +27,8 @@ import {
   subscribeFirebaseAuthState,
 } from './lib/firebase';
 import { BRAND_LOGO_URL, BrandLogo } from './components/BrandLogo';
-import {
-  parseSharedTimetableFromLocation,
-  type SharedTimetableSnapshot,
-} from './lib/timetableExportShare';
+import type { SharedTimetableSnapshot } from './lib/timetableExportShare';
+import type { WorkspaceIndexes } from './lib/workspaceIntegrity';
 import {
   DEFAULT_SITE_CONFIG,
   sanitizeSiteConfig,
@@ -63,11 +61,7 @@ import {
   formatLevelVisibilitySummary,
   sanitizeLevelVisibility,
 } from './lib/gradeLevelConfig';
-import { buildWorkspaceIndexes } from './lib/workspaceIntegrity';
 import { FrontendPortal } from './components/FrontendPortal';
-import { CmsAuthGuardView } from './components/CmsAuthGuardView';
-import { ProspectRegistrationPanel } from './components/ProspectRegistrationPanel';
-import { LevelVisibilityControl } from './components/LevelVisibilityControl';
 import { OfflineIndicator } from './components/PWAInstallPrompt';
 import type { StudentLoginResult } from './components/PortalAuthGates';
 import {
@@ -80,7 +74,6 @@ import type {
 } from './components/EntityQuickDrawer';
 import type { CmsTab, QuickEntryAction } from './components/CmsNavigationShell';
 import { computeQuickClassSnapshot, formatCountdownSeconds } from './lib/quickClassEngine';
-import { formatRoomDisplay } from './lib/upgradeWorkflowEngine';
 import {
   CmsModuleSkeleton,
   CmsShellSkeleton,
@@ -91,6 +84,32 @@ import {
   type ToastOptions,
 } from './components/ResponsiveUiKit';
 import { useSmartWorkspaceSync } from './hooks/useSmartWorkspaceSync';
+
+const CmsAuthGuardView = lazy(() =>
+  import('./components/CmsAuthGuardView').then((m) => ({
+    default: m.CmsAuthGuardView,
+  })),
+);
+const ProspectRegistrationPanel = lazy(() =>
+  import('./components/ProspectRegistrationPanel').then((m) => ({
+    default: m.ProspectRegistrationPanel,
+  })),
+);
+const LevelVisibilityControl = lazy(() =>
+  import('./components/LevelVisibilityControl').then((m) => ({
+    default: m.LevelVisibilityControl,
+  })),
+);
+
+function formatRoomDisplay(raw?: string | null): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return 'Phòng linh hoạt';
+  const stripped = trimmed
+    .replace(/^(?:phòng|phong|p\.?)\s+/gi, '')
+    .replace(/^(?:phòng|phong|p\.?)\s+/gi, '')
+    .trim();
+  return stripped ? `Phòng ${stripped}` : 'Phòng linh hoạt';
+}
 
 const CmsNavigationShell = lazy(() =>
   import('./components/CmsNavigationShell').then((m) => ({
@@ -126,6 +145,11 @@ const ZpdBackendManualDrawer = lazy(() =>
 const StandaloneExamStudioPage = lazy(() =>
   import('./examStudio/components/StandaloneExamStudioPage').then((m) => ({
     default: m.StandaloneExamStudioPage,
+  })),
+);
+const PublicWeeklyDigestView = lazy(() =>
+  import('./components/PublicWeeklyDigestView').then((m) => ({
+    default: m.PublicWeeklyDigestView,
   })),
 );
 
@@ -295,13 +319,30 @@ export default function App() {
     const raw = new URLSearchParams(window.location.search).get('report');
     return raw ? raw.trim() : null;
   });
-  const [sharedTimetable, setSharedTimetable] = useState<SharedTimetableSnapshot | null>(() =>
-    parseSharedTimetableFromLocation(),
-  );
+  const [sharedTimetable, setSharedTimetable] = useState<SharedTimetableSnapshot | null>(null);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const raw = `${window.location.search}${window.location.hash}`;
+    if (!/tkb/i.test(raw)) return;
+    let active = true;
+    void import('./lib/timetableExportShare').then((m) => {
+      if (!active) return;
+      const parsed = m.parseSharedTimetableFromLocation();
+      if (parsed) setSharedTimetable(parsed);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [activeReceiptToken, setActiveReceiptToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const raw = new URLSearchParams(window.location.search).get('receipt');
     return raw ? raw.trim() : null;
+  });
+  const [activeDigestToken, setActiveDigestToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const match = window.location.pathname.match(/^\/so-lien-lac\/([A-Za-z0-9._-]+)\/?$/);
+    return match ? decodeURIComponent(match[1]) : null;
   });
   const [isExamStudioRoute, setIsExamStudioRoute] = useState<boolean>(() =>
     typeof window !== 'undefined' ? isExamStudioHash(window.location.hash) : false,
@@ -454,12 +495,14 @@ export default function App() {
     setActiveQrToken(null);
     setActiveReportToken(null);
     setActiveReceiptToken(null);
+    setActiveDigestToken(null);
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
       url.searchParams.delete('qr');
       url.searchParams.delete('report');
       url.searchParams.delete('receipt');
-      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      const nextPath = /^\/so-lien-lac\//.test(url.pathname) ? '/' : url.pathname;
+      window.history.replaceState({}, '', `${nextPath}${url.search}${url.hash}`);
     }
   }, []);
 
@@ -618,11 +661,21 @@ export default function App() {
     [workspace?.levelVisibility, bootstrap?.levelVisibility, siteConfig.levelVisibility],
   );
 
-  // Memoized O(1) relational indexes across Teachers, Students, Timetable, Scores, Tuition
-  const workspaceIndexes = useMemo(
-    () => (workspace ? buildWorkspaceIndexes(workspace) : null),
-    [workspace],
-  );
+  // Lazily built O(1) relational indexes (only loaded after authentication)
+  const [workspaceIndexes, setWorkspaceIndexes] = useState<WorkspaceIndexes | null>(null);
+  useEffect(() => {
+    if (!workspace) {
+      setWorkspaceIndexes(null);
+      return;
+    }
+    let active = true;
+    void import('./lib/workspaceIntegrity').then((m) => {
+      if (active) setWorkspaceIndexes(m.buildWorkspaceIndexes(workspace));
+    });
+    return () => {
+      active = false;
+    };
+  }, [workspace]);
 
   // Guard against duplicate bridge calls when interactive popup login is active
   const interactiveAuthInFlightRef = useRef(false);
@@ -1371,6 +1424,20 @@ export default function App() {
     );
   }
 
+  if (activeDigestToken) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-xs text-slate-500">
+            Đang mở Sổ liên lạc tuần 1-chạm Nhân Trí...
+          </div>
+        }
+      >
+        <PublicWeeklyDigestView token={activeDigestToken} onExit={handleExitQrView} />
+      </Suspense>
+    );
+  }
+
   if (activeQrToken) {
     return (
       <Suspense
@@ -1438,23 +1505,25 @@ export default function App() {
           authBusy={authBusy}
         />
       ) : !isStaffUser ? (
-        <CmsAuthGuardView
-          siteConfig={siteConfig}
-          currentUser={currentUser}
-          intendedTab={activeTab}
-          adminPasscodeConfigured={Boolean(bootstrap.security?.adminPasscodeConfigured)}
-          needsAdminClaimSetup={needsAdminClaimSetup}
-          authBusy={authBusy}
-          authError={authError}
-          onSignInGmail={() => handleSignInGmail('AUTO')}
-          onAdminPasscodeLogin={handleAdminPasscodeLogin}
-          onClaimFirstAdminPasscode={handleClaimFirstAdminPasscode}
-          onLogout={handleLogout}
-          onReturnHome={() => {
-            setAuthError('');
-            setViewShell('FRONTEND');
-          }}
-        />
+        <Suspense fallback={<CmsShellSkeleton />}>
+          <CmsAuthGuardView
+            siteConfig={siteConfig}
+            currentUser={currentUser}
+            intendedTab={activeTab}
+            adminPasscodeConfigured={Boolean(bootstrap.security?.adminPasscodeConfigured)}
+            needsAdminClaimSetup={needsAdminClaimSetup}
+            authBusy={authBusy}
+            authError={authError}
+            onSignInGmail={() => handleSignInGmail('AUTO')}
+            onAdminPasscodeLogin={handleAdminPasscodeLogin}
+            onClaimFirstAdminPasscode={handleClaimFirstAdminPasscode}
+            onLogout={handleLogout}
+            onReturnHome={() => {
+              setAuthError('');
+              setViewShell('FRONTEND');
+            }}
+          />
+        </Suspense>
       ) : !workspace || !currentUser ? (
         <CmsShellSkeleton />
       ) : (
@@ -1695,16 +1764,22 @@ export default function App() {
         kicker="Điều khiển hiển thị toàn hệ thống · Public / Tạm ẩn"
         title="Cấp học & Khối lớp (Khối 1–12)"
       >
-        <LevelVisibilityControl
-          variant="panel"
-          visibility={activeLevelVisibility}
-          canEdit={isTimetableManager(activeRole)}
-          busy={levelVisBusy}
-          students={workspace?.students || []}
-          timetable={workspace?.timetable || []}
-          exams={workspace?.exams || bootstrap.exams || []}
-          onChange={handleUpdateLevelVisibility}
-        />
+        <Suspense
+          fallback={
+            <div className="p-6 text-center text-xs text-slate-500">Đang tải điều khiển cấp học...</div>
+          }
+        >
+          <LevelVisibilityControl
+            variant="panel"
+            visibility={activeLevelVisibility}
+            canEdit={isTimetableManager(activeRole)}
+            busy={levelVisBusy}
+            students={workspace?.students || []}
+            timetable={workspace?.timetable || []}
+            exams={workspace?.exams || bootstrap.exams || []}
+            onChange={handleUpdateLevelVisibility}
+          />
+        </Suspense>
       </ResponsiveSheet>
 
       {/* Unified Account Sign-In & New Prospect Registration Sheet */}
@@ -1759,19 +1834,27 @@ export default function App() {
             </div>
 
             {authModalTab === 'REGISTER' ? (
-              <ProspectRegistrationPanel
-                courses={bootstrap.courses || []}
-                onSwitchToLogin={() => setAuthModalTab('LOGIN')}
-                onProceedToCoursePurchase={(prospect) => {
-                  setShowRoleModal(false);
-                  setViewShell('FRONTEND');
-                  setFrontendMode('NEW_CUSTOMER');
-                  setPrefillProspect({ nonce: Date.now(), prospect });
-                  showToast(
-                    `Đã điền sẵn thông tin hồ sơ ${prospect.trackingCode} vào biểu mẫu đăng ký khóa học.`,
-                  );
-                }}
-              />
+              <Suspense
+                fallback={
+                  <div className="p-6 text-center text-xs text-slate-500">
+                    Đang mở biểu mẫu đăng ký...
+                  </div>
+                }
+              >
+                <ProspectRegistrationPanel
+                  courses={bootstrap.courses || []}
+                  onSwitchToLogin={() => setAuthModalTab('LOGIN')}
+                  onProceedToCoursePurchase={(prospect) => {
+                    setShowRoleModal(false);
+                    setViewShell('FRONTEND');
+                    setFrontendMode('NEW_CUSTOMER');
+                    setPrefillProspect({ nonce: Date.now(), prospect });
+                    showToast(
+                      `Đã điền sẵn thông tin hồ sơ ${prospect.trackingCode} vào biểu mẫu đăng ký khóa học.`,
+                    );
+                  }}
+                />
+              </Suspense>
             ) : (
               <>
                 {authError && (

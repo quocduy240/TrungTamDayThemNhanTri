@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, BookOpen, Calculator, MessageCircle } from 'lucide-react';
-import { sanitizeSafeUrl } from '../lib/contentStudioEngine';
+import { sanitizeSafeUrl } from '../lib/bannerUrlUtils';
 import {
   getBrandPillarSpec,
   resolveArticleCoverDisplayUrl,
 } from '../lib/brandGalleryConfig';
-import { getPillarMeta } from '../lib/masterArticlesCatalog';
+import { getPillarMeta } from '../lib/articlePillarMeta';
 
 export interface BrandedArticleImageProps {
   /** Direct image URL (optional — automatically paired with R2 coverR2Key fallback) */

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, ChevronLeft, ChevronRight, Phone } from 'lucide-react';
 import type { CoursePackage, SiteConfig, Teacher } from '../types';
 import type { SeasonVisualTheme } from '../lib/seasonalThemeEngine';
-import { sanitizeSafeUrl } from '../lib/contentStudioEngine';
+import { sanitizeSafeUrl } from '../lib/bannerUrlUtils';
 import { formatVnd } from '../lib/api';
 import { InlineEditable } from './InlineEditable';
 

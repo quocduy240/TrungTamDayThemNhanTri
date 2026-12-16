@@ -1,7 +1,7 @@
 import React from 'react';
 import { Megaphone, Phone } from 'lucide-react';
 import type { SeasonVisualTheme } from '../lib/seasonalThemeEngine';
-import { sanitizeSafeUrl } from '../lib/contentStudioEngine';
+import { sanitizeSafeUrl } from '../lib/bannerUrlUtils';
 import { InlineEditable } from './InlineEditable';
 
 interface EnrollmentMarqueeBarProps {

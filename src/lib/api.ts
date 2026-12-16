@@ -1310,6 +1310,10 @@ export async function registerUnifiedLead(payload: {
   preferredTestSlot?: string;
   peConflictNote?: string;
   note?: string;
+  referralCode?: string;
+  utmSource?: string;
+  utmCampaign?: string;
+  diagnosticSummary?: string;
   turnstileToken?: string;
 }): Promise<{
   ok: boolean;

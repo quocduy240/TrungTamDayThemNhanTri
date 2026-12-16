@@ -9,7 +9,7 @@ import {
   Phone,
 } from 'lucide-react';
 import type { SeasonVisualTheme } from '../lib/seasonalThemeEngine';
-import { sanitizeSafeUrl } from '../lib/contentStudioEngine';
+import { sanitizeSafeUrl } from '../lib/bannerUrlUtils';
 
 interface OnboardingStepsInfographicProps {
   seasonTheme: SeasonVisualTheme;

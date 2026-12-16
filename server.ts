@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import crypto from 'crypto';
 import express from 'express';
+import { registerSeoExpressRoutes } from './server/seoExpressRoutes.ts';
+import { registerPhase3RetentionRoutes } from './server/phase3RetentionRoutes.ts';
 import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
@@ -10816,6 +10818,10 @@ app.post('/api/v1/public/register-unified', (req, res) => {
     preferredTestSlot: typeof b.preferredTestSlot === 'string' ? b.preferredTestSlot : undefined,
     peConflictNote: typeof b.peConflictNote === 'string' ? b.peConflictNote : undefined,
     note: typeof b.note === 'string' ? b.note : undefined,
+    referralCode: typeof b.referralCode === 'string' ? b.referralCode : undefined,
+    utmSource: typeof b.utmSource === 'string' ? b.utmSource : undefined,
+    utmCampaign: typeof b.utmCampaign === 'string' ? b.utmCampaign : undefined,
+    diagnosticSummary: typeof b.diagnosticSummary === 'string' ? b.diagnosticSummary : undefined,
   });
   if (!result.ok) {
     res.status(400).json({ error: result.error });
@@ -11710,6 +11716,8 @@ app.use(
 
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
+  registerPhase3RetentionRoutes({ app, loadDb, requireAuth, isRateLimited });
+  registerSeoExpressRoutes(app, loadDb);
 
   if (!isProd) {
     // Vite 8 injects /@vite/client even when hmr/ws are false, which still attempts a doomed
