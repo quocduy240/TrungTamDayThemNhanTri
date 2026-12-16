@@ -44,6 +44,10 @@ import {
   StudentDigitalPortfolioCard,
   TeacherQuickGroupReviewPanel,
 } from '../RolePortalWidgets';
+
+const StudentPracticeArena = lazy(() =>
+  import('../StudentPracticeArena').then((m) => ({ default: m.StudentPracticeArena })),
+);
 import { StudentAssignedExamsAndSyncCard } from '../Sync360HubWidgets';
 
 const QuickClassBanner = lazy(() =>
@@ -918,6 +922,20 @@ export const ClassroomPortalView: React.FC<ClassroomPortalViewProps> = ({
                     Học sinh có thể làm bài ngay tại đây; đăng nhập Gmail để tự động lưu điểm vào Học bạ Online.
                   </p>
                 </div>
+
+                <Suspense
+                  fallback={
+                    <div className="p-5 bg-white border border-slate-200 rounded-2xl text-xs text-slate-500">
+                      Đang tải Đấu trường Tự Luyện chuyên đề Long Xuyên...
+                    </div>
+                  }
+                >
+                  <StudentPracticeArena
+                    currentUser={currentUser}
+                    student={workspace?.students?.[0] || null}
+                    liveExams={liveExams}
+                  />
+                </Suspense>
 
                 {activeExam ? (
                   <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">

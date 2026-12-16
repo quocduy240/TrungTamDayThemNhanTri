@@ -9,6 +9,7 @@ import {
   buildWeeklyDigestPayload,
   buildWeeklyZaloShareText,
 } from '../worker/lib/parentDigestRoutes.ts';
+import { getLocalWeeklyPracticeSummary } from './phase4Routes.ts';
 
 const RECITATION_FILE_PATH = path.resolve(process.cwd(), 'data', 'daily-recitation-logs.json');
 const DIGEST_TTL_MS = 14 * 24 * 60 * 60 * 1000;
@@ -249,11 +250,13 @@ export function registerPhase3RetentionRoutes(params: {
     const studentLogs = readLocalRecitations()
       .filter((r) => r.studentId === student.id)
       .sort((a, b) => b.sessionDate.localeCompare(a.sessionDate));
+    const practiceSummary = getLocalWeeklyPracticeSummary(student.id, 7);
     const payload = buildWeeklyDigestPayload(
       db,
       student,
       studentLogs,
       new Date(verified.exp).toISOString(),
+      practiceSummary,
     );
     res.setHeader('Cache-Control', 'private, max-age=300');
     res.json(payload);

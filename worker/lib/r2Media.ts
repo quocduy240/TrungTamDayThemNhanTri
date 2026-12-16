@@ -516,7 +516,11 @@ export async function serveBrandGalleryFromR2(
   if (bucket) {
     let obj = await bucket.get(exactKey);
     let source: 'exact' | 'pillar-master' = 'exact';
-    let cacheControl = isMaster ? 'public, max-age=31536000, immutable' : 'public, max-age=86400';
+    const hasImmutableVersion =
+      isMaster || /[-_][a-f0-9]{6,}\.[a-z0-9]+$/i.test(fileName) || /\d{10,}/.test(fileName);
+    let cacheControl = hasImmutableVersion
+      ? 'public, max-age=31536000, immutable'
+      : 'public, max-age=86400';
 
     if ((!obj || !obj.body) && !isMaster) {
       obj = await bucket.get(pillarSpec.masterR2Key);

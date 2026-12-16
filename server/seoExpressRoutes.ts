@@ -84,23 +84,21 @@ function injectMetaIntoHtml(
 
   let out = html
     .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
+    .replace(/<meta\b[^>]*\bname=["']description["'][^>]*\/?>/gi, '')
+    .replace(/<link\b[^>]*\brel=["']canonical["'][^>]*\/?>/gi, '')
     .replace(
-      /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
-      `<meta name="description" content="${safeDesc}" />`,
+      /<meta\b[^>]*\bproperty=["']og:(?:type|url|image|title|description)["'][^>]*\/?>/gi,
+      '',
     )
-    .replace(
-      /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
-      `<meta property="og:title" content="${safeTitle}" />`,
-    )
-    .replace(
-      /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
-      `<meta property="og:description" content="${safeDesc}" />`,
-    );
+    .replace(/<meta\b[^>]*\bname=["']twitter:[^"']*["'][^>]*\/?>/gi, '');
 
   const extraTags = [
+    `<meta name="description" content="${safeDesc}" />`,
     `<link rel="canonical" href="${safeCanonical}" />`,
     `<meta property="og:type" content="${meta.ogType}" />`,
     `<meta property="og:url" content="${safeCanonical}" />`,
+    `<meta property="og:title" content="${safeTitle}" />`,
+    `<meta property="og:description" content="${safeDesc}" />`,
     `<meta property="og:image" content="${safeImage}" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${safeTitle}" />`,

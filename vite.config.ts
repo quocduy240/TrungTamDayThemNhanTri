@@ -123,6 +123,14 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const distAiStudioDir = path.resolve(distDir, 'assets/aistudio');
+          if (fs.existsSync(distAiStudioDir)) {
+            for (const entry of fs.readdirSync(distAiStudioDir)) {
+              if (/\.md$/i.test(entry) || /^Paste_/i.test(entry)) {
+                fs.rmSync(path.join(distAiStudioDir, entry), {force: true});
+              }
+            }
+          }
         },
       },
     ],
@@ -132,6 +140,13 @@ export default defineConfig(() => {
       },
     },
     build: {
+      modulePreload: {
+        resolveDependencies: (_filename, deps) =>
+          deps.filter(
+            (dep) =>
+              !/vendor-(katex-mafs-three|recharts|xlsx|mammoth|firebase)/.test(dep),
+          ),
+      },
       rolldownOptions: {
         output: {
           codeSplitting: {

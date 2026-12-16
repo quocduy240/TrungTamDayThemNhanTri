@@ -5,6 +5,9 @@ import {
 import { handleSeoEdgeRoutes } from './lib/seoEdgeRoutes.ts';
 import { handlePocketCheckinRoutes } from './lib/pocketCheckinRoutes.ts';
 import { handleParentDigestRoutes } from './lib/parentDigestRoutes.ts';
+import { handleTuitionWebhookRoutes } from './lib/tuitionWebhookRoutes.ts';
+import { handlePracticeArenaRoutes } from './lib/practiceArenaRoutes.ts';
+import { handleLeadsAnalyticsRoutes } from './lib/leadsAnalyticsRoutes.ts';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
   FANPAGE_POSTS_FEED,
@@ -6913,52 +6916,21 @@ export async function handleApiRequest(
     return json({ ...result, stateVersion: db.stateVersion || 1 });
   }
 
-  if (method === 'POST' && pathname === '/api/v1/webhooks/bank-transfer') {
-    if (isWorkerRateLimited(request, 'bank-webhook', 30, 5 * 60_000)) {
-      return json({ error: 'Webhook nhận quá nhiều yêu cầu liên tiếp. Vui lòng thử lại sau.' }, 429);
-    }
-    const configuredSecret = (env.BANK_WEBHOOK_SECRET || '').trim();
-    if (!configuredSecret) {
-      return json(
-        { error: 'Chưa cấu hình BANK_WEBHOOK_SECRET trên Worker để kích hoạt webhook ngân hàng.' },
-        503,
-      );
-    }
-    const authHeader = request.headers.get('authorization') || '';
-    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const altHeader = (request.headers.get('x-webhook-secret') || '').trim();
-    const supplied = bearer || altHeader;
-    if (!supplied || !(await timingSafeStringEqual(supplied, configuredSecret))) {
-      return json({ error: 'Mã xác thực Webhook ngân hàng không hợp lệ.' }, 401);
-    }
-    const b = await readJson<Record<string, unknown>>();
-    const list: BankTransactionInput[] = Array.isArray(b.transactions)
-      ? (b.transactions as BankTransactionInput[])
-      : Array.isArray(b.data)
-        ? (b.data as Record<string, unknown>[]).map((row) => ({
-            reference: String(row.tid || row.referenceCode || row.id || ''),
-            description: String(row.description || row.content || ''),
-            amount: Number(row.amount || row.transferAmount || 0),
-            paidAt: typeof row.when === 'string' ? row.when.slice(0, 10) : todayIso(),
-          }))
-        : [
-            {
-              reference: String(b.referenceCode || b.reference || b.id || ''),
-              description: String(b.content || b.description || ''),
-              amount: Number(b.transferAmount || b.amount || 0),
-              paidAt: todayIso(),
-            },
-          ];
-    const db = await loadState(env);
-    const result = reconcileBankTransactions(db, list.slice(0, 200), {
-      email: 'bank-webhook@nhantri.system',
-      role: 'ADMIN',
-    });
-    if (result.matchedCount > 0) {
-      await saveState(env, db);
-    }
-    return json({ ok: true, ...result });
-  }
+  const tuitionWebhookResp = await handleTuitionWebhookRoutes({
+    request,
+    method,
+    pathname,
+    url,
+    env,
+    ctx,
+    user,
+    requireRole,
+    readJson,
+    json,
+    loadState,
+    saveState,
+  });
+  if (tuitionWebhookResp) return tuitionWebhookResp;
 
   const publicReceiptMatch = pathname.match(/^\/api\/v1\/public\/receipt\/([^/]+)$/);
   if (method === 'GET' && publicReceiptMatch) {
@@ -9034,6 +9006,33 @@ export async function handleApiRequest(
     loadState,
   });
   if (digestResp) return digestResp;
+
+  const practiceResp = await handlePracticeArenaRoutes({
+    request,
+    method,
+    pathname,
+    url,
+    env,
+    user,
+    requireRole,
+    readJson,
+    json,
+    loadState,
+  });
+  if (practiceResp) return practiceResp;
+
+  const leadsAnalyticsResp = await handleLeadsAnalyticsRoutes({
+    request,
+    method,
+    pathname,
+    url,
+    env,
+    user,
+    requireRole,
+    json,
+    loadState,
+  });
+  if (leadsAnalyticsResp) return leadsAnalyticsResp;
 
   if (method === 'POST' && pathname === '/api/v1/leads') {
     const db = await loadState(env);

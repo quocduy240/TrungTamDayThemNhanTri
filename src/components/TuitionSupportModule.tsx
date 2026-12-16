@@ -41,6 +41,10 @@ import { CenterClassSelect } from './CenterClassManagerPanel';
 import { DynamicPricingConfigPanel } from './DynamicPricingConfigPanel';
 import type { QuickDrawerTarget } from './EntityQuickDrawer';
 
+const TuitionZaloReminderDrawer = React.lazy(() =>
+  import('./TuitionZaloReminderDrawer').then((m) => ({ default: m.TuitionZaloReminderDrawer })),
+);
+
 interface TuitionViewProps {
   workspace: WorkspacePayload;
   siteConfig?: SiteConfig;
@@ -88,6 +92,7 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
   // Phase 4: Teacher Payroll & P&L Engine
   const [showPayrollPanel, setShowPayrollPanel] = useState(false);
   const [showBatchDispatch, setShowBatchDispatch] = useState(false);
+  const [showZaloDrawer, setShowZaloDrawer] = useState(false);
   const [showPricingConfig, setShowPricingConfig] = useState(false);
   const [payrollMonth, setPayrollMonth] = useState(defaultMonthLabel);
   const [payrollWeeks, setPayrollWeeks] = useState(4);
@@ -426,6 +431,14 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setShowZaloDrawer(true)}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border cursor-pointer whitespace-nowrap bg-emerald-700 text-white border-emerald-700 hover:bg-emerald-800 shadow-xs"
+            >
+              <QrCode className="w-4 h-4 shrink-0" />
+              <span>Nhắc phí Zalo &amp; Biên lai</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShowBatchDispatch((v) => !v)}
               className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border cursor-pointer whitespace-nowrap ${
                 showBatchDispatch
@@ -467,6 +480,19 @@ export const TuitionModule: React.FC<TuitionViewProps> = ({
           </div>
         )}
       </div>
+
+      {isAdmin && showZaloDrawer && (
+        <React.Suspense fallback={null}>
+          <TuitionZaloReminderDrawer
+            open={showZaloDrawer}
+            onClose={() => setShowZaloDrawer(false)}
+            tuitionRecords={workspace.tuition}
+            students={workspace.students}
+            siteConfig={siteConfig}
+            onNotice={setNotice}
+          />
+        </React.Suspense>
+      )}
 
       {/* Phase 5 Master Plan: Live Pricing & Dynamic Tokens KV Sync Panel */}
       {isAdmin && showPricingConfig && (

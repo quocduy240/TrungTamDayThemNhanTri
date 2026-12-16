@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  BarChart3,
   CalendarClock,
   Check,
   CheckCircle2,
@@ -24,6 +25,10 @@ import {
   TRIAL_LEAD_STATUS_LABELS,
 } from '../lib/upgradeWorkflowEngine';
 
+const CroFunnelAnalyticsPanel = React.lazy(() =>
+  import('./CroFunnelAnalyticsPanel').then((m) => ({ default: m.CroFunnelAnalyticsPanel })),
+);
+
 interface LeadsManagementModuleProps {
   workspace: WorkspacePayload;
   siteConfig: SiteConfig;
@@ -42,7 +47,7 @@ export const LeadsManagementModule: React.FC<LeadsManagementModuleProps> = ({
   workspace,
   onRefresh,
 }) => {
-  const [subTab, setSubTab] = useState<'LEADS' | 'MAKEUP'>('LEADS');
+  const [subTab, setSubTab] = useState<'LEADS' | 'ANALYTICS' | 'MAKEUP'>('LEADS');
   const [statusFilter, setStatusFilter] = useState<'ALL' | TrialLeadStatus>('ALL');
   const [search, setSearch] = useState('');
   const [busyId, setBusyId] = useState<string>('');
@@ -185,6 +190,16 @@ export const LeadsManagementModule: React.FC<LeadsManagementModuleProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setSubTab('ANALYTICS')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg cursor-pointer whitespace-nowrap ${
+              subTab === 'ANALYTICS' ? 'bg-white text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-950'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>Phễu CRO &amp; Referral</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setSubTab('MAKEUP')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg cursor-pointer whitespace-nowrap ${
               subTab === 'MAKEUP' ? 'bg-white text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-950'
@@ -227,7 +242,17 @@ export const LeadsManagementModule: React.FC<LeadsManagementModuleProps> = ({
         </div>
       )}
 
-      {subTab === 'LEADS' ? (
+      {subTab === 'ANALYTICS' ? (
+        <React.Suspense
+          fallback={
+            <div className="p-6 bg-white border border-slate-200 rounded-xl text-xs text-slate-500">
+              Đang tải bảng đo lường Phễu CRO &amp; Referral...
+            </div>
+          }
+        >
+          <CroFunnelAnalyticsPanel />
+        </React.Suspense>
+      ) : subTab === 'LEADS' ? (
         <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
           {/* Search & Status Filter Bar */}
           <div className="p-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">

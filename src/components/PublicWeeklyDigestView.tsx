@@ -73,6 +73,20 @@ interface WeeklyDigestPayload {
     transferMemo: string;
     vietQrUrl: string;
   } | null;
+  practiceSummary?: {
+    daysWindow: number;
+    attemptCount: number;
+    avgScore10: number;
+    totalQuestions: number;
+    totalCorrect: number;
+    weakTags: string[];
+    recentTopics: Array<{
+      topicSlug: string;
+      subject: string;
+      score10: number;
+      createdAt: string;
+    }>;
+  };
 }
 
 interface PublicWeeklyDigestViewProps {
@@ -221,6 +235,25 @@ export const PublicWeeklyDigestView: React.FC<PublicWeeklyDigestViewProps> = ({
                   </p>
                 </div>
               </div>
+
+              {data.practiceSummary && data.practiceSummary.attemptCount > 0 && (
+                <div className="pt-3 border-t border-slate-100 space-y-2">
+                  <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200 text-xs text-blue-950 space-y-1">
+                    <p className="font-bold">
+                      Tuần này con đã tự luyện{' '}
+                      <span className="font-mono-num">{data.practiceSummary.attemptCount} chuyên đề</span>
+                      , đạt trung bình{' '}
+                      <span className="font-mono-num">{data.practiceSummary.avgScore10}/10 điểm</span>{' '}
+                      ({data.practiceSummary.totalCorrect}/{data.practiceSummary.totalQuestions} câu đúng).
+                    </p>
+                    {data.practiceSummary.weakTags.length > 0 && (
+                      <p className="text-[11px] text-blue-900">
+                        Mảng cần ôn kỹ hơn: {data.practiceSummary.weakTags.slice(0, 3).join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
             </section>
 
             {/* Recitation Logs (Tổ GV Trả kiểm bài) */}

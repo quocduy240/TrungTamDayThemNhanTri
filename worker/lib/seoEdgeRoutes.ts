@@ -177,6 +177,7 @@ interface HtmlRewriterLike {
         setAttribute(name: string, value: string): void;
         setInnerContent(content: string, options?: { html?: boolean }): void;
         append(content: string, options?: { html?: boolean }): void;
+        remove(): void;
       }) => void;
     },
   ): HtmlRewriterLike;
@@ -202,9 +203,13 @@ function applySeoRewrite(
   const safeImage = meta.ogImage;
 
   const extraHeadParts = [
+    `<title>${escapeHtmlAttr(safeTitle)}</title>`,
+    `<meta name="description" content="${escapeHtmlAttr(safeDesc)}" />`,
     `<link rel="canonical" href="${escapeHtmlAttr(safeCanonical)}" />`,
     `<meta property="og:type" content="${meta.ogType}" />`,
     `<meta property="og:url" content="${escapeHtmlAttr(safeCanonical)}" />`,
+    `<meta property="og:title" content="${escapeHtmlAttr(safeTitle)}" />`,
+    `<meta property="og:description" content="${escapeHtmlAttr(safeDesc)}" />`,
     `<meta property="og:image" content="${escapeHtmlAttr(safeImage)}" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${escapeHtmlAttr(safeTitle)}" />`,
@@ -234,58 +239,38 @@ function applySeoRewrite(
   });
 
   if (typeof HTMLRewriter !== 'undefined') {
-    let sawTitle = false;
-    let sawDesc = false;
-    let sawOgTitle = false;
-    let sawOgDesc = false;
-
     const rewriter = new HTMLRewriter()
       .on('title', {
         element(el) {
-          sawTitle = true;
-          el.setInnerContent(safeTitle);
+          el.remove();
         },
       })
       .on('meta[name="description"]', {
         element(el) {
-          sawDesc = true;
-          el.setAttribute('content', safeDesc);
+          el.remove();
         },
       })
-      .on('meta[property="og:title"]', {
+      .on('link[rel="canonical"]', {
         element(el) {
-          sawOgTitle = true;
-          el.setAttribute('content', safeTitle);
+          el.remove();
         },
       })
-      .on('meta[property="og:description"]', {
+      .on(
+        'meta[property="og:type"], meta[property="og:url"], meta[property="og:image"], meta[property="og:title"], meta[property="og:description"]',
+        {
+          element(el) {
+            el.remove();
+          },
+        },
+      )
+      .on('meta[name^="twitter:"]', {
         element(el) {
-          sawOgDesc = true;
-          el.setAttribute('content', safeDesc);
+          el.remove();
         },
       })
       .on('head', {
         element(el) {
-          const fallbackTags: string[] = [];
-          if (!sawTitle) {
-            fallbackTags.push(`<title>${escapeHtmlAttr(safeTitle)}</title>`);
-          }
-          if (!sawDesc) {
-            fallbackTags.push(
-              `<meta name="description" content="${escapeHtmlAttr(safeDesc)}" />`,
-            );
-          }
-          if (!sawOgTitle) {
-            fallbackTags.push(
-              `<meta property="og:title" content="${escapeHtmlAttr(safeTitle)}" />`,
-            );
-          }
-          if (!sawOgDesc) {
-            fallbackTags.push(
-              `<meta property="og:description" content="${escapeHtmlAttr(safeDesc)}" />`,
-            );
-          }
-          el.append(`\n    ${[...fallbackTags, extraHeadHtml].join('\n    ')}\n  `, {
+          el.append(`\n    ${extraHeadHtml}\n  `, {
             html: true,
           });
         },

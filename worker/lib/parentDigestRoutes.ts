@@ -2,6 +2,10 @@ import type { AuthUser, DatabaseState, Student, UserRole } from '../../src/types
 import type { WorkerEnv } from './types.ts';
 import { getSessionSecret, isWorkerRateLimited, SECURITY_HEADERS } from './security.ts';
 import { listStudentRecitationLogs, type DailyRecitationLogRecord } from './pocketCheckinRoutes.ts';
+import {
+  getWeeklyPracticeSummary,
+  type WeeklyPracticeDigestSummary,
+} from './practiceArenaRoutes.ts';
 import { canUserAccessStudent } from '../../src/lib/unifiedSyncEngine.ts';
 import { buildTuitionTransferMemo, buildVietQrUrl } from '../../src/lib/vietqr.ts';
 
@@ -120,6 +124,7 @@ export function buildWeeklyDigestPayload(
   student: Student,
   recitationLogs: DailyRecitationLogRecord[],
   expiresAtIso: string,
+  practiceSummary?: WeeklyPracticeDigestSummary | null,
 ) {
   const now = Date.now();
   const fourteenDaysAgo = now - 14 * 24 * 60 * 60 * 1000;
@@ -235,6 +240,15 @@ export function buildWeeklyDigestPayload(
     recitations: recentRecitations,
     latestScores,
     tuitionCard,
+    practiceSummary: practiceSummary || {
+      daysWindow: 7,
+      attemptCount: 0,
+      avgScore10: 0,
+      totalQuestions: 0,
+      totalCorrect: 0,
+      weakTags: [],
+      recentTopics: [],
+    },
   };
 }
 
@@ -327,12 +341,16 @@ export async function handleParentDigestRoutes(
       return json({ error: 'Không tìm thấy hồ sơ học sinh cho Sổ liên lạc này.' }, 404);
     }
 
-    const recitations = await listStudentRecitationLogs(env.DB, student.id, 14);
+    const [recitations, practiceSummary] = await Promise.all([
+      listStudentRecitationLogs(env.DB, student.id, 14),
+      getWeeklyPracticeSummary(env.DB, student.id, 7),
+    ]);
     const payload = buildWeeklyDigestPayload(
       db,
       student,
       recitations,
       new Date(verified.exp).toISOString(),
+      practiceSummary,
     );
 
     return new Response(JSON.stringify(payload), {

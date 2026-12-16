@@ -262,8 +262,11 @@ export const HeroIntroCarousel: React.FC<HeroIntroCarouselProps> = ({
                 key={current.imageUrl}
                 src={sanitizeSafeUrl(current.imageUrl, true) || '/assets/activities/classroom_review.jpg'}
                 alt={current.title}
-                fetchPriority="high"
-                decoding="async"
+                width={960}
+                height={640}
+                fetchPriority={clampedIndex === 0 ? 'high' : 'auto'}
+                loading={clampedIndex === 0 ? 'eager' : 'lazy'}
+                decoding={clampedIndex === 0 ? 'sync' : 'async'}
                 referrerPolicy="no-referrer"
                 onError={(e) => {
                   const target = e.currentTarget;

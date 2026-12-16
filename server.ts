@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import express from 'express';
 import { registerSeoExpressRoutes } from './server/seoExpressRoutes.ts';
 import { registerPhase3RetentionRoutes } from './server/phase3RetentionRoutes.ts';
+import { registerPhase4Routes } from './server/phase4Routes.ts';
 import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
@@ -7420,56 +7421,7 @@ app.post('/api/v1/tuition/reconcile-statement', requireAuth(['ADMIN']), (req: Au
   res.json({ ...result, stateVersion: db.stateVersion || 1 });
 });
 
-app.post('/api/v1/webhooks/bank-transfer', (req, res) => {
-  const clientIp = req.ip || 'local';
-  if (isRateLimited(clientIp, 'bank-webhook', 30, 5 * 60_000)) {
-    res.status(429).json({ error: 'Webhook nhận quá nhiều yêu cầu liên tiếp. Vui lòng thử lại sau.' });
-    return;
-  }
-  const configuredSecret = (process.env.BANK_WEBHOOK_SECRET || '').trim();
-  if (!configuredSecret) {
-    res.status(503).json({
-      error: 'Chưa cấu hình BANK_WEBHOOK_SECRET trên máy chủ để kích hoạt webhook ngân hàng.',
-    });
-    return;
-  }
-  const authHeader = String(req.headers.authorization || '');
-  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  const altHeader = String(req.headers['x-webhook-secret'] || '').trim();
-  const supplied = bearer || altHeader;
-  if (!supplied || !timingSafeStringEqual(supplied, configuredSecret)) {
-    res.status(401).json({ error: 'Mã xác thực Webhook ngân hàng không hợp lệ.' });
-    return;
-  }
-  const b = req.body || {};
-  const list: BankTransactionInput[] = Array.isArray(b.transactions)
-    ? b.transactions
-    : Array.isArray(b.data)
-      ? b.data.map((row: Record<string, unknown>) => ({
-          reference: String(row.tid || row.referenceCode || row.id || ''),
-          description: String(row.description || row.content || ''),
-          amount: Number(row.amount || row.transferAmount || 0),
-          paidAt: typeof row.when === 'string' ? row.when.slice(0, 10) : todayIso(),
-        }))
-      : [
-          {
-            reference: String(b.referenceCode || b.reference || b.id || ''),
-            description: String(b.content || b.description || ''),
-            amount: Number(b.transferAmount || b.amount || 0),
-            paidAt: todayIso(),
-          },
-        ];
-
-  const db = loadDb();
-  const result = reconcileBankTransactions(db, list.slice(0, 200), {
-    email: 'bank-webhook@nhantri.system',
-    role: 'ADMIN',
-  });
-  if (result.matchedCount > 0) {
-    saveDb(db);
-  }
-  res.json({ ok: true, ...result });
-});
+// Phase 4A: /api/v1/webhooks/bank-transfer & /api/v1/tuition/bank-transactions moved to server/phase4Routes.ts
 
 app.get('/api/v1/public/receipt/:verifyToken', (req, res) => {
   const clientIp = req.ip || 'local';
@@ -11717,6 +11669,7 @@ app.use(
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
   registerPhase3RetentionRoutes({ app, loadDb, requireAuth, isRateLimited });
+  registerPhase4Routes({ app, loadDb, saveDb, requireAuth, isRateLimited });
   registerSeoExpressRoutes(app, loadDb);
 
   if (!isProd) {
