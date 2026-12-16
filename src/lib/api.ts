@@ -16,6 +16,7 @@ import type {
   DailyStudyChecklistItem,
   DynamicTokensPayload,
   EditorialArticle,
+  EducationLevel,
   EducationLevelVisibilityConfig,
   ExamArchiveItem,
   ExpenseRecord,
@@ -1287,10 +1288,66 @@ export async function submitTrialLead(payload: {
   });
 }
 
+export async function registerUnifiedLead(payload: {
+  source?: string;
+  applicantRole?: 'PARENT' | 'STUDENT';
+  parentName?: string;
+  studentName?: string;
+  parentOrStudentName?: string;
+  phone: string;
+  grade: number;
+  level?: EducationLevel;
+  school?: string;
+  campus?: 'CS1' | 'CS2';
+  courseId?: string;
+  selectedSubjects?: string[];
+  hasBoarding?: boolean;
+  hasShuttle?: boolean;
+  annualPrepaid?: boolean;
+  siblingCount?: number;
+  estimatedMonthlyFee?: number;
+  estimatedTotalFee?: number;
+  preferredTestSlot?: string;
+  peConflictNote?: string;
+  note?: string;
+  turnstileToken?: string;
+}): Promise<{
+  ok: boolean;
+  lead: import('../types').UnifiedLeadRecord;
+  trackingCode: string;
+  deduplicated?: boolean;
+}> {
+  return apiRequest('/api/v1/public/register-unified', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateUnifiedLeadStep2(
+  trackingCode: string,
+  payload: {
+    phoneLast4: string;
+    school?: string;
+    preferredTestSlot?: string;
+    peConflictNote?: string;
+    note?: string;
+    studentName?: string;
+  },
+): Promise<{ ok: boolean; lead: import('../types').UnifiedLeadRecord }> {
+  return apiRequest(`/api/v1/public/register-unified/${encodeURIComponent(trackingCode)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function updateTrialLeadStatus(
   leadId: string,
-  patch: { status?: TrialLeadStatus; staffNote?: string },
-): Promise<{ lead: TrialLeadRecord }> {
+  patch: {
+    status?: TrialLeadStatus | import('../types').UnifiedLeadStatus;
+    staffNote?: string;
+    convertToStudent?: boolean;
+  },
+): Promise<{ lead: TrialLeadRecord; student?: Student }> {
   return apiRequest(`/api/v1/leads/${encodeURIComponent(leadId)}`, {
     method: 'PATCH',
     body: JSON.stringify(patch),

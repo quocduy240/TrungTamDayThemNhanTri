@@ -335,6 +335,10 @@ import {
 import { handleEdgePlatformRoutes } from './lib/edgeRoutes.ts';
 import { getEdgeCachedJson, putEdgeCachedJson } from './lib/edgeCache.ts';
 import { processPendingEdgeJobs } from './lib/jobQueue.ts';
+import {
+  handleUnifiedLeadRoutes,
+  mergeWorkspaceLeadsWithD1,
+} from './lib/unifiedLeadsRoutes.ts';
 export { NhanTriRealtimeHub } from './lib/realtimeHub.ts';
 import {
   SECURITY_HEADERS,
@@ -1858,7 +1862,7 @@ export async function handleApiRequest(
       timetableUpdatedAt: db.timetableUpdatedAt || new Date().toISOString(),
       timetableVersion: db.timetableVersion || 1,
       stateVersion: db.stateVersion || 1,
-      trialLeads: isManagerUser ? (db.trialLeads || []) : [],
+      trialLeads: isManagerUser ? await mergeWorkspaceLeadsWithD1(env, db.trialLeads || []) : [],
       makeupRequests: isStaff
         ? (db.makeupRequests || [])
         : (db.makeupRequests || []).filter((m) => allowedIds.has(m.studentId)),
@@ -8983,7 +8987,23 @@ export async function handleApiRequest(
     return json({ item: result.item }, 201);
   }
 
-  // PHASE 2-4 DETERMINISTIC WORKFLOW ROUTES (LEADS / MAKEUP / CHECKLIST / QUICK REVIEW)
+  // PHASE 2 UNIFIED D1 LEADS FUNNEL (Direct D1 write without nhantri_state overwrite + CMS merge)
+  const unifiedLeadResp = await handleUnifiedLeadRoutes({
+    request,
+    method,
+    pathname,
+    url,
+    env,
+    ctx,
+    user,
+    requireRole,
+    readJson,
+    json,
+    loadState,
+    saveState,
+  });
+  if (unifiedLeadResp) return unifiedLeadResp;
+
   if (method === 'POST' && pathname === '/api/v1/leads') {
     const db = await loadState(env);
     const body = await readJson<Record<string, unknown>>();
@@ -8991,30 +9011,6 @@ export async function handleApiRequest(
     if (!result.ok) return json({ error: result.error }, 400);
     await saveState(env, db);
     return json({ lead: result.lead }, 201);
-  }
-
-  if (method === 'GET' && pathname === '/api/v1/leads') {
-    const denied = requireRole(['MANAGER']);
-    if (denied) return denied;
-    const db = await loadState(env);
-    return json({ leads: db.trialLeads || [] });
-  }
-
-  const leadPatchMatch = pathname.match(/^\/api\/v1\/leads\/([^/]+)$/);
-  if (method === 'PATCH' && leadPatchMatch) {
-    const denied = requireRole(['MANAGER']);
-    if (denied) return denied;
-    const db = await loadState(env);
-    const body = await readJson<Record<string, unknown>>();
-    const result = updateTrialLeadInState(
-      db,
-      decodeURIComponent(leadPatchMatch[1]),
-      body || {},
-      user!.name,
-    );
-    if (!result.ok) return json({ error: result.error }, 404);
-    await saveState(env, db);
-    return json({ lead: result.lead });
   }
 
   if (method === 'POST' && pathname === '/api/v1/makeup-requests') {

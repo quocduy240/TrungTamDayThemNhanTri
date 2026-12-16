@@ -19,6 +19,15 @@ import {
   listLocalBrandGalleryKeys,
 } from './server/db.ts';
 import { queryGdptGradebook } from './src/lib/gdptD1Repository.ts';
+import {
+  createOrMergeLocalUnifiedLead,
+  getLocalUnifiedLeadById,
+  listLocalUnifiedLeads,
+  mergeLocalWorkspaceLeads,
+  updateLocalUnifiedLeadDetails,
+  updateLocalUnifiedLeadStatus,
+} from './server/unifiedLeadsStore.ts';
+import { unifiedLeadToTrialLeadRecord } from './worker/lib/unifiedLeadsRepository.ts';
 import { FANPAGE_POSTS_FEED, OFFICIAL_FANPAGE_URL, REAL_CENTER_GALLERY } from './server/seedData.ts';
 import {
   queryAuditLogsDirectD1,
@@ -155,6 +164,7 @@ import { sanitizeSchoolCatalog } from './src/lib/schoolCatalog.ts';
 import { fuzzyMatchStudentInClass, normalizeExamType } from './src/lib/scoreSmartEngine.ts';
 import {
   generateQrToken,
+  buildDeterministicQrToken,
   generateSmartStudentCode,
 } from './src/lib/smartCodeAndQr.ts';
 import {
@@ -1797,7 +1807,7 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
     timetableUpdatedAt: db.timetableUpdatedAt || new Date().toISOString(),
     timetableVersion: db.timetableVersion || 1,
     stateVersion: db.stateVersion || 1,
-    trialLeads: isManagerUser ? (db.trialLeads || []) : [],
+    trialLeads: isManagerUser ? mergeLocalWorkspaceLeads(db.trialLeads || []) : [],
     makeupRequests: isStaff
       ? (db.makeupRequests || [])
       : (db.makeupRequests || []).filter((m) => allowedStudentIds.has(m.studentId)),
@@ -10770,8 +10780,79 @@ app.post('/api/library/resources', requireAuth(EXAM_STUDIO_STAFF_ROLES), (req: A
 });
 
 // ============================================================
-// PHASE 2-4 DETERMINISTIC WORKFLOW ROUTES (LEADS / MAKEUP / CHECKLIST / QUICK REVIEW)
+// PHASE 2 UNIFIED 2-STEP LEADS FUNNEL (DECOUPLED FROM nhantri_state)
 // ============================================================
+
+app.post('/api/v1/public/register-unified', (req, res) => {
+  const clientIp = String(req.ip || req.socket.remoteAddress || 'local');
+  if (isRateLimited(clientIp, 'unified-lead', 8, 60_000)) {
+    res.status(429).json({
+      error:
+        'Bạn gửi yêu cầu hơi nhanh. Vui lòng thử lại sau 1 phút hoặc nhắn Zalo 0383.884.575.',
+    });
+    return;
+  }
+  const b = (req.body || {}) as Record<string, unknown>;
+  const result = createOrMergeLocalUnifiedLead({
+    source: typeof b.source === 'string' ? b.source : 'LANDING_CTA',
+    applicantRole: typeof b.applicantRole === 'string' ? b.applicantRole : 'PARENT',
+    parentName: typeof b.parentName === 'string' ? b.parentName : undefined,
+    studentName: typeof b.studentName === 'string' ? b.studentName : undefined,
+    parentOrStudentName:
+      typeof b.parentOrStudentName === 'string' ? b.parentOrStudentName : undefined,
+    phone: typeof b.phone === 'string' ? b.phone : '',
+    grade: Number(b.grade),
+    level: typeof b.level === 'string' ? b.level : undefined,
+    school: typeof b.school === 'string' ? b.school : undefined,
+    campus: typeof b.campus === 'string' ? b.campus : undefined,
+    courseId: typeof b.courseId === 'string' ? b.courseId : undefined,
+    selectedSubjects: Array.isArray(b.selectedSubjects) ? (b.selectedSubjects as string[]) : undefined,
+    hasBoarding: Boolean(b.hasBoarding),
+    hasShuttle: Boolean(b.hasShuttle),
+    annualPrepaid: Boolean(b.annualPrepaid),
+    siblingCount: Number(b.siblingCount || 1),
+    estimatedMonthlyFee: Number(b.estimatedMonthlyFee || 0),
+    estimatedTotalFee: Number(b.estimatedTotalFee || 0),
+    preferredTestSlot: typeof b.preferredTestSlot === 'string' ? b.preferredTestSlot : undefined,
+    peConflictNote: typeof b.peConflictNote === 'string' ? b.peConflictNote : undefined,
+    note: typeof b.note === 'string' ? b.note : undefined,
+  });
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.status(result.deduplicated ? 200 : 201).json({
+    ok: true,
+    lead: result.lead,
+    trackingCode: result.lead.trackingCode,
+    deduplicated: result.deduplicated,
+  });
+});
+
+app.patch('/api/v1/public/register-unified/:trackingCode', (req, res) => {
+  const clientIp = String(req.ip || req.socket.remoteAddress || 'local');
+  if (isRateLimited(clientIp, 'unified-lead-patch', 12, 60_000)) {
+    res.status(429).json({ error: 'Thao tác quá nhanh. Vui lòng thử lại sau ít giây.' });
+    return;
+  }
+  const b = (req.body || {}) as Record<string, unknown>;
+  const result = updateLocalUnifiedLeadDetails(
+    String(req.params.trackingCode || ''),
+    String(b.phoneLast4 || ''),
+    {
+      school: typeof b.school === 'string' ? b.school : undefined,
+      preferredTestSlot: typeof b.preferredTestSlot === 'string' ? b.preferredTestSlot : undefined,
+      peConflictNote: typeof b.peConflictNote === 'string' ? b.peConflictNote : undefined,
+      note: typeof b.note === 'string' ? b.note : undefined,
+      studentName: typeof b.studentName === 'string' ? b.studentName : undefined,
+    },
+  );
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  res.json({ ok: true, lead: result.lead });
+});
 
 app.post('/api/v1/leads', (req, res) => {
   const clientIp = String(req.ip || req.socket.remoteAddress || 'local');
@@ -10791,19 +10872,114 @@ app.post('/api/v1/leads', (req, res) => {
   res.status(201).json({ lead: result.lead });
 });
 
-app.get('/api/v1/leads', requireAuth(['MANAGER']), (_req, res) => {
+app.get('/api/v1/leads', requireAuth(['MANAGER']), (req, res) => {
+  const statusFilter = typeof req.query.status === 'string' ? req.query.status : undefined;
   const db = loadDb();
-  res.json({ leads: db.trialLeads || [] });
+  const localUnified = listLocalUnifiedLeads(statusFilter);
+  const mappedUnified = localUnified.map(unifiedLeadToTrialLeadRecord);
+  const seen = new Set(mappedUnified.map((l) => l.trackingCode.toUpperCase()));
+  const legacyFiltered = (db.trialLeads || []).filter((l) => {
+    if (seen.has(String(l.trackingCode || '').toUpperCase())) return false;
+    if (statusFilter && statusFilter !== 'ALL' && l.status !== statusFilter) return false;
+    return true;
+  });
+  const merged = [...mappedUnified, ...legacyFiltered].sort(
+    (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime(),
+  );
+  res.json({ leads: merged, unifiedLeads: localUnified });
 });
 
 app.patch('/api/v1/leads/:id', requireAuth(['MANAGER']), (req: AuthedRequest, res) => {
+  const leadId = String(req.params.id || '');
+  const body = (req.body || {}) as Record<string, unknown>;
+  const existingUnified = getLocalUnifiedLeadById(leadId);
+  if (existingUnified) {
+    if (body.convertToStudent === true && !existingUnified.convertedStudentId) {
+      const db = loadDb();
+      const fullName = (
+        existingUnified.studentName ||
+        existingUnified.parentName ||
+        `Học sinh ${existingUnified.trackingCode}`
+      ).trim();
+      const centerClass = `Lớp ${existingUnified.grade}A`;
+      const code = generateSmartStudentCode(
+        centerClass,
+        (db.students || []).map((s) => s.code),
+        { fallbackGrade: existingUnified.grade },
+      );
+      const id = `st_${crypto.randomBytes(6).toString('hex')}`;
+      const peMatch = String(existingUnified.peConflictNote || '').match(/T([2-7])|th[ứu]\s*([2-7])/i);
+      const peConflictDay = peMatch
+        ? (`T${peMatch[1] || peMatch[2]}` as 'T2' | 'T3' | 'T4' | 'T5' | 'T6' | 'T7')
+        : undefined;
+      const newStudent: Student = {
+        id,
+        code,
+        fullName,
+        grade: existingUnified.grade,
+        level: existingUnified.level,
+        centerClass,
+        school: existingUnified.school || 'Đang cập nhật',
+        schoolClass: `${existingUnified.grade}A`,
+        homeroomTeacher: '',
+        room: existingUnified.campus === 'CS2' ? 'Cơ sở 2' : 'Phòng 1',
+        parentName: existingUnified.parentName || fullName,
+        parentPhone: existingUnified.phone,
+        parentZalo: existingUnified.phone,
+        packageType: existingUnified.level === 'CAP_3' ? 'PER_SUBJECT' : 'ALL_IN_ONE',
+        hasBoarding: existingUnified.hasBoarding,
+        hasShuttle: existingUnified.hasShuttle,
+        annualPrepaid: existingUnified.annualPrepaid,
+        peConflictDay,
+        enrolledSubjects:
+          existingUnified.selectedSubjects.length > 0
+            ? existingUnified.selectedSubjects
+            : ['Toán', 'Ngữ văn', 'Tiếng Anh'],
+        status: 'ACTIVE',
+        qrToken: buildDeterministicQrToken(id, code),
+      };
+      db.students = [newStudent, ...(db.students || [])];
+      saveDb(db);
+      const updated = updateLocalUnifiedLeadStatus(existingUnified.id, {
+        status: 'ENROLLED',
+        note:
+          typeof body.staffNote === 'string'
+            ? body.staffNote
+            : typeof body.note === 'string'
+              ? body.note
+              : existingUnified.note,
+        convertedStudentId: newStudent.id,
+      });
+      res.json({
+        lead: unifiedLeadToTrialLeadRecord(updated || existingUnified),
+        unifiedLead: updated || existingUnified,
+        student: newStudent,
+      });
+      return;
+    }
+
+    const updated = updateLocalUnifiedLeadStatus(existingUnified.id, {
+      status: typeof body.status === 'string' ? body.status : undefined,
+      note:
+        typeof body.staffNote === 'string'
+          ? body.staffNote
+          : typeof body.note === 'string'
+            ? body.note
+            : undefined,
+      convertedStudentId:
+        typeof body.convertedStudentId === 'string' ? body.convertedStudentId : undefined,
+    });
+    if (updated) {
+      res.json({
+        lead: unifiedLeadToTrialLeadRecord(updated),
+        unifiedLead: updated,
+      });
+      return;
+    }
+  }
+
   const db = loadDb();
-  const result = updateTrialLeadInState(
-    db,
-    String(req.params.id || ''),
-    (req.body || {}) as Record<string, unknown>,
-    req.user!.name,
-  );
+  const result = updateTrialLeadInState(db, leadId, body, req.user!.name);
   if (!result.ok) {
     res.status(404).json({ error: result.error });
     return;

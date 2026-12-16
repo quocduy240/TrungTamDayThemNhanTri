@@ -138,7 +138,7 @@ export const FacultyDirectoryShowcase: React.FC<FacultyDirectoryShowcaseProps> =
     );
   }, [teachers, levelFilter, subjectFilter]);
 
-  const displayedTeachers = showAll ? filteredTeachers : filteredTeachers.slice(0, 8);
+  const displayedTeachers = showAll ? filteredTeachers : filteredTeachers.slice(0, 6);
 
   return (
     <section id="doi-ngu-gv" className="max-w-7xl mx-auto px-4 sm:px-6 py-16 sm:py-20">
@@ -432,16 +432,16 @@ export const FacultyDirectoryShowcase: React.FC<FacultyDirectoryShowcaseProps> =
         </div>
       )}
 
-      {filteredTeachers.length > 8 && (
+      {filteredTeachers.length > 6 && (
         <div className="mt-7 text-center">
           <button
             type="button"
             onClick={() => setShowAll((prev) => !prev)}
-            className="px-5 py-2.5 text-xs font-bold text-blue-950 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition-colors cursor-pointer"
+            className="min-h-[42px] px-5 py-2.5 text-xs font-bold text-blue-950 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition-colors cursor-pointer"
           >
             {showAll
               ? 'Thu gọn danh sách'
-              : `Xem thêm ${filteredTeachers.length - 8} giáo viên khác`}
+              : `Xem toàn bộ ${filteredTeachers.length} thầy cô`}
           </button>
         </div>
       )}

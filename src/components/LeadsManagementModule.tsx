@@ -8,6 +8,7 @@ import {
   Phone,
   Search,
   Sparkles,
+  UserCheck,
   UserPlus,
 } from 'lucide-react';
 import type { MakeupClassRequest, SiteConfig, TrialLeadRecord, TrialLeadStatus } from '../types';
@@ -62,7 +63,9 @@ export const LeadsManagementModule: React.FC<LeadsManagementModuleProps> = ({
         l.phone.includes(q) ||
         l.school.toLowerCase().includes(q) ||
         l.trackingCode.toLowerCase().includes(q) ||
-        l.levelLabel.toLowerCase().includes(q)
+        l.levelLabel.toLowerCase().includes(q) ||
+        (l.preferredTestSlot || '').toLowerCase().includes(q) ||
+        (l.peConflictNote || '').toLowerCase().includes(q)
       );
     });
   }, [leads, statusFilter, search]);
@@ -103,6 +106,32 @@ export const LeadsManagementModule: React.FC<LeadsManagementModuleProps> = ({
       });
       setFeedback(`Đã lưu ghi chú chăm sóc cho ${lead.parentOrStudentName}.`);
       await onRefresh();
+    } finally {
+      setBusyId('');
+    }
+  }
+
+  async function handleConvertToStudent(lead: TrialLeadRecord) {
+    setBusyId(lead.id);
+    setFeedback(null);
+    try {
+      const res = await updateTrialLeadStatus(lead.id, {
+        convertToStudent: true,
+        staffNote: (noteDrafts[lead.id] ?? lead.staffNote ?? '').trim() || undefined,
+      });
+      const createdCode = res.student?.code || res.student?.id || '';
+      setFeedback(
+        createdCode
+          ? `Đã chuyển hồ sơ ${lead.trackingCode} (${lead.parentOrStudentName}) thành Học sinh chính thức (${createdCode}).`
+          : `Đã chuyển hồ sơ ${lead.trackingCode} thành Học sinh chính thức.`,
+      );
+      await onRefresh();
+    } catch (err: unknown) {
+      setFeedback(
+        err instanceof Error
+          ? err.message
+          : 'Không thể chuyển hồ sơ sang Học sinh chính thức. Vui lòng thử lại.',
+      );
     } finally {
       setBusyId('');
     }
@@ -208,7 +237,7 @@ export const LeadsManagementModule: React.FC<LeadsManagementModuleProps> = ({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Tìm theo họ tên, SĐT Zalo, trường học, mã NT-TV..."
+                placeholder="Tìm theo họ tên, SĐT Zalo, trường học, mã DK- / NT-TV..."
                 className="w-full min-h-[40px] pl-9 pr-3 text-xs border border-slate-300 rounded-xl focus:outline-none focus:border-blue-900"
               />
             </div>
@@ -260,6 +289,16 @@ export const LeadsManagementModule: React.FC<LeadsManagementModuleProps> = ({
                         <span className="font-mono-num text-xs font-extrabold text-blue-900">
                           {lead.trackingCode}
                         </span>
+                        {lead.isUnifiedD1 && (
+                          <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                            D1 Trực tiếp
+                          </span>
+                        )}
+                        {lead.convertedStudentId && (
+                          <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-blue-50 text-blue-900 border border-blue-200">
+                            Đã chuyển HS chính thức
+                          </span>
+                        )}
                         <span className="text-slate-300">·</span>
                         <span className="text-sm font-extrabold text-slate-950">
                           {lead.parentOrStudentName}
@@ -282,14 +321,38 @@ export const LeadsManagementModule: React.FC<LeadsManagementModuleProps> = ({
                           : ''}
                       </p>
 
-                      {typeof lead.estimatedTotalFee === 'number' && lead.estimatedTotalFee > 0 && (
+                      {((typeof lead.estimatedTotalFee === 'number' && lead.estimatedTotalFee > 0) ||
+                        (typeof lead.estimatedMonthlyFee === 'number' &&
+                          lead.estimatedMonthlyFee > 0)) && (
                         <p className="text-xs font-mono-num font-bold text-emerald-800">
-                          Dự toán học phí: {formatVnd(lead.estimatedTotalFee)}
-                          {lead.estimatedMonthlyFee && lead.annualPrepaid
-                            ? ` (quy đổi ~${formatVnd(lead.estimatedMonthlyFee)}/tháng)`
+                          Dự toán học phí:{' '}
+                          {lead.estimatedMonthlyFee && lead.estimatedMonthlyFee > 0
+                            ? `${formatVnd(lead.estimatedMonthlyFee)}/tháng`
+                            : formatVnd(lead.estimatedTotalFee || 0)}
+                          {lead.estimatedTotalFee &&
+                          lead.estimatedMonthlyFee &&
+                          lead.estimatedTotalFee > lead.estimatedMonthlyFee
+                            ? ` · Tổng gói ${formatVnd(lead.estimatedTotalFee)}`
                             : ''}
                         </p>
                       )}
+
+                      {(lead.preferredTestSlot || lead.peConflictNote) && (
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs">
+                          {lead.preferredTestSlot && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-blue-900 font-semibold border border-blue-200/80">
+                              <CalendarClock className="w-3.5 h-3.5 shrink-0" />
+                              <span>Hẹn test: {lead.preferredTestSlot}</span>
+                            </span>
+                          )}
+                          {lead.peConflictNote && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 font-semibold border border-amber-200/80">
+                              <span>Trùng Thể dục: {lead.peConflictNote}</span>
+                            </span>
+                          )}
+                        </div>
+                      )}
+
                       {lead.note && (
                         <p className="text-xs text-slate-600 italic">Ghi chú PH: “{lead.note}”</p>
                       )}
@@ -310,6 +373,18 @@ export const LeadsManagementModule: React.FC<LeadsManagementModuleProps> = ({
                           </option>
                         ))}
                       </select>
+
+                      {!lead.convertedStudentId && (
+                        <button
+                          type="button"
+                          disabled={busyId === lead.id}
+                          onClick={() => void handleConvertToStudent(lead)}
+                          className="min-h-[38px] px-3 text-xs font-bold text-emerald-950 bg-emerald-100 hover:bg-emerald-200 disabled:opacity-60 rounded-lg inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        >
+                          <UserCheck className="w-3.5 h-3.5" />
+                          <span>Chuyển thành HS chính thức</span>
+                        </button>
+                      )}
 
                       <button
                         type="button"

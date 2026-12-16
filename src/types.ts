@@ -1378,6 +1378,37 @@ export interface Timeline360Item {
 export type VisionAnalysisMode = 'SCORE_PAPER' | 'EXAM_DIGITIZE' | 'SCHOOL_TIMETABLE';
 
 export type TrialLeadStatus = 'NEW' | 'CALLED_ZALO' | 'TEST_BOOKED' | 'ENROLLED' | 'ARCHIVED';
+export type UnifiedLeadStatus = 'NEW' | 'CONTACTED' | 'TEST_SCHEDULED' | 'ENROLLED' | 'ARCHIVED';
+
+export interface UnifiedLeadRecord {
+  id: string;
+  trackingCode: string;
+  source: string;
+  applicantRole: 'PARENT' | 'STUDENT';
+  parentName: string;
+  studentName: string;
+  phone: string;
+  phoneDigits: string;
+  grade: number;
+  level: EducationLevel;
+  school: string;
+  campus: 'CS1' | 'CS2';
+  courseId: string;
+  selectedSubjects: string[];
+  hasBoarding: boolean;
+  hasShuttle: boolean;
+  annualPrepaid: boolean;
+  siblingCount: number;
+  estimatedMonthlyFee: number;
+  estimatedTotalFee: number;
+  preferredTestSlot: string;
+  peConflictNote: string;
+  note: string;
+  status: UnifiedLeadStatus;
+  convertedStudentId: string;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface TrialLeadRecord {
   id: string;
@@ -1401,6 +1432,13 @@ export interface TrialLeadRecord {
   estimatedTotalFee?: number;
   note?: string;
   status: TrialLeadStatus;
+  unifiedStatus?: UnifiedLeadStatus;
+  courseId?: string;
+  campus?: string;
+  preferredTestSlot?: string;
+  peConflictNote?: string;
+  convertedStudentId?: string;
+  isUnifiedD1?: boolean;
   staffNote?: string;
   assignedBy?: string;
 }
