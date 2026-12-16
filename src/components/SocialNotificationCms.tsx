@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import {
   BellRing,
   CheckCircle2,
@@ -59,6 +59,10 @@ import { RichArticleBlocksStudio } from './RichArticleBlocksStudio';
 import { PromoBannerStudio } from './PromoBannerStudio';
 import { CommunityModerationAdminPanel, CommunitySocialFeed } from './CommunitySocialFeed';
 
+const SocialPublishingStudio = lazy(() =>
+  import('./SocialPublishingStudio').then((m) => ({ default: m.SocialPublishingStudio })),
+);
+
 interface SocialNotificationCmsProps {
   user: AuthUser;
   channels: SocialChannelConfig[];
@@ -100,7 +104,9 @@ export const SocialNotificationCms: React.FC<SocialNotificationCmsProps> = ({
   onRefresh,
 }) => {
   const isAdmin = user.role === 'SUPER_ADMIN' || user.role === 'ADMIN';
-  const [subTab, setSubTab] = useState<'ARTICLES' | 'BANNERS' | 'COMMUNITY' | 'SOCIAL' | 'REMINDERS'>('ARTICLES');
+  const [subTab, setSubTab] = useState<
+    'ARTICLES' | 'BANNERS' | 'COMMUNITY' | 'SOCIAL' | 'PUBLISHER' | 'REMINDERS'
+  >('ARTICLES');
 
   // Channel editing state
   const [editingChannels, setEditingChannels] = useState<Record<string, SocialChannelConfig>>(() =>
@@ -513,8 +519,19 @@ export const SocialNotificationCms: React.FC<SocialNotificationCmsProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setSubTab('PUBLISHER')}
+            className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+              subTab === 'PUBLISHER'
+                ? 'bg-[#1E3A8A] text-white'
+                : 'bg-amber-50 text-amber-950 border border-amber-200 hover:bg-amber-100'
+            }`}
+          >
+            Đăng MXH &amp; Hẹn lịch
+          </button>
+          <button
+            type="button"
             onClick={() => setSubTab('REMINDERS')}
-            className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap ${
+            className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
               subTab === 'REMINDERS'
                 ? 'bg-[#1E3A8A] text-white'
                 : 'bg-slate-100 text-slate-700 hover:bg-blue-50'
@@ -547,6 +564,16 @@ export const SocialNotificationCms: React.FC<SocialNotificationCmsProps> = ({
           courses={courses}
           onRefresh={onRefresh}
         />
+      ) : subTab === 'PUBLISHER' ? (
+        <Suspense
+          fallback={
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500">
+              Đang tải Studio Đăng MXH &amp; Ảnh Thương hiệu Nhân Trí...
+            </div>
+          }
+        >
+          <SocialPublishingStudio editorialArticles={editorialArticles} />
+        </Suspense>
       ) : subTab === 'BANNERS' ? (
         <PromoBannerStudio banners={promoBanners} onRefresh={onRefresh} />
       ) : subTab === 'COMMUNITY' ? (

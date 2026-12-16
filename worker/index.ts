@@ -8,6 +8,10 @@ import { handleParentDigestRoutes } from './lib/parentDigestRoutes.ts';
 import { handleTuitionWebhookRoutes } from './lib/tuitionWebhookRoutes.ts';
 import { handlePracticeArenaRoutes } from './lib/practiceArenaRoutes.ts';
 import { handleLeadsAnalyticsRoutes } from './lib/leadsAnalyticsRoutes.ts';
+import {
+  handleSocialPublisherRoutes,
+  processScheduledSocialPosts,
+} from './lib/socialPublisherRoutes.ts';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
   FANPAGE_POSTS_FEED,
@@ -6942,6 +6946,20 @@ export async function handleApiRequest(
   });
   if (tuitionWebhookResp) return tuitionWebhookResp;
 
+  const socialPublisherResp = await handleSocialPublisherRoutes({
+    request,
+    method,
+    pathname,
+    url,
+    env,
+    ctx,
+    user,
+    requireRole,
+    readJson,
+    json,
+  });
+  if (socialPublisherResp) return socialPublisherResp;
+
   const publicReceiptMatch = pathname.match(/^\/api\/v1\/public\/receipt\/([^/]+)$/);
   if (method === 'GET' && publicReceiptMatch) {
     if (isWorkerRateLimited(request, 'public-receipt', 30, 60_000)) {
@@ -9828,6 +9846,13 @@ export default {
       await processPendingEdgeJobs(env, db, 8);
     } catch {
       // Non-blocking background queue drain
+    }
+
+    // Process due scheduled social posts (Auto-API publish or Organic ready-to-copy reminder)
+    try {
+      await processScheduledSocialPosts(env);
+    } catch {
+      // Non-blocking social scheduler
     }
 
     await saveStateToEdge(env, db);

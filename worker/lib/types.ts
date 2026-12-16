@@ -114,6 +114,9 @@ export interface WorkerEnv {
   R2_SIGNING_SECRET?: string;
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;
+  FB_PAGE_ID?: string;
+  FB_PAGE_ACCESS_TOKEN?: string;
+  ZALO_OA_ACCESS_TOKEN?: string;
 }
 
 export class WorkerStateConflictError extends Error {
