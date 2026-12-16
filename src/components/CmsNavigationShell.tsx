@@ -43,7 +43,7 @@ import {
 } from '../lib/api';
 import { BrandLogo } from './BrandLogo';
 import { CmsCommandPalette } from './CmsCommandPalette';
-import { LevelVisibilityControl } from './LevelVisibilityControl';
+import { CmsCompactLevelVisButton } from './CmsCompactLevelVisButton';
 import { PWAInstallButton } from './PWAInstallPrompt';
 import { SyncStatusSubtlePill } from './ResponsiveUiKit';
 
@@ -182,9 +182,11 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
   const pendingLeavesCount =
     workspace?.teacherLeaves.filter((l) => l.status === 'PENDING').length ?? 0;
   const openTicketsCount = workspace?.tickets.filter((t) => t.status === 'OPEN').length ?? 0;
+  const newLeadsCount = workspace?.trialLeads?.filter((l) => l.status === 'NEW').length ?? 0;
   const newLeadsAndMakeupsCount =
-    (workspace?.trialLeads?.filter((l) => l.status === 'NEW').length ?? 0) +
-    (workspace?.makeupRequests?.filter((m) => m.status === 'PENDING').length ?? 0);
+    newLeadsCount + (workspace?.makeupRequests?.filter((m) => m.status === 'PENDING').length ?? 0);
+  const isManagementRole =
+    activeRole === 'SUPER_ADMIN' || activeRole === 'ADMIN' || activeRole === 'MANAGER';
 
   const navGroups = useMemo(() => {
     const opsChildren: HubChildTab[] = [
@@ -319,6 +321,7 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
             label: lang === 'vi' ? 'Tổng quan & Điều hành' : 'Overview & Ops',
             shortLabel: 'Tổng quan',
             icon: <LayoutDashboard className="w-4 h-4 shrink-0" />,
+            badgeCount: newLeadsAndMakeupsCount > 0 ? newLeadsAndMakeupsCount : undefined,
             children: opsChildren,
           },
           {
@@ -422,6 +425,7 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
     totalTeachersCount,
     pendingLeavesCount,
     openTicketsCount,
+    newLeadsAndMakeupsCount,
   ]);
 
   const allNavHubs = useMemo(() => navGroups.flatMap((g) => g.hubs), [navGroups]);
@@ -891,6 +895,17 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
                 )}
               </div>
             )}
+            {isTimetableManager(activeRole) && (
+              <div className="hidden sm:block">
+                <CmsCompactLevelVisButton
+                  visibility={activeLevelVisibility}
+                  canEdit={isTimetableManager(activeRole)}
+                  busy={levelVisBusy}
+                  onChange={onUpdateLevelVisibility}
+                  onOpenDetail={onOpenLevelVisDetail}
+                />
+              </div>
+            )}
             <a
               href={
                 typeof window !== 'undefined'
@@ -976,23 +991,6 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
           </div>
         </nav>
 
-        {/* 1-Click School-Level Visibility Bar (Hidden on smartphones to keep mobile chrome <=15%; accessible inside Mobile Menu Drawer) */}
-        {isTimetableManager(activeRole) && (
-          <div className="hidden sm:flex bg-slate-50/90 border-b border-slate-200 px-5 lg:px-8 py-1.5 items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-            <LevelVisibilityControl
-              variant="compact"
-              visibility={activeLevelVisibility}
-              canEdit={isTimetableManager(activeRole)}
-              busy={levelVisBusy}
-              onChange={onUpdateLevelVisibility}
-              onOpenDetail={onOpenLevelVisDetail}
-            />
-            <span className="text-[11px] text-slate-500 hidden lg:inline whitespace-nowrap shrink-0">
-              Bật/tắt 1 chạm để công khai hoặc tạm ẩn toàn khối trong từng cấp học
-            </span>
-          </div>
-        )}
-
         <main className="flex-1 p-3.5 sm:p-5 lg:p-8 pb-24 lg:pb-8 max-w-[1360px] w-full mx-auto min-w-0">
           {/* In-Page Grouped Hub Sub-Navigation Bar (Single-row scroll on mobile, clean wrap on desktop) */}
           {activeHub && activeHub.children.length > 1 && (
@@ -1000,12 +998,13 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
               <div className="flex items-center gap-1 overflow-x-auto no-scrollbar flex-nowrap sm:flex-wrap min-w-0">
                 {activeHub.children.map((child) => {
                   const isActiveChild = activeTab === child.id;
+                  const isPendingAlertTab = child.id === 'leads' || child.id === 'support';
                   return (
                     <button
                       key={child.id}
                       type="button"
                       onClick={() => onSelectTab(child.id)}
-                      className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      className={`inline-flex items-center gap-1.5 min-h-[42px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                         isActiveChild
                           ? 'bg-blue-900 text-white shadow-xs'
                           : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
@@ -1013,7 +1012,17 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
                     >
                       {child.icon}
                       <span>{child.label}</span>
-                      {typeof child.count === 'number' && (
+                      {typeof child.count === 'number' && child.count > 0 && isPendingAlertTab ? (
+                        <span
+                          className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] tabular-nums font-extrabold ${
+                            isActiveChild
+                              ? 'bg-amber-400 text-slate-950'
+                              : 'bg-red-600 text-white'
+                          }`}
+                        >
+                          {child.count > 99 ? '99+' : child.count}
+                        </span>
+                      ) : typeof child.count === 'number' ? (
                         <span
                           className={`text-[11px] tabular-nums font-bold ${
                             isActiveChild ? 'text-blue-200' : 'text-slate-500'
@@ -1021,7 +1030,7 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
                         >
                           · {child.count}
                         </span>
-                      )}
+                      ) : null}
                     </button>
                   );
                 })}
@@ -1034,39 +1043,71 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
           {children}
         </main>
 
-        {/* Mobile Fixed Bottom Navigation Bar (Thumb-Zone Ergonomics · 44px+ hitboxes) */}
+        {/* Mobile Fixed Bottom Navigation Bar (Role-Tailored Thumb-Zone · 44px+ hitboxes) */}
         <nav
           aria-label="Điều hướng nhanh quản trị trên điện thoại"
           className="lg:hidden fixed inset-x-0 bottom-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
         >
           <div className="grid grid-cols-5 h-[60px]">
-            {[
-              {
-                id: (activeRole === 'TEACHER' ? 'teacher-portal' : 'overview') as CmsTab,
-                label: activeRole === 'TEACHER' ? 'Của tôi' : 'Tổng quan',
-                icon:
-                  activeRole === 'TEACHER' ? (
-                    <UserCheck className="w-[18px] h-[18px]" />
-                  ) : (
-                    <LayoutDashboard className="w-[18px] h-[18px]" />
-                  ),
-              },
-              {
-                id: 'timetable' as CmsTab,
-                label: 'TKB',
-                icon: <Calendar className="w-[18px] h-[18px]" />,
-              },
-              {
-                id: 'students' as CmsTab,
-                label: 'Học sinh',
-                icon: <GraduationCap className="w-[18px] h-[18px]" />,
-              },
-              {
-                id: 'scores' as CmsTab,
-                label: 'Điểm số',
-                icon: <FileBarChart2 className="w-[18px] h-[18px]" />,
-              },
-            ].map((tab) => {
+            {(isManagementRole
+              ? [
+                  {
+                    id: 'overview' as CmsTab,
+                    label: 'Tổng quan',
+                    icon: <LayoutDashboard className="w-[18px] h-[18px]" />,
+                    badge: 0,
+                  },
+                  {
+                    id: 'leads' as CmsTab,
+                    label: 'Leads',
+                    icon: <UserCheck className="w-[18px] h-[18px]" />,
+                    badge: newLeadsCount,
+                  },
+                  {
+                    id: 'students' as CmsTab,
+                    label: 'Học sinh',
+                    icon: <GraduationCap className="w-[18px] h-[18px]" />,
+                    badge: 0,
+                  },
+                  {
+                    id: 'tuition' as CmsTab,
+                    label: 'Học phí',
+                    icon: <Wallet className="w-[18px] h-[18px]" />,
+                    badge: 0,
+                  },
+                ]
+              : [
+                  {
+                    id: (activeRole === 'TEACHER' ? 'teacher-portal' : 'overview') as CmsTab,
+                    label: activeRole === 'TEACHER' ? 'Của tôi' : 'Tổng quan',
+                    icon:
+                      activeRole === 'TEACHER' ? (
+                        <UserCheck className="w-[18px] h-[18px]" />
+                      ) : (
+                        <LayoutDashboard className="w-[18px] h-[18px]" />
+                      ),
+                    badge: 0,
+                  },
+                  {
+                    id: 'timetable' as CmsTab,
+                    label: 'TKB',
+                    icon: <Calendar className="w-[18px] h-[18px]" />,
+                    badge: 0,
+                  },
+                  {
+                    id: 'students' as CmsTab,
+                    label: 'Học sinh',
+                    icon: <GraduationCap className="w-[18px] h-[18px]" />,
+                    badge: 0,
+                  },
+                  {
+                    id: 'scores' as CmsTab,
+                    label: 'Điểm số',
+                    icon: <FileBarChart2 className="w-[18px] h-[18px]" />,
+                    badge: 0,
+                  },
+                ]
+            ).map((tab) => {
               const isActive = activeTab === tab.id;
               return (
                 <button
@@ -1078,12 +1119,22 @@ export const CmsNavigationShell: React.FC<CmsNavigationShellProps> = ({
                   }`}
                 >
                   {isActive && (
-                    <span aria-hidden="true" className="absolute top-0 inset-x-4 h-0.5 bg-blue-900 rounded-b-full" />
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-0 inset-x-4 h-0.5 bg-blue-900 rounded-b-full"
+                    />
                   )}
                   <span
-                    className={`p-1 rounded-lg transition-colors ${isActive ? 'bg-blue-50 text-blue-900' : ''}`}
+                    className={`relative p-1 rounded-lg transition-colors ${
+                      isActive ? 'bg-blue-50 text-blue-900' : ''
+                    }`}
                   >
                     {tab.icon}
+                    {tab.badge > 0 && (
+                      <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[9px] font-extrabold tabular-nums inline-flex items-center justify-center shadow-xs">
+                        {tab.badge > 99 ? '99+' : tab.badge}
+                      </span>
+                    )}
                   </span>
                   <span className="truncate max-w-full px-1">{tab.label}</span>
                 </button>
