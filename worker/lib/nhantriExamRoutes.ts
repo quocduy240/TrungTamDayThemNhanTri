@@ -30,6 +30,7 @@ import {
   handleNhanTriAdaptiveExamRoutes,
 } from './nhantriAdaptiveExamRoutes.ts';
 import { handleNhanTriSrsRoutes, recordWrongQuestionsToD1Srs } from './nhantriSrsRoutes.ts';
+import { handleNhanTriTksBankRoutes } from './nhantriTksProxyRoutes.ts';
 import type { WorkerEnv } from './types.ts';
 
 export * from './nhantriExamCore.ts';
@@ -64,6 +65,8 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
     return json({ error: 'CSDL Kho Đề Nhân Trí chưa sẵn sàng.' }, 503);
   }
 
+  const tksBankResponse = await handleNhanTriTksBankRoutes(ctx);
+  if (tksBankResponse) return tksBankResponse;
   const adaptiveResponse = await handleNhanTriAdaptiveExamRoutes(ctx);
   if (adaptiveResponse) return adaptiveResponse;
   const srsResponse = await handleNhanTriSrsRoutes(ctx);
@@ -148,14 +151,15 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
           );
         }
         const payload = (await res.json()) as unknown;
+        const pObj = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null;
+        const nestedData = pObj?.data && typeof pObj.data === 'object' ? (pObj.data as Record<string, unknown>) : null;
         rawList = Array.isArray(payload)
           ? payload
-          : payload && typeof payload === 'object'
-            ? ((payload as Record<string, unknown>).exams as unknown[]) ||
-              ((payload as Record<string, unknown>).items as unknown[]) ||
-              ((payload as Record<string, unknown>).data as unknown[]) ||
-              []
-            : [];
+          : (pObj?.exams as unknown[]) ||
+            (pObj?.items as unknown[]) ||
+            (nestedData?.items as unknown[]) ||
+            (Array.isArray(pObj?.data) ? (pObj.data as unknown[]) : []) ||
+            [];
       } catch (err) {
         return json(
           { error: `Không thể kết nối thuvientks: ${err instanceof Error ? err.message : 'Lỗi mạng'}` },

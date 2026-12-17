@@ -59,7 +59,11 @@ export interface TksNormalizedSections {
 }
 
 export interface TksNormalizedExam {
-  source: 'thuvientks';
+  source: 'thuvientks' | 'nhantri';
+  nativeExamId?: string;
+  isNativeInteractive?: boolean;
+  pdfUrl?: string;
+  teacherNote?: string;
   sourceExamId: string;
   accessCode: string;
   contentHash: string;
@@ -311,8 +315,19 @@ export function normalizeTksExamToNhanTriV1(raw: Record<string, unknown>): TksNo
     raw.contentHash || fnv1aHash(`${sourceExamId}|${accessCode}|${title}|${grade}|${totalQuestions}`),
   );
 
+  const rawPdf = typeof raw.pdfUrl === 'string' && /^https?:\/\//i.test(raw.pdfUrl) ? raw.pdfUrl : '';
+  const rawEmbed =
+    typeof raw.embedRoomUrl === 'string' && /^https?:\/\//i.test(raw.embedRoomUrl)
+      ? raw.embedRoomUrl
+      : rawPdf || buildTksEmbedRoomUrl(accessCode || sourceExamId);
+  const nativeExamId = typeof raw.id === 'string' && raw.id.startsWith('nt_') ? raw.id : undefined;
+
   return {
-    source: 'thuvientks',
+    source: raw.source === 'nhantri' || nativeExamId ? 'nhantri' : 'thuvientks',
+    nativeExamId,
+    isNativeInteractive: Boolean(raw.isNativeInteractive),
+    pdfUrl: rawPdf || (/\.pdf(\?|$)/i.test(rawEmbed) ? rawEmbed : undefined),
+    teacherNote: typeof raw.teacherNote === 'string' ? raw.teacherNote : undefined,
     sourceExamId,
     accessCode,
     contentHash,
@@ -325,7 +340,7 @@ export function normalizeTksExamToNhanTriV1(raw: Record<string, unknown>): TksNo
     totalQuestions,
     attemptCount: raw.attemptCount != null ? Number(raw.attemptCount) : undefined,
     hasAiSolutions: Boolean(raw.hasAiSolutions ?? raw.aiSolutionsCount),
-    embedRoomUrl: buildTksEmbedRoomUrl(accessCode || sourceExamId),
+    embedRoomUrl: rawEmbed,
     sections,
     syncedAt: String(raw.syncedAt || raw.updatedAt || new Date().toISOString()),
   };

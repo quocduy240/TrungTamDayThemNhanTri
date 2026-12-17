@@ -434,7 +434,7 @@ export const ExamLibraryModule: React.FC<ExamLibraryModuleProps> = ({
           }`}
         >
           <Globe className="w-4 h-4" />
-          <span>Kho Đề thuvientks (CBT)</span>
+          <span>Kho Đề Nhân Trí (500+ đề)</span>
         </button>
         <button
           type="button"
@@ -478,7 +478,7 @@ export const ExamLibraryModule: React.FC<ExamLibraryModuleProps> = ({
         <Suspense
           fallback={
             <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
-              Đang tải Kho Đề Thi CBT thuvientks...
+              Đang tải Kho Đề Thi Nhân Trí...
             </div>
           }
         >

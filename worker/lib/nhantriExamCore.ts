@@ -250,6 +250,82 @@ export function classifyBgdSections(questions: NhanTriExamQuestion[]): NhanTriEx
   return sections;
 }
 
+function parseGradeNumber(rawGrade: unknown, title = ''): number {
+  if (typeof rawGrade === 'number' && Number.isFinite(rawGrade) && rawGrade >= 1 && rawGrade <= 12) {
+    return Math.round(rawGrade);
+  }
+  const str = String(rawGrade ?? '').trim();
+  const match = str.match(/\b(1[0-2]|[1-9])\b/);
+  if (match) return Number(match[1]);
+  const titleMatch = String(title || '').match(/(?:lớp|lop|toán|toan|văn|van|anh|lý|ly|hóa|hoa|sinh|khtn)\s*(1[0-2]|[1-9])\b/i);
+  if (titleMatch) return Number(titleMatch[1]);
+  return 12;
+}
+
+function detectSubjectCode(rawSubject: unknown, title = ''): string {
+  const explicit = sanitizeText(rawSubject, 40).toLowerCase();
+  if (explicit && explicit !== 'all') return explicit;
+  const hay = String(title || '').toLowerCase();
+  if (/(tiếng anh|tieng anh|english)/i.test(hay)) return 'anh';
+  if (/(ngữ văn|ngu van|văn học)/i.test(hay)) return 'van';
+  if (/(vật lí|vật lý|vat ly|vat li)/i.test(hay)) return 'ly';
+  if (/(hóa học|hoa hoc)/i.test(hay)) return 'hoa';
+  if (/(sinh học|sinh hoc)/i.test(hay)) return 'sinh';
+  if (/(khoa học tự nhiên|khtn)/i.test(hay)) return 'khtn';
+  if (/(lịch sử|địa lí|địa lý|su dia)/i.test(hay)) return 'su_dia';
+  if (/(tin học|tin hoc)/i.test(hay)) return 'tin';
+  if (/(đánh giá năng lực|dgnl)/i.test(hay)) return 'dgnl';
+  return 'toan';
+}
+
+function extractFirstPdfUrl(raw: Record<string, unknown>): string {
+  const direct = sanitizeText(raw.pdf_url ?? raw.pdfUrl, 500);
+  if (/^https?:\/\//i.test(direct)) return direct;
+  const jsonVal = raw.pdf_urls_json ?? raw.pdfUrls;
+  let arr: unknown[] = [];
+  if (Array.isArray(jsonVal)) {
+    arr = jsonVal;
+  } else if (typeof jsonVal === 'string' && jsonVal.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(jsonVal);
+      if (Array.isArray(parsed)) arr = parsed;
+    } catch {
+      arr = [];
+    }
+  }
+  for (const item of arr) {
+    const candidate = sanitizeText(item, 500);
+    if (/^https?:\/\//i.test(candidate)) return candidate;
+  }
+  const sourceUrl = sanitizeText(raw.source_url ?? raw.sourceUrl, 500);
+  return /^https?:\/\//i.test(sourceUrl) ? sourceUrl : '';
+}
+
+function normalizeBlueprintAsQuestion(raw: unknown, idx: number): NhanTriExamQuestion {
+  const bp = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const partCode = String(bp.part_code || '').toUpperCase();
+  let type = 'mcq';
+  if (partCode.includes('TF')) type = 'true_false';
+  else if (partCode.includes('SHORT')) type = 'short_answer';
+  else if (partCode.includes('ESSAY')) type = 'essay';
+  const qNo = Number(bp.question_no ?? idx + 1) || idx + 1;
+  const cog = sanitizeText(bp.cognitive_level, 40);
+  const pts = bp.points != null ? `${bp.points}đ` : '';
+  const brief = sanitizeText(bp.yccd_brief || bp.topic || `Câu ${qNo}`, 600);
+  return {
+    id: sanitizeText(bp.id ? `bp_${bp.id}` : `bp_q_${qNo}`, 80),
+    index: qNo,
+    type,
+    stem: brief,
+    options: [],
+    explanation: [cog ? `Mức độ: ${cog}` : '', pts ? `Điểm chuẩn: ${pts}` : '', sanitizeText(bp.strand, 120)]
+      .filter(Boolean)
+      .join(' · '),
+    topic: sanitizeText(bp.topic || bp.strand, 120) || undefined,
+    mediaUrls: [],
+  };
+}
+
 export function normalizeImportedTksExam(
   raw: Record<string, unknown>,
   baseUrl = TKS_DEFAULT_BASE_URL,
@@ -258,9 +334,8 @@ export function normalizeImportedTksExam(
   const sourceExamId = sanitizeText(raw.source_exam_id || raw.sourceExamId || raw.id || raw.examId, 80);
   const accessCode = sanitizeText(raw.access_code || raw.accessCode || raw.code || raw.slug || sourceExamId, 64);
   const title = sanitizeText(raw.title || raw.name || `Đề thi ${accessCode || sourceExamId}`, 220);
-  const subject = sanitizeText(raw.subject || raw.subjectCode || 'toan', 40).toLowerCase() || 'toan';
-  const gradeNum = Number(raw.grade ?? raw.gradeLevel ?? 12);
-  const grade = Number.isFinite(gradeNum) && gradeNum >= 1 && gradeNum <= 12 ? Math.round(gradeNum) : 12;
+  const subject = detectSubjectCode(raw.subject || raw.subjectCode, title);
+  const grade = parseGradeNumber(raw.grade ?? raw.gradeLevel, title);
   const durationMinutes = Math.max(5, Math.min(240, Number(raw.duration_minutes ?? raw.durationMinutes ?? raw.duration ?? 90) || 90));
 
   let sections: NhanTriExamSections;
@@ -276,6 +351,8 @@ export function normalizeImportedTksExam(
         : [],
       other: Array.isArray(rawSec.other) ? rawSec.other.map((q, i) => normalizeRawQuestion(q, i, cleanBase)) : [],
     };
+  } else if (Array.isArray(raw.blueprints) && raw.blueprints.length > 0) {
+    sections = classifyBgdSections(raw.blueprints.map((bp, i) => normalizeBlueprintAsQuestion(bp, i)));
   } else {
     const rawList = Array.isArray(raw.questions) ? raw.questions : Array.isArray(raw.items) ? raw.items : [];
     sections = classifyBgdSections(rawList.map((q, i) => normalizeRawQuestion(q, i, cleanBase)));
@@ -286,13 +363,25 @@ export function normalizeImportedTksExam(
     sections.part2_true_false.length +
     sections.part3_short_answer.length +
     sections.other.length;
-  const totalQuestions = Math.max(counted, Number(raw.total_questions ?? raw.totalQuestions ?? raw.questionCount ?? 0) || 0);
+  const totalQuestions = Math.max(
+    counted,
+    Number(raw.total_questions ?? raw.totalQuestions ?? raw.questionCount ?? raw.parsed_question_count ?? 0) || 0,
+  );
   const contentHash = sanitizeText(
     raw.content_hash || raw.contentHash || fnv1aHash(`${sourceExamId}|${accessCode}|${title}|${grade}|${totalQuestions}`),
     80,
   );
-  const id = sanitizeText(raw.id, 100) || `nt_tks_${sourceExamId || contentHash}`;
+  const id = sanitizeText(raw.id && String(raw.id).startsWith('nt_') ? raw.id : '', 100) || `nt_tks_${sourceExamId || contentHash}`;
   const now = new Date().toISOString();
+  const pdfOrSourceUrl = extractFirstPdfUrl(raw);
+  const examPeriod = sanitizeText(raw.exam_period ?? raw.examPeriod, 80);
+  const defaultNote = [
+    examPeriod ? `Kỳ thi: ${examPeriod}` : '',
+    Number(raw.has_cv7991_structure) === 1 ? 'Chuẩn cấu trúc CV 7991 (BGD 2025)' : '',
+    Number(raw.has_answer_key) === 1 ? 'Có đáp án' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return {
     id,
@@ -309,7 +398,7 @@ export function normalizeImportedTksExam(
     usageMode: sanitizeUsageMode(raw.usage_mode ?? raw.usageMode ?? 'practice'),
     visibility: sanitizeVisibility(raw.visibility ?? 'draft'),
     assignedClasses: sanitizeAssignedClasses(raw.assigned_classes_json ?? raw.assignedClasses),
-    teacherNote: sanitizeText(raw.teacher_note ?? raw.teacherNote, 1000),
+    teacherNote: sanitizeText(raw.teacher_note ?? raw.teacherNote, 1000) || defaultNote,
     showAiSolution:
       raw.show_ai_solution !== undefined
         ? Number(raw.show_ai_solution) !== 0
@@ -323,7 +412,8 @@ export function normalizeImportedTksExam(
     syncedToGradebookAt: sanitizeText(raw.synced_to_gradebook_at ?? raw.syncedToGradebookAt, 40),
     sections,
     embedRoomUrl:
-      sanitizeText(raw.embed_room_url ?? raw.embedRoomUrl, 300) ||
+      sanitizeText(raw.embed_room_url ?? raw.embedRoomUrl, 500) ||
+      pdfOrSourceUrl ||
       `${cleanBase}/?exam=${encodeURIComponent(accessCode || sourceExamId || id)}`,
     syncedAt: sanitizeText(raw.synced_at ?? raw.syncedAt, 40) || now,
     updatedAt: sanitizeText(raw.updated_at ?? raw.updatedAt, 40) || now,

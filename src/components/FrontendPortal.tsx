@@ -1391,7 +1391,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                     className="w-full min-h-[44px] flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold text-indigo-950 bg-indigo-50 hover:bg-indigo-100 cursor-pointer"
                   >
                     <BookOpen className="w-4 h-4 text-indigo-700 shrink-0" />
-                    <span>Kho Đề Thi CBT (thuvientks)</span>
+                    <span>Kho Đề Thi Nhân Trí (500+ đề)</span>
                   </button>
                   <button
                     type="button"

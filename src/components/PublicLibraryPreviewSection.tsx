@@ -231,7 +231,7 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
               }`}
             >
               <Globe className="w-4 h-4" />
-              <span>Kho Đề Thi CBT (thuvientks)</span>
+              <span>Kho Đề Thi Nhân Trí (500+ đề)</span>
             </button>
             <button
               type="button"

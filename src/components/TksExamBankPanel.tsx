@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
   Clock,
   Database,
+  ExternalLink,
   FileText,
   Filter,
   GraduationCap,
@@ -18,8 +19,13 @@ import {
   type TksLibraryStats,
   type TksNormalizedExam,
 } from '../services/tksLibraryClient';
+import { fetchStudentPracticeExams, type NhanTriCuratedExam } from '../services/nhantriExamApi';
 import { TksAiSolutionsModal } from './TksAiSolutionsModal';
 import { TksCbtRoomModal } from './TksCbtRoomModal';
+
+const NhanTriExamRunnerModal = lazy(() =>
+  import('./NhanTriExamRunnerModal').then((m) => ({ default: m.NhanTriExamRunnerModal })),
+);
 
 export interface TksExamBankPanelProps {
   compact?: boolean;
@@ -43,7 +49,7 @@ const SUBJECT_OPTIONS = [
 const DIFFICULTY_OPTIONS = [
   { value: 'ALL', label: 'Mọi mức độ' },
   { value: 'easy', label: 'Cơ bản' },
-  { value: 'medium', label: 'Khá · Chuẩn GDPT' },
+  { value: 'medium', label: 'Khá · Chuẩn BGD 2025' },
   { value: 'hard', label: 'Nâng cao · Luyện thi' },
 ];
 
@@ -67,6 +73,8 @@ export const TksExamBankPanel: React.FC<TksExamBankPanelProps> = ({
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
   const [activeCbtExam, setActiveCbtExam] = useState<TksNormalizedExam | null>(null);
+  const [activeNativeExam, setActiveNativeExam] = useState<NhanTriCuratedExam | null>(null);
+  const [openingExamId, setOpeningExamId] = useState<string>('');
   const [activeSolutionsExam, setActiveSolutionsExam] = useState<TksNormalizedExam | null>(null);
 
   const loadLibrary = useCallback(
@@ -81,7 +89,7 @@ export const TksExamBankPanel: React.FC<TksExamBankPanelProps> = ({
             subject: subjectFilter !== 'ALL' ? subjectFilter : undefined,
             grade: gradeFilter || undefined,
             difficulty: difficultyFilter !== 'ALL' ? difficultyFilter : undefined,
-            limit: 60,
+            limit: 120,
             forceRefresh,
           }),
         ]);
@@ -101,7 +109,7 @@ export const TksExamBankPanel: React.FC<TksExamBankPanelProps> = ({
         const msg =
           err instanceof Error
             ? err.message
-            : 'Không thể kết nối tới Kho đề thi thuvientks.';
+            : 'Không thể tải danh sách đề thi từ máy chủ Nhân Trí lúc này.';
         setError(msg);
       } finally {
         setLoading(false);
@@ -114,6 +122,29 @@ export const TksExamBankPanel: React.FC<TksExamBankPanelProps> = ({
     void loadLibrary(false);
   }, [loadLibrary]);
 
+  const handleOpenExam = async (exam: TksNormalizedExam) => {
+    if (exam.isNativeInteractive && exam.nativeExamId) {
+      setOpeningExamId(exam.nativeExamId);
+      try {
+        const res = await fetchStudentPracticeExams();
+        const found = (res.exams || []).find((item) => item.id === exam.nativeExamId);
+        if (found) {
+          setActiveNativeExam(found);
+          return;
+        }
+      } catch {
+        // fallback to solutions/blueprint modal below
+      } finally {
+        setOpeningExamId('');
+      }
+    }
+    if (exam.pdfUrl) {
+      setActiveSolutionsExam(exam);
+      return;
+    }
+    setActiveCbtExam(exam);
+  };
+
   const filteredExams = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return exams.filter((ex) => {
@@ -125,13 +156,13 @@ export const TksExamBankPanel: React.FC<TksExamBankPanelProps> = ({
       }
       if (gradeFilter && ex.grade !== gradeFilter) return false;
       if (difficultyFilter !== 'ALL') {
-        const d = ex.difficulty.toLowerCase();
+        const d = `${ex.difficulty} ${ex.teacherNote || ''}`.toLowerCase();
         if (difficultyFilter === 'easy' && !/(easy|de|co ban|cơ bản)/i.test(d)) return false;
-        if (difficultyFilter === 'medium' && !/(medium|trung binh|khá|chuẩn|gdpt)/i.test(d)) return false;
+        if (difficultyFilter === 'medium' && !/(medium|trung binh|khá|chuẩn|gdpt|bgd)/i.test(d)) return false;
         if (difficultyFilter === 'hard' && !/(hard|kho|nang cao|nâng cao|luyen thi|chuyen)/i.test(d)) return false;
       }
       if (!q) return true;
-      return `${ex.title} ${ex.subjectLabel} lớp ${ex.grade} ${ex.accessCode}`
+      return `${ex.title} ${ex.subjectLabel} lớp ${ex.grade} ${ex.accessCode} ${ex.teacherNote || ''}`
         .toLowerCase()
         .includes(q);
     });
@@ -160,26 +191,26 @@ export const TksExamBankPanel: React.FC<TksExamBankPanelProps> = ({
           <div className="space-y-1.5">
             <p className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-sky-300">
               <Database className="h-3.5 w-3.5" />
-              <span>Kho Đề Thi Trực Tuyến Chuẩn Hóa · Kết nối thuvientks (tks.library.v2)</span>
+              <span>Kho Đề Thi Nội Bộ Nhân Trí · Lưu trữ trực tiếp trên daythemnhantri</span>
             </p>
             <h3 className={compact ? 'text-lg font-extrabold' : 'text-xl sm:text-2xl font-extrabold'}>
-              Phòng Thi CBT &amp; Ngân Hàng Đề Chuẩn BGD 2025
+              Ngân Hàng Đề Chuẩn BGD 2025 &amp; Ma Trận CV 7991
             </h3>
             <p className="max-w-2xl text-xs sm:text-sm text-blue-100/90">
-              Làm bài trực tuyến chuẩn cấu trúc 3 phần (Trắc nghiệm · Đúng/Sai · Trả lời ngắn), xem lời giải chi tiết từng câu và tự động đồng bộ ảnh/tài liệu R2.
+              Toàn bộ đề thi chuẩn cấu trúc 3 phần (Trắc nghiệm · Đúng/Sai · Trả lời ngắn), ma trận YCCĐ từng câu và đề PDF gốc được lưu trữ trực tiếp tại hệ thống Nhân Trí — tải nhanh, không phụ thuộc máy chủ bên ngoài.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <div className="rounded-xl border border-white/15 bg-white/10 px-3.5 py-2 text-center min-w-[96px]">
               <p className="text-lg font-extrabold tabular-nums text-white">
-                {stats?.totalExams ? stats.totalExams.toLocaleString('vi-VN') : totalAvailable || '2.067+'}
+                {stats?.totalExams ? stats.totalExams.toLocaleString('vi-VN') : totalAvailable || '500+'}
               </p>
-              <p className="text-[11px] font-semibold text-blue-200">Đề thi CBT</p>
+              <p className="text-[11px] font-semibold text-blue-200">Đề thi chuẩn</p>
             </div>
             <div className="rounded-xl border border-white/15 bg-white/10 px-3.5 py-2 text-center min-w-[96px]">
               <p className="text-lg font-extrabold tabular-nums text-amber-300">
-                {stats?.totalQuestions ? stats.totalQuestions.toLocaleString('vi-VN') : 'Chuẩn hóa'}
+                {stats?.totalQuestions ? stats.totalQuestions.toLocaleString('vi-VN') : 'CV 7991'}
               </p>
               <p className="text-[11px] font-semibold text-blue-200">Câu hỏi</p>
             </div>
@@ -196,7 +227,7 @@ export const TksExamBankPanel: React.FC<TksExamBankPanelProps> = ({
         </div>
       </div>
 
-      {/* Filter Toolbar (Smartphone-First >= 42px) */}
+      {/* Filter Toolbar (Mobile-first >= 42px) */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-12">
           <div className="relative lg:col-span-5">
@@ -208,7 +239,7 @@ export const TksExamBankPanel: React.FC<TksExamBankPanelProps> = ({
                 setSearchQuery(e.target.value);
                 setVisibleCount(PAGE_SIZE);
               }}
-              placeholder="Tìm theo tên đề, môn học hoặc mã đề (VD: TOAN-2025)..."
+              placeholder="Tìm theo tên trường, môn học, khối lớp (VD: Nguyễn Khuyến, Toán 12)..."
               className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 py-2 text-xs sm:text-sm focus:border-blue-700 focus:bg-white focus:outline-none"
             />
           </div>
@@ -291,14 +322,14 @@ export const TksExamBankPanel: React.FC<TksExamBankPanelProps> = ({
       {staleWarning && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900 flex items-center justify-between gap-3">
           <span>
-            Đang hiển thị danh sách đề đã lưu tạm trong trình duyệt do máy chủ thuvientks phản hồi chậm.
+            Đang hiển thị danh sách đề đã lưu tạm trong trình duyệt để đảm bảo tốc độ mượt mà.
           </span>
           <button
             type="button"
             onClick={() => void loadLibrary(true)}
             className="shrink-0 font-extrabold text-amber-950 underline cursor-pointer"
           >
-            Thử đồng bộ lại
+            Đồng bộ mới nhất
           </button>
         </div>
       )}
@@ -326,14 +357,9 @@ export const TksExamBankPanel: React.FC<TksExamBankPanelProps> = ({
           <AlertTriangle className="mx-auto h-9 w-9 text-rose-600" />
           <div className="space-y-1">
             <p className="text-sm font-extrabold text-rose-950">
-              Chưa kết nối được Kho đề thi thuvientks
+              Tạm thời chưa tải được danh sách Kho đề thi
             </p>
-            <p className="mx-auto max-w-xl text-xs text-rose-800 leading-relaxed">
-              {error}. Nếu triển khai trên tên miền riêng (như{' '}
-              <span className="font-mono font-bold">daythemnhantri.com</span>), hãy đảm bảo đã thêm tên miền này vào biến môi trường{' '}
-              <span className="font-mono font-bold">ALLOWED_ORIGINS</span> trên Worker{' '}
-              <span className="font-mono">thuvientks</span> và kiểm tra trạng thái dữ liệu D1 của kho đề.
-            </p>
+            <p className="mx-auto max-w-xl text-xs text-rose-800 leading-relaxed">{error}</p>
           </div>
           <button
             type="button"
@@ -363,63 +389,94 @@ export const TksExamBankPanel: React.FC<TksExamBankPanelProps> = ({
       ) : (
         <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {displayedExams.map((exam) => (
-              <article
-                key={exam.contentHash || exam.sourceExamId}
-                className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs transition-all hover:border-blue-300 hover:shadow-md"
-              >
-                <div className="space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-bold">
-                    <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-0.5 text-blue-900">
-                      <GraduationCap className="h-3.5 w-3.5" />
-                      {exam.subjectLabel} · Lớp {exam.grade}
-                    </span>
-                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-slate-600">
-                      {exam.difficulty}
-                    </span>
-                  </div>
-
-                  <h4 className="line-clamp-2 text-sm sm:text-base font-extrabold leading-snug text-slate-950">
-                    {exam.title}
-                  </h4>
-
-                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 tabular-nums">
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="h-3.5 w-3.5 text-slate-400" />
-                      {exam.durationMinutes} phút
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <FileText className="h-3.5 w-3.5 text-slate-400" />
-                      {exam.totalQuestions > 0 ? `${exam.totalQuestions} câu` : 'Chuẩn BGD 2025'}
-                    </span>
-                    {exam.accessCode && (
-                      <span className="font-mono text-[11px] text-slate-500 truncate max-w-[140px]">
-                        #{exam.accessCode}
+            {displayedExams.map((exam) => {
+              const isInteractive = Boolean(exam.isNativeInteractive && exam.nativeExamId);
+              const isOpening = Boolean(exam.nativeExamId && openingExamId === exam.nativeExamId);
+              return (
+                <article
+                  key={exam.nativeExamId || exam.contentHash || exam.sourceExamId}
+                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs transition-all hover:border-blue-300 hover:shadow-md"
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-bold">
+                      <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-0.5 text-blue-900">
+                        <GraduationCap className="h-3.5 w-3.5" />
+                        {exam.subjectLabel} · Lớp {exam.grade}
                       </span>
+                      <span
+                        className={`rounded-md px-2 py-0.5 ${
+                          isInteractive
+                            ? 'bg-emerald-50 text-emerald-800'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {isInteractive ? 'CBT Chấm Tự Động' : exam.difficulty}
+                      </span>
+                    </div>
+
+                    <h4 className="line-clamp-2 text-sm sm:text-base font-extrabold leading-snug text-slate-950">
+                      {exam.title}
+                    </h4>
+
+                    <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 tabular-nums">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="h-3.5 w-3.5 text-slate-400" />
+                        {exam.durationMinutes} phút
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <FileText className="h-3.5 w-3.5 text-slate-400" />
+                        {exam.totalQuestions > 0 ? `${exam.totalQuestions} câu` : 'Chuẩn BGD 2025'}
+                      </span>
+                    </div>
+
+                    {exam.teacherNote && (
+                      <p className="line-clamp-1 text-[11px] text-slate-500">{exam.teacherNote}</p>
                     )}
                   </div>
-                </div>
 
-                <div className="mt-4 pt-3.5 border-t border-slate-100 grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setActiveCbtExam(exam)}
-                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-900 px-3 py-2 text-xs font-extrabold text-white hover:bg-blue-800 cursor-pointer"
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                    <span>Làm bài (CBT)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveSolutionsExam(exam)}
-                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-extrabold text-indigo-950 hover:bg-indigo-100 cursor-pointer"
-                  >
-                    <Sparkles className="h-3.5 w-3.5 text-indigo-700" />
-                    <span>Xem lời giải AI</span>
-                  </button>
-                </div>
-              </article>
-            ))}
+                  <div className="mt-4 pt-3.5 border-t border-slate-100 grid grid-cols-2 gap-2">
+                    {isInteractive ? (
+                      <button
+                        type="button"
+                        disabled={isOpening}
+                        onClick={() => void handleOpenExam(exam)}
+                        className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        <span>{isOpening ? 'Đang mở...' : 'Làm bài ngay'}</span>
+                      </button>
+                    ) : exam.pdfUrl ? (
+                      <a
+                        href={exam.pdfUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-900 px-3 py-2 text-xs font-extrabold text-white hover:bg-blue-800"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        <span>Mở PDF đề</span>
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenExam(exam)}
+                        className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-blue-900 px-3 py-2 text-xs font-extrabold text-white hover:bg-blue-800 cursor-pointer"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        <span>Làm bài (CBT)</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setActiveSolutionsExam(exam)}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-extrabold text-indigo-950 hover:bg-indigo-100 cursor-pointer"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-indigo-700" />
+                      <span>{isInteractive ? 'Xem cấu trúc' : 'Ma trận & YCCĐ'}</span>
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
           </div>
 
           {filteredExams.length > displayedExams.length && (
@@ -436,14 +493,24 @@ export const TksExamBankPanel: React.FC<TksExamBankPanelProps> = ({
         </>
       )}
 
-      {/* Fullscreen CBT Room Modal */}
+      {/* Native Phase 16 Exam Runner Modal for Interactive NhanTri Exams */}
+      {activeNativeExam && (
+        <Suspense fallback={null}>
+          <NhanTriExamRunnerModal
+            exam={activeNativeExam}
+            onClose={() => setActiveNativeExam(null)}
+          />
+        </Suspense>
+      )}
+
+      {/* Fullscreen CBT Room Modal (for legacy external CBT URLs if any) */}
       <TksCbtRoomModal exam={activeCbtExam} onClose={() => setActiveCbtExam(null)} />
 
-      {/* AI Solutions Detail Modal */}
+      {/* Blueprint / Matrix / Solutions Modal */}
       <TksAiSolutionsModal
         exam={activeSolutionsExam}
         onClose={() => setActiveSolutionsExam(null)}
-        onStartCbt={(ex) => setActiveCbtExam(ex)}
+        onStartCbt={(ex) => void handleOpenExam(ex)}
       />
     </div>
   );

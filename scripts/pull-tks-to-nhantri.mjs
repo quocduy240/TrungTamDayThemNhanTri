@@ -119,14 +119,60 @@ function classifyBgdSections(questions) {
   return sections;
 }
 
-function transformExam(raw, baseUrl, syncedAt) {
+function parseGradeValue(rawGrade, title = '') {
+  if (typeof rawGrade === 'number' && Number.isFinite(rawGrade) && rawGrade >= 1 && rawGrade <= 12) {
+    return Math.round(rawGrade);
+  }
+  const m = String(rawGrade ?? '').match(/\b(1[0-2]|[1-9])\b/);
+  if (m) return Number(m[1]);
+  const tm = String(title || '').match(/(?:lớp|lop|toán|toan|văn|van|anh|lý|ly|hóa|hoa|sinh|khtn)\s*(1[0-2]|[1-9])\b/i);
+  return tm ? Number(tm[1]) : 12;
+}
+
+function detectSubject(rawSubject, title = '') {
+  const explicit = String(rawSubject || '').trim().toLowerCase();
+  if (explicit && explicit !== 'all') return explicit;
+  const hay = String(title || '').toLowerCase();
+  if (/(tiếng anh|tieng anh|english)/i.test(hay)) return 'anh';
+  if (/(ngữ văn|ngu van|văn học)/i.test(hay)) return 'van';
+  if (/(vật lí|vật lý|vat ly|vat li)/i.test(hay)) return 'ly';
+  if (/(hóa học|hoa hoc)/i.test(hay)) return 'hoa';
+  if (/(sinh học|sinh hoc)/i.test(hay)) return 'sinh';
+  if (/(khoa học tự nhiên|khtn)/i.test(hay)) return 'khtn';
+  if (/(lịch sử|địa lí|địa lý|su dia)/i.test(hay)) return 'su_dia';
+  if (/(tin học|tin hoc)/i.test(hay)) return 'tin';
+  if (/(đánh giá năng lực|dgnl)/i.test(hay)) return 'dgnl';
+  return 'toan';
+}
+
+function extractPdfUrl(obj) {
+  if (obj.pdf_url && /^https?:\/\//i.test(String(obj.pdf_url))) return String(obj.pdf_url).trim();
+  const raw = obj.pdf_urls_json ?? obj.pdfUrls;
+  let list = [];
+  if (Array.isArray(raw)) list = raw;
+  else if (typeof raw === 'string' && raw.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch {
+      list = [];
+    }
+  }
+  for (const item of list) {
+    const s = String(item || '').trim();
+    if (/^https?:\/\//i.test(s)) return s;
+  }
+  const src = String(obj.source_url || obj.sourceUrl || '').trim();
+  return /^https?:\/\//i.test(src) ? src : '';
+}
+
+function transformExam(raw, baseUrl, syncedAt, defaultVisibility = 'published') {
   const obj = raw && typeof raw === 'object' ? raw : {};
   const sourceExamId = String(obj.sourceExamId || obj.source_exam_id || obj.id || obj.examId || '').trim();
-  const accessCode = String(obj.accessCode || obj.access_code || obj.code || obj.slug || sourceExamId).trim();
+  const accessCode = String(obj.accessCode || obj.access_code || obj.code || obj.slug || sourceExamId).trim().slice(0, 64);
   const title = String(obj.title || obj.name || `Đề thi ${accessCode || sourceExamId}`).trim();
-  const subject = String(obj.subject || obj.subjectCode || 'toan').trim().toLowerCase() || 'toan';
-  const gradeNum = Number(obj.grade ?? obj.gradeLevel ?? 12);
-  const grade = Number.isFinite(gradeNum) && gradeNum >= 1 && gradeNum <= 12 ? Math.round(gradeNum) : 12;
+  const subject = detectSubject(obj.subject || obj.subjectCode, title);
+  const grade = parseGradeValue(obj.grade ?? obj.gradeLevel, title);
   const durationMinutes = Math.max(5, Number(obj.durationMinutes ?? obj.duration_minutes ?? obj.duration ?? 90) || 90);
 
   let sections;
@@ -157,16 +203,22 @@ function transformExam(raw, baseUrl, syncedAt) {
     sections.other.length;
   const totalQuestions = Math.max(
     counted,
-    Number(obj.totalQuestions ?? obj.total_questions ?? obj.questionCount ?? 0) || 0,
+    Number(obj.totalQuestions ?? obj.total_questions ?? obj.questionCount ?? obj.parsed_question_count ?? 0) || 0,
   );
   const contentHash = String(
     obj.contentHash || obj.content_hash || fnv1aHash(`${sourceExamId}|${accessCode}|${title}|${grade}|${totalQuestions}`),
   );
   const id = `nt_tks_${sourceExamId || contentHash}`;
+  const pdfUrl = extractPdfUrl(obj);
+  const noteParts = [
+    obj.exam_period ? `Kỳ thi: ${String(obj.exam_period)}` : '',
+    Number(obj.has_cv7991_structure) === 1 ? 'Chuẩn cấu trúc CV 7991 (BGD 2025)' : '',
+    Number(obj.has_answer_key) === 1 ? 'Có đáp án' : '',
+  ].filter(Boolean);
 
   return {
     id,
-    source_system: 'thuvientks',
+    source_system: 'thuvientks_migrated',
     source_exam_id: sourceExamId || id,
     content_hash: contentHash,
     access_code: accessCode || sourceExamId || id,
@@ -177,12 +229,12 @@ function transformExam(raw, baseUrl, syncedAt) {
     duration_minutes: durationMinutes,
     total_questions: totalQuestions,
     usage_mode: 'practice',
-    visibility: 'draft',
+    visibility: defaultVisibility,
     assigned_classes_json: '[]',
-    teacher_note: null,
+    teacher_note: noteParts.join(' · ') || null,
     show_ai_solution: 1,
     sections,
-    embed_room_url: `${baseUrl}/?exam=${encodeURIComponent(accessCode || sourceExamId || id)}`,
+    embed_room_url: pdfUrl || `${baseUrl}/?exam=${encodeURIComponent(accessCode || sourceExamId || id)}`,
     synced_at: syncedAt,
     updated_at: syncedAt,
   };
@@ -247,12 +299,38 @@ async function loadRawPayload({ baseUrl, inputPath }) {
     const text = await readFile(path.resolve(inputPath), 'utf8');
     return JSON.parse(text);
   }
-  const url = `${baseUrl}/api/cf/library/export`;
-  const res = await fetch(url, { method: 'GET', headers: { Accept: 'application/json' } });
-  if (!res.ok) {
-    throw new Error(`Không thể tải ${url} (HTTP ${res.status} ${res.statusText})`);
+  const exportUrl = `${baseUrl}/api/cf/library/export`;
+  try {
+    const res = await fetch(exportUrl, { method: 'GET', headers: { Accept: 'application/json' } });
+    if (res.ok) {
+      return await res.json();
+    }
+  } catch {
+    // fallback to paginated /api/exams below
   }
-  return res.json();
+
+  const allItems = [];
+  const pageSize = 50;
+  for (let page = 1; page <= 30; page++) {
+    const pageUrl = `${baseUrl}/api/exams?limit=${pageSize}&page=${page}`;
+    const res = await fetch(pageUrl, { method: 'GET', headers: { Accept: 'application/json' } });
+    if (!res.ok) {
+      if (allItems.length > 0) break;
+      throw new Error(`Không thể tải ${pageUrl} (HTTP ${res.status} ${res.statusText})`);
+    }
+    const json = await res.json();
+    const items = Array.isArray(json?.data?.items)
+      ? json.data.items
+      : Array.isArray(json?.items)
+        ? json.items
+        : [];
+    if (items.length === 0) break;
+    allItems.push(...items);
+    const total = Number(json?.meta?.total || 0);
+    if (total > 0 && allItems.length >= total) break;
+    if (total === 0 && items.length < pageSize) break;
+  }
+  return { exams: allItems };
 }
 
 async function main() {
@@ -261,7 +339,7 @@ async function main() {
   const rawList = Array.isArray(payload)
     ? payload
     : payload && typeof payload === 'object'
-      ? payload.exams || payload.items || payload.data || []
+      ? payload.exams || payload.items || payload.data?.items || payload.data || []
       : [];
 
   if (!Array.isArray(rawList)) {

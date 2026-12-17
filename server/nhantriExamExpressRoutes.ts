@@ -27,6 +27,7 @@ import {
 } from '../worker/lib/nhantriExamOperationsCore.ts';
 import { registerNhanTriAdaptiveExamExpressRoutes } from './nhantriAdaptiveExamExpressRoutes.ts';
 import { recordWrongQuestionsToLocalSrs, registerNhanTriSrsExpressRoutes } from './nhantriSrsExpressRoutes.ts';
+import { registerNhanTriTksBankExpressRoutes } from './nhantriTksProxyExpressRoutes.ts';
 
 interface LocalNhanTriExamsStore {
   exams: NhanTriCuratedExam[];
@@ -71,23 +72,33 @@ function readStore(): LocalNhanTriExamsStore {
     store = { exams: [], attempts: [] };
   }
 
+  let changed = false;
   if (store.exams.length === 0) {
     store.exams = buildStarterCuratedExams();
-    if (fs.existsSync(READY_IMPORT_PATH)) {
-      try {
-        const ready = JSON.parse(fs.readFileSync(READY_IMPORT_PATH, 'utf8')) as { exams?: Record<string, unknown>[] };
+    changed = true;
+  }
+  if (fs.existsSync(READY_IMPORT_PATH)) {
+    try {
+      const ready = JSON.parse(fs.readFileSync(READY_IMPORT_PATH, 'utf8')) as { exams?: Record<string, unknown>[] };
+      const readyList = Array.isArray(ready.exams) ? ready.exams : [];
+      if (readyList.length > 0) {
         const hashes = new Set(store.exams.map((e) => e.contentHash));
-        for (const raw of ready.exams || []) {
+        const ids = new Set(store.exams.map((e) => e.id));
+        for (const raw of readyList) {
           const norm = normalizeImportedTksExam(raw);
-          if (!hashes.has(norm.contentHash)) {
+          if (!hashes.has(norm.contentHash) && !ids.has(norm.id)) {
             hashes.add(norm.contentHash);
+            ids.add(norm.id);
             store.exams.push(norm);
+            changed = true;
           }
         }
-      } catch {
-        // ignore malformed optional ready file
       }
+    } catch {
+      // ignore malformed optional ready file
     }
+  }
+  if (changed) {
     writeJsonAtomic(STORE_PATH, store);
   }
   return store;
@@ -160,10 +171,17 @@ export function registerNhanTriExamExpressRoutes(deps: {
       rawList = body.exams;
     } else {
       try {
-        const upstream = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/cf/library/export`, {
+        const cleanBase = baseUrl.replace(/\/+$/, '');
+        let upstream = await fetch(`${cleanBase}/api/cf/library/export`, {
           method: 'GET',
           headers: { Accept: 'application/json' },
         });
+        if (!upstream.ok) {
+          upstream = await fetch(`${cleanBase}/api/exams?limit=50&page=1`, {
+            method: 'GET',
+            headers: { Accept: 'application/json' },
+          });
+        }
         if (!upstream.ok) {
           res.status(502).json({
             error: `Kho đề thuvientks phản hồi HTTP ${upstream.status}. Bạn có thể xuất JSON bằng script pull-tks-to-nhantri.mjs và nạp trực tiếp.`,
@@ -171,14 +189,15 @@ export function registerNhanTriExamExpressRoutes(deps: {
           return;
         }
         const payload = (await upstream.json()) as unknown;
+        const pObj = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null;
+        const nestedData = pObj?.data && typeof pObj.data === 'object' ? (pObj.data as Record<string, unknown>) : null;
         rawList = Array.isArray(payload)
           ? payload
-          : payload && typeof payload === 'object'
-            ? ((payload as Record<string, unknown>).exams as unknown[]) ||
-              ((payload as Record<string, unknown>).items as unknown[]) ||
-              ((payload as Record<string, unknown>).data as unknown[]) ||
-              []
-            : [];
+          : (pObj?.exams as unknown[]) ||
+            (pObj?.items as unknown[]) ||
+            (nestedData?.items as unknown[]) ||
+            (Array.isArray(pObj?.data) ? (pObj.data as unknown[]) : []) ||
+            [];
       } catch (err) {
         res.status(502).json({
           error: `Không thể kết nối thuvientks: ${err instanceof Error ? err.message : 'Lỗi mạng'}`,
@@ -489,5 +508,9 @@ export function registerNhanTriExamExpressRoutes(deps: {
     requireAuth,
     readStore,
     resolveUser: (req) => (req as AuthedRequest).user || null,
+  });
+  registerNhanTriTksBankExpressRoutes({
+    app,
+    readExams: () => readStore().exams,
   });
 }

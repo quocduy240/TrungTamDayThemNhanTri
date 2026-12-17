@@ -1,5 +1,4 @@
 import {
-  TKS_LIBRARY_BASE_URL,
   normalizeMediaUrlsInText,
   normalizeTksExamToNhanTriV1,
   type TksAiSolutionItem,
@@ -12,8 +11,9 @@ import {
 
 export * from './tksExamNormalizer';
 
-const CACHE_PREFIX = 'nhantri_tks_cache_v1:';
-const DEFAULT_CACHE_TTL_MS = 20 * 60 * 1000; // 20 minutes
+const SAME_ORIGIN_BANK_BASE = '/api/nhantri/tks-bank';
+const CACHE_PREFIX = 'nhantri_tks_cache_v3:';
+const DEFAULT_CACHE_TTL_MS = 15 * 60 * 1000;
 
 interface CacheEnvelope<T> {
   savedAt: number;
@@ -44,19 +44,28 @@ function writeLocalCache<T>(key: string, data: T): void {
   }
 }
 
-async function fetchTksJson<T>(path: string, timeoutMs = 10000): Promise<T> {
+async function fetchSameOriginBankJson<T>(path: string, timeoutMs = 15000): Promise<T> {
   const controller = new AbortController();
-  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = globalThis.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   try {
-    const res = await fetch(`${TKS_LIBRARY_BASE_URL}${path}`, {
+    const res = await fetch(`${SAME_ORIGIN_BANK_BASE}${path}`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
       signal: controller.signal,
     });
     if (!res.ok) {
-      throw new Error(`Kho đề thuvientks phản hồi HTTP ${res.status}`);
+      throw new Error(`Kho đề Nhân Trí phản hồi HTTP ${res.status}`);
     }
     return (await res.json()) as T;
+  } catch (err) {
+    if (timedOut || (err instanceof DOMException && err.name === 'AbortError')) {
+      throw new Error('Máy chủ Kho đề phản hồi chậm quá 15 giây. Vui lòng bấm Thử kết nối lại.');
+    }
+    throw err;
   } finally {
     globalThis.clearTimeout(timer);
   }
@@ -64,7 +73,8 @@ async function fetchTksJson<T>(path: string, timeoutMs = 10000): Promise<T> {
 
 export async function checkTksHealth(): Promise<TksHealthStatus> {
   try {
-    return await fetchTksJson<TksHealthStatus>('/api/health', 5000);
+    const stats = await fetchSameOriginBankJson<{ ok?: boolean; updatedAt?: string }>('/stats', 6000);
+    return { ok: Boolean(stats.ok), timestamp: stats.updatedAt };
   } catch {
     return { ok: false };
   }
@@ -77,7 +87,7 @@ export async function getStats(options?: { forceRefresh?: boolean }): Promise<Tk
     if (cached) return cached;
   }
   try {
-    const raw = await fetchTksJson<Record<string, unknown>>('/api/cf/library/stats');
+    const raw = await fetchSameOriginBankJson<Record<string, unknown>>('/stats');
     const inner = (raw.stats && typeof raw.stats === 'object' ? raw.stats : raw) as Record<string, unknown>;
     const stats: TksLibraryStats = {
       totalExams: Number(inner.totalExams ?? inner.examsCount ?? inner.exams ?? 0) || 0,
@@ -113,7 +123,7 @@ export async function getExams(params: TksExamQueryParams = {}): Promise<TksExam
   }
 
   try {
-    const raw = await fetchTksJson<unknown>(`/api/cf/library/exams${queryStr ? `?${queryStr}` : ''}`);
+    const raw = await fetchSameOriginBankJson<unknown>(`/exams${queryStr ? `?${queryStr}` : ''}`);
     const listRaw: unknown[] = Array.isArray(raw)
       ? raw
       : raw && typeof raw === 'object'
@@ -127,7 +137,7 @@ export async function getExams(params: TksExamQueryParams = {}): Promise<TksExam
     for (const item of listRaw) {
       if (!item || typeof item !== 'object') continue;
       const norm = normalizeTksExamToNhanTriV1(item as Record<string, unknown>);
-      const dedupKey = norm.contentHash || norm.sourceExamId;
+      const dedupKey = norm.nativeExamId || norm.contentHash || norm.sourceExamId;
       if (dedupKey && seen.has(dedupKey)) continue;
       if (dedupKey) seen.add(dedupKey);
       exams.push(norm);
@@ -153,7 +163,7 @@ export async function getExamDetail(examId: string): Promise<TksNormalizedExam> 
   if (cached) return cached;
 
   try {
-    const raw = await fetchTksJson<Record<string, unknown>>(`/api/cf/library/exams/${cleanId}`);
+    const raw = await fetchSameOriginBankJson<Record<string, unknown>>(`/exams/${cleanId}`);
     const obj = (raw.exam && typeof raw.exam === 'object' ? raw.exam : raw) as Record<string, unknown>;
     if (!Array.isArray(obj.questions) && Array.isArray(raw.questions)) {
       obj.questions = raw.questions;
@@ -175,7 +185,7 @@ export async function getAiSolutionsByExam(examId: string): Promise<TksAiSolutio
   if (cached) return cached;
 
   try {
-    const raw = await fetchTksJson<unknown>(`/api/cf/ai-library/exam/${cleanId}`);
+    const raw = await fetchSameOriginBankJson<unknown>(`/solutions/${cleanId}`);
     const listRaw: unknown[] = Array.isArray(raw)
       ? raw
       : raw && typeof raw === 'object'
@@ -210,24 +220,19 @@ export async function getAiSolutionsByExam(examId: string): Promise<TksAiSolutio
 export async function getAiSolutionByQuestion(questionId: string): Promise<TksAiSolutionItem | null> {
   const cleanId = encodeURIComponent(String(questionId || '').trim());
   if (!cleanId) return null;
-  const raw = await fetchTksJson<Record<string, unknown>>(`/api/cf/ai-library/question/${cleanId}`);
-  const obj = (raw.solution && typeof raw.solution === 'object' ? raw.solution : raw) as Record<string, unknown>;
-  const explanation = normalizeMediaUrlsInText(String(obj.explanation || obj.solution || obj.content || ''));
-  if (!explanation) return null;
-  return {
-    questionId: String(obj.questionId || questionId),
-    answer: obj.answer != null ? String(obj.answer) : undefined,
-    explanation,
-    steps: Array.isArray(obj.steps) ? obj.steps.map((st) => normalizeMediaUrlsInText(String(st))) : undefined,
-    updatedAt: obj.updatedAt ? String(obj.updatedAt) : undefined,
-  };
+  try {
+    const list = await getAiSolutionsByExam(cleanId);
+    return list[0] || null;
+  } catch {
+    return null;
+  }
 }
 
 export async function trackAttempt(examId: string): Promise<boolean> {
   const cleanId = String(examId || '').trim();
   if (!cleanId) return false;
   try {
-    const res = await fetch(`${TKS_LIBRARY_BASE_URL}/api/cf/library/track-attempt`, {
+    const res = await fetch(`${SAME_ORIGIN_BANK_BASE}/track-attempt`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ examId: cleanId }),

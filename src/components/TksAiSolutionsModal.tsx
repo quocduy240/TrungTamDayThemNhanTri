@@ -3,6 +3,7 @@ import {
   AlertCircle,
   BookOpenCheck,
   CheckCircle2,
+  ExternalLink,
   Loader2,
   Play,
   RefreshCw,
@@ -67,7 +68,7 @@ export const TksAiSolutionsModal: React.FC<TksAiSolutionsModalProps> = ({
       setError(
         err instanceof Error
           ? err.message
-          : 'Không thể tải lời giải từ kho đề thuvientks lúc này.',
+          : 'Không thể tải ma trận câu hỏi & hướng dẫn giải lúc này.',
       );
     } finally {
       setLoading(false);
@@ -179,7 +180,7 @@ export const TksAiSolutionsModal: React.FC<TksAiSolutionsModalProps> = ({
           </div>
         ) : (
           <p className="text-xs italic text-slate-500">
-            Câu hỏi này đang chờ hệ thống thuvientks bổ sung lời giải chi tiết.
+            Câu hỏi đang cập nhật hướng dẫn giải chi tiết trên Kho đề Nhân Trí.
           </p>
         )}
       </div>
@@ -211,17 +212,29 @@ export const TksAiSolutionsModal: React.FC<TksAiSolutionsModalProps> = ({
             </h3>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onStartCbt(activeExam);
-              }}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-blue-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-800 cursor-pointer"
-            >
-              <Play className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Làm bài (CBT)</span>
-            </button>
+            {activeExam.pdfUrl ? (
+              <a
+                href={activeExam.pdfUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-blue-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-800"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Mở PDF đề gốc</span>
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onStartCbt(activeExam);
+                }}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-blue-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-800 cursor-pointer"
+              >
+                <Play className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Làm bài ngay</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -238,7 +251,7 @@ export const TksAiSolutionsModal: React.FC<TksAiSolutionsModalProps> = ({
             <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
               <Loader2 className="h-8 w-8 animate-spin text-blue-800" />
               <p className="text-sm font-semibold text-slate-600">
-                Đang tải chi tiết câu hỏi &amp; lời giải từ kho đề thuvientks...
+                Đang tải chi tiết ma trận câu hỏi &amp; hướng dẫn giải...
               </p>
             </div>
           ) : error ? (
@@ -295,23 +308,35 @@ export const TksAiSolutionsModal: React.FC<TksAiSolutionsModalProps> = ({
               <BookOpenCheck className="mx-auto h-10 w-10 text-blue-700" />
               <div className="space-y-1">
                 <p className="text-sm font-extrabold text-slate-900">
-                  Đề thi này chưa có sẵn lời giải AI trên máy chủ thuvientks
+                  Đề thi gốc dạng PDF đã sẵn sàng tải về luyện tập
                 </p>
                 <p className="mx-auto max-w-md text-xs text-slate-600">
-                  Khi học sinh mở làm bài trong Phòng thi CBT, hệ thống sẽ tự động ghi nhận lượt thi để ưu tiên tạo lời giải chi tiết cho đề này.
+                  Bạn có thể mở trực tiếp bản PDF gốc bên dưới hoặc quay lại mục Thực hành &amp; Kiểm thử để làm bài chấm điểm tự động kèm máy tính quốc gia.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onStartCbt(activeExam);
-                }}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-blue-900 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800 cursor-pointer"
-              >
-                <Play className="h-3.5 w-3.5" />
-                Mở Phòng thi CBT ngay
-              </button>
+              {activeExam.pdfUrl ? (
+                <a
+                  href={activeExam.pdfUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-blue-900 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Mở bản PDF đề thi ngay
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onStartCbt(activeExam);
+                  }}
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-blue-900 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800 cursor-pointer"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  Mở đề thi ngay
+                </button>
+              )}
             </div>
           )}
         </div>

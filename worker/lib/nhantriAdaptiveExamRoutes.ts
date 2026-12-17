@@ -38,25 +38,40 @@ export async function fetchTksLibraryViaBindingOrHttp(
   rawBaseUrl?: string,
 ): Promise<{ response: Response; transport: 'SERVICE_BINDING' | 'HTTP'; resolvedBaseUrl: string }> {
   const resolvedBaseUrl = sanitizeTrustedTksBaseUrl(rawBaseUrl);
+  const candidatePaths = ['/api/cf/library/export', '/api/exams?limit=50&page=1'];
+
   if (env.TKS_WORKER && typeof env.TKS_WORKER.fetch === 'function') {
-    try {
-      const boundRes = await env.TKS_WORKER.fetch('https://tks.internal/api/cf/library/export', {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-      });
-      if (boundRes.ok) {
-        return { response: boundRes, transport: 'SERVICE_BINDING', resolvedBaseUrl };
+    for (const p of candidatePaths) {
+      try {
+        const boundRes = await env.TKS_WORKER.fetch(`https://tks.internal${p}`, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+        });
+        if (boundRes.ok) {
+          return { response: boundRes, transport: 'SERVICE_BINDING', resolvedBaseUrl };
+        }
+      } catch {
+        // try next path or HTTP fallback
       }
-    } catch {
-      // Fallback transparently to HTTPS endpoint below
     }
   }
 
-  const httpRes = await fetch(`${resolvedBaseUrl}/api/cf/library/export`, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-  });
-  return { response: httpRes, transport: 'HTTP', resolvedBaseUrl };
+  let lastRes: Response | null = null;
+  for (const p of candidatePaths) {
+    const httpRes = await fetch(`${resolvedBaseUrl}${p}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (httpRes.ok) {
+      return { response: httpRes, transport: 'HTTP', resolvedBaseUrl };
+    }
+    lastRes = httpRes;
+  }
+  return {
+    response: lastRes || new Response(JSON.stringify({ error: 'Upstream unavailable' }), { status: 502 }),
+    transport: 'HTTP',
+    resolvedBaseUrl,
+  };
 }
 
 export async function handleNhanTriAdaptiveExamRoutes(
