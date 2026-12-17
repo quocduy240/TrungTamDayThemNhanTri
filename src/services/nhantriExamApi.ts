@@ -367,3 +367,6 @@ export async function checkPublicMiniExam(
     },
   );
 }
+
+export * from './nhantriSrsApi';
+

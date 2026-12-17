@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   BookOpen,
   CalendarClock,
   CheckCircle2,
@@ -89,6 +90,7 @@ interface NhanTriExamCuratorCardProps {
   ) => void;
   onSyncToGradebook: () => void;
   onToggleAttempts: () => void;
+  onOpenHeatmap: () => void;
 }
 
 export const NhanTriExamCuratorCard: React.FC<NhanTriExamCuratorCardProps> = ({
@@ -108,6 +110,7 @@ export const NhanTriExamCuratorCard: React.FC<NhanTriExamCuratorCardProps> = ({
   onQuickPatch,
   onSyncToGradebook,
   onToggleAttempts,
+  onOpenHeatmap,
 }) => {
   const [customClassInput, setCustomClassInput] = useState('');
   const unsyncedCount = exam.unsyncedAttemptsCount || 0;
@@ -293,6 +296,14 @@ export const NhanTriExamCuratorCard: React.FC<NhanTriExamCuratorCardProps> = ({
                 {unsyncedCount}
               </span>
             )}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenHeatmap}
+            className="min-h-[38px] px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-xs font-bold text-indigo-950 cursor-pointer inline-flex items-center gap-1"
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>Bản đồ Nhiệt</span>
           </button>
           <button
             type="button"

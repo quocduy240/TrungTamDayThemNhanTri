@@ -26,6 +26,7 @@ import {
   selectAttemptsForGradebookSync,
 } from '../worker/lib/nhantriExamOperationsCore.ts';
 import { registerNhanTriAdaptiveExamExpressRoutes } from './nhantriAdaptiveExamExpressRoutes.ts';
+import { recordWrongQuestionsToLocalSrs, registerNhanTriSrsExpressRoutes } from './nhantriSrsExpressRoutes.ts';
 
 interface LocalNhanTriExamsStore {
   exams: NhanTriCuratedExam[];
@@ -415,27 +416,15 @@ export function registerNhanTriExamExpressRoutes(deps: {
   app.post('/api/nhantri/exams/:id/submit', (req: AuthedRequest, res) => {
     const store = readStore();
     const exam = store.exams.find((e) => e.id === req.params.id);
-    if (!exam) {
-      res.status(404).json({ error: 'Không tìm thấy đề thi để chấm điểm.' });
-      return;
-    }
+    if (!exam) { res.status(404).json({ error: 'Không tìm thấy đề thi để chấm điểm.' }); return; }
     const isStaff = Boolean(req.user && NHANTRI_EXAM_CURATOR_ROLES.includes(req.user.role));
-    if (exam.visibility !== 'published' && !isStaff) {
-      res.status(403).json({ error: 'Đề thi này chưa được xuất bản.' });
-      return;
-    }
+    if (exam.visibility !== 'published' && !isStaff) { res.status(403).json({ error: 'Đề thi này chưa được xuất bản.' }); return; }
     const body = (req.body || {}) as Record<string, unknown>;
     const studentId = sanitizeText(body.studentId || req.user?.linkedStudentId || req.user?.id || 'guest', 80) || 'guest';
     if (exam.usageMode === 'test' && !isStaff) {
       const accessState = evaluateTestAccessState(exam);
-      if (accessState === 'upcoming') {
-        res.status(403).json({ error: 'Bài kiểm thử chưa đến giờ mở.' });
-        return;
-      }
-      if (accessState === 'closed') {
-        res.status(403).json({ error: 'Bài kiểm thử đã hết hạn nộp.' });
-        return;
-      }
+      if (accessState === 'upcoming') { res.status(403).json({ error: 'Bài kiểm thử chưa đến giờ mở.' }); return; }
+      if (accessState === 'closed') { res.status(403).json({ error: 'Bài kiểm thử đã hết hạn nộp.' }); return; }
       const usedCount = store.attempts.filter((a) => a.examId === exam.id && a.studentId === studentId).length;
       if (usedCount >= (exam.maxAttempts || 1)) {
         res.status(403).json({ error: `Em đã sử dụng hết ${exam.maxAttempts || 1} lượt làm bài kiểm thử này.` });
@@ -469,6 +458,7 @@ export function registerNhanTriExamExpressRoutes(deps: {
     });
     if (store.attempts.length > 500) store.attempts.length = 500;
     writeJsonAtomic(STORE_PATH, store);
+    recordWrongQuestionsToLocalSrs({ studentId, exam, breakdown: grading.breakdown, nowIso: submittedAt });
 
     res.json({
       ok: true,
@@ -492,6 +482,12 @@ export function registerNhanTriExamExpressRoutes(deps: {
     app,
     readStore,
     writeStore: (nextStore) => writeJsonAtomic(STORE_PATH, nextStore),
+    resolveUser: (req) => (req as AuthedRequest).user || null,
+  });
+  registerNhanTriSrsExpressRoutes({
+    app,
+    requireAuth,
+    readStore,
     resolveUser: (req) => (req as AuthedRequest).user || null,
   });
 }

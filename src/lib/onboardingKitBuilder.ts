@@ -188,7 +188,7 @@ function buildWelcomeLetterPageHtml(input: OnboardingKitBuildInput, portalQrUrl:
   </section>`;
 }
 
-function buildStudentQrSheetHtml(input: OnboardingKitBuildInput, studentQrSvg: string): string {
+function buildStudentQrSheetHtml(input: OnboardingKitBuildInput, studentQrSvg: string, remedialQrSvg: string): string {
   const { student, siteConfig } = input;
   const hotline = siteConfig?.hotlineZalo || '0383.884.575';
   const cr80Pair = `<div class="cr80-pair">
@@ -211,15 +211,16 @@ function buildStudentQrSheetHtml(input: OnboardingKitBuildInput, studentQrSvg: s
       </div>
     </div>
   </div>`;
-  const deskSticker = `<div class="desk-card"><div class="desk-info"><p class="desk-top">THẺ DÁN BÀN / BÌA SỔ LIÊN LẠC · NHÂN TRÍ</p><p class="desk-name">${escapeHtml(student.fullName)}</p><p class="desk-meta">Mã: <strong class="mono">${escapeHtml(student.code)}</strong> · Lớp TT: <strong>${escapeHtml(student.centerClass)}</strong></p></div><img class="desk-qr" src="${studentQrSvg}" alt="QR dán bàn" /></div>`;
+  const deskSticker = `<div class="desk-card"><div class="desk-info"><p class="desk-top">THẺ DÁN BÀN / ĐIỂM DANH · NHÂN TRÍ</p><p class="desk-name">${escapeHtml(student.fullName)}</p><p class="desk-meta">Mã: <strong class="mono">${escapeHtml(student.code)}</strong> · Lớp TT: <strong>${escapeHtml(student.centerClass)}</strong></p></div><img class="desk-qr" src="${studentQrSvg}" alt="QR dán bàn" /></div>`;
+  const remedialSticker = `<div class="desk-card"><div class="desk-info"><p class="desk-top">QR GỠ CÂU SAI &amp; ÔN BÙ 1 CHẠM</p><p class="desk-name">${escapeHtml(student.fullName)}</p><p class="desk-meta">Quét mở Kho Đề &amp; Sổ Câu Sai riêng của em</p></div><img class="desk-qr" src="${remedialQrSvg}" alt="QR gỡ câu sai" /></div>`;
 
   return `<section class="kit-page">
     ${buildBrandHeaderHtml(siteConfig, 'TRANG 2 · THẺ QR HỌC SINH')}
     <p class="cut-guide">✂ Hướng dẫn: Cắt theo viền nét đứt, gấp đôi Mặt trước &amp; Mặt sau theo kích thước chuẩn thẻ ATM (85.6 × 54mm) để ép nhựa đeo cổ hoặc bỏ cặp.</p>
     <div class="cr80-stack">${cr80Pair}${cr80Pair}</div>
-    <p class="cut-guide" style="margin-top:6mm">✂ 2 Thẻ QR mini (85 × 32mm) dán góc bàn học hoặc bìa sổ liên lạc (tận dụng khổ giấy A4):</p>
-    <div class="desk-row">${deskSticker}${deskSticker}</div>
-    <footer class="kit-foot"><span>Mã QR đồng bộ trực tiếp hệ thống Điểm danh &amp; Kiểm tra trả bài Nhân Trí</span><span>Mã HS: ${escapeHtml(student.code)}</span></footer>
+    <p class="cut-guide" style="margin-top:6mm">✂ 2 Thẻ QR mini (85 × 32mm) dán góc bàn / bìa tập: Điểm danh &amp; Quét gỡ câu sai 1 chạm:</p>
+    <div class="desk-row">${deskSticker}${remedialSticker}</div>
+    <footer class="kit-foot"><span>Mã QR đồng bộ trực tiếp hệ thống Điểm danh, Trả bài &amp; Sổ Câu Sai Nhân Trí</span><span>Mã HS: ${escapeHtml(student.code)}</span></footer>
   </section>`;
 }
 
@@ -325,11 +326,16 @@ export function buildStudentOnboardingKitDocument(input: OnboardingKitBuildInput
   const token = (student.qrToken || '').trim() || buildDeterministicQrToken(student.id, student.code || student.id);
   const studentQrSvg = buildQrSvgDataUrl(buildStudentQrUrl(token), '#0F2D52', '#FFFFFF');
   const portalQrSvg = buildQrSvgDataUrl('https://daythemnhantri.com/', '#0F2D52', '#FFFFFF');
+  const remedialQrSvg = buildQrSvgDataUrl(
+    `https://daythemnhantri.com/exam-hub?remedial=${encodeURIComponent(student.id)}`,
+    '#0F2D52',
+    '#FFFFFF',
+  );
   const matchedSlots = filterStudentTimetableSlots(student, input.timetableSlots);
 
   const pageHtmlParts: string[] = [];
   if (sections.welcomeLetter) pageHtmlParts.push(buildWelcomeLetterPageHtml(input, portalQrSvg));
-  if (sections.qrCard) pageHtmlParts.push(buildStudentQrSheetHtml(input, studentQrSvg));
+  if (sections.qrCard) pageHtmlParts.push(buildStudentQrSheetHtml(input, studentQrSvg, remedialQrSvg));
   if (sections.timetable) pageHtmlParts.push(buildPersonalTimetableSheetHtml(input, matchedSlots, portalQrSvg));
 
   let labelCss = '', fontHeadLinks = '', labelPagesCount = 0, labelCardsCount = 0;
@@ -374,6 +380,7 @@ export function buildOnboardingZaloWelcomeText(params: {
       ? `• Ca học tiêu biểu trong tuần: ${dayLabel} (${firstSlot.timeRange}) — Môn ${firstSlot.subject}`
       : `• Thời khóa biểu chi tiết được đính kèm trong Bộ hồ sơ nhập học A4 gửi kèm.`,
     `• Cổng Phụ huynh / Học sinh (xem điểm danh, trả bài & tự in nhãn tập): https://daythemnhantri.com/`,
+    `• Kho đề ôn bù & gỡ câu sai riêng 1 chạm: https://daythemnhantri.com/exam-hub?remedial=${encodeURIComponent(student.id)}`,
     customWelcomeNote?.trim() ? `• Ghi chú: ${customWelcomeNote.trim()}` : '',
     `Cần hỗ trợ thêm, Quý Phụ huynh nhắn trực tiếp Cô Mẫn (${hotline}). Trân trọng!`,
   ].filter(Boolean).join('\n');

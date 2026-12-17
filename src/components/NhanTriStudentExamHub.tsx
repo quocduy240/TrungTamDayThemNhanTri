@@ -25,6 +25,7 @@ import {
 } from '../services/nhantriExamApi';
 import { formatTksSubjectLabel, isTrustedTksEmbedUrl, type TksNormalizedExam } from '../services/tksExamNormalizer';
 import { NhanTriExamRunnerModal } from './NhanTriExamRunnerModal';
+import { NhanTriStudentSrsCard } from './NhanTriStudentSrsCard';
 import { TksCbtRoomModal } from './TksCbtRoomModal';
 
 interface NhanTriStudentExamHubProps {
@@ -78,6 +79,12 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
   const [cbtExam, setCbtExam] = useState<TksNormalizedExam | null>(null);
   const [remedial, setRemedial] = useState<StudentRemedialSuggestionsResponse | null>(null);
   const [generatingRemedial, setGeneratingRemedial] = useState(false);
+  const [srsRefreshKey, setSrsRefreshKey] = useState(0);
+  const urlRemedialStudentId =
+    typeof window !== 'undefined'
+      ? (new URLSearchParams(window.location.search).get('remedial') || '').trim()
+      : '';
+  const effectiveStudentId = (studentId || '').trim() || urlRemedialStudentId;
 
   useEffect(() => {
     if (studentClass) setClassInput(studentClass);
@@ -85,12 +92,12 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
 
   const loadRemedialSuggestions = useCallback(async () => {
     try {
-      const res = await fetchStudentRemedialSuggestions(studentId);
+      const res = await fetchStudentRemedialSuggestions(effectiveStudentId || undefined);
       setRemedial(res);
     } catch {
       setRemedial(null);
     }
-  }, [studentId]);
+  }, [effectiveStudentId]);
 
   useEffect(() => {
     void loadRemedialSuggestions();
@@ -104,7 +111,7 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
     try {
       const res = await generateRemedialExam({
         attemptId: targetAttemptId,
-        studentId,
+        studentId: effectiveStudentId || undefined,
         targetCount: 10,
       });
       if (res.exam) {
@@ -205,6 +212,12 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
           </button>
         </div>
       </div>
+
+      <NhanTriStudentSrsCard
+        studentId={effectiveStudentId}
+        refreshKey={srsRefreshKey}
+        highlightRemedialQr={Boolean(urlRemedialStudentId)}
+      />
 
       {/* Phase 14 Adaptive Zero-LLM Remedial Suggestion Banner */}
       {remedial && remedial.weakTopics.length > 0 && remedial.latestAttemptId && (
@@ -465,13 +478,14 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
 
       <NhanTriExamRunnerModal
         exam={runningExam}
-        studentId={studentId}
+        studentId={effectiveStudentId || undefined}
         studentName={studentName}
         className={classInput || studentClass}
         generatingRemedial={generatingRemedial}
         onGenerateRemedial={(attemptId) => void handleLaunchRemedial15m(attemptId)}
         onClose={() => {
           setRunningExam(null);
+          setSrsRefreshKey((k) => k + 1);
           void loadRemedialSuggestions();
           if (activeTab === 'test') {
             void loadCurrentTab();

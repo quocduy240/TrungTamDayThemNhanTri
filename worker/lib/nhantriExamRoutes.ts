@@ -29,6 +29,7 @@ import {
   fetchTksLibraryViaBindingOrHttp,
   handleNhanTriAdaptiveExamRoutes,
 } from './nhantriAdaptiveExamRoutes.ts';
+import { handleNhanTriSrsRoutes, recordWrongQuestionsToD1Srs } from './nhantriSrsRoutes.ts';
 import type { WorkerEnv } from './types.ts';
 
 export * from './nhantriExamCore.ts';
@@ -65,6 +66,8 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
 
   const adaptiveResponse = await handleNhanTriAdaptiveExamRoutes(ctx);
   if (adaptiveResponse) return adaptiveResponse;
+  const srsResponse = await handleNhanTriSrsRoutes(ctx);
+  if (srsResponse) return srsResponse;
 
   // 1. Teacher / Admin: GET /api/nhantri/exams
   if (method === 'GET' && pathname === '/api/nhantri/exams') {
@@ -461,6 +464,7 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
         submittedAt,
       )
       .run();
+    await recordWrongQuestionsToD1Srs(env, { studentId, exam, breakdown: grading.breakdown, nowIso: submittedAt });
 
     return json({
       ok: true,

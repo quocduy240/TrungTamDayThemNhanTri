@@ -155,9 +155,11 @@ export async function renderProgressCardPng(options: {
   ctx.imageSmoothingQuality = 'high';
 
   const qrSvg = summary.digestUrl ? buildQrSvgDataUrl(summary.digestUrl, pal.qrDark, '#FFFFFF') : '';
-  const [avatarImg, qrImg] = await Promise.all([
+  const remQrSvg = summary.remedialQrUrl ? buildQrSvgDataUrl(summary.remedialQrUrl, pal.qrDark, '#FFFFFF') : '';
+  const [avatarImg, qrImg, remQrImg] = await Promise.all([
     summary.avatarUrl ? loadImageSafe(summary.avatarUrl) : Promise.resolve(null),
     qrSvg ? loadImageSafe(qrSvg) : Promise.resolve(null),
+    remQrSvg ? loadImageSafe(remQrSvg) : Promise.resolve(null),
   ]);
 
   ctx.fillStyle = pal.pageBg;
@@ -354,45 +356,42 @@ export async function renderProgressCardPng(options: {
     ctx.fillText(ln, PAD + 28, 974 + idx * 34);
   });
 
-  // TIER 5B: Branded Footer + Vector QR
+  // TIER 5B: Branded Footer + Vector QR (Sổ liên lạc + Gỡ câu sai 1 chạm)
   ctx.fillStyle = pal.footerBg;
   ctx.fillRect(0, 1154, W, H - 1154);
   ctx.fillStyle = pal.accent;
   ctx.fillRect(0, 1154, W, 6);
-  const qrSize = 140;
-  const textMaxW = qrImg ? W - PAD * 2 - qrSize - 44 : W - PAD * 2;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.font = `800 24px ${FONT}`;
-  ctx.fillStyle = '#ffffff';
+  const qrBoxes = [
+    qrImg ? { img: qrImg, label: 'SỔ LIÊN LẠC' } : null,
+    remQrImg ? { img: remQrImg, label: 'GỠ CÂU SAI' } : null,
+  ].filter(Boolean) as Array<{ img: HTMLImageElement; label: string }>;
+  const qrSize = qrBoxes.length > 1 ? 112 : 140;
+  const qrTotalW = qrBoxes.length > 0 ? qrBoxes.length * (qrSize + 16) + (qrBoxes.length - 1) * 14 : 0;
+  const textMaxW = qrTotalW > 0 ? W - PAD * 2 - qrTotalW - 28 : W - PAD * 2;
+  ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  ctx.font = `800 24px ${FONT}`; ctx.fillStyle = '#ffffff';
   ctx.fillText('TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ', PAD, 1184);
-  ctx.font = `500 19px ${FONT}`;
-  ctx.fillStyle = '#cbd5e1';
+  ctx.font = `500 19px ${FONT}`; ctx.fillStyle = '#cbd5e1';
   ctx.fillText(wrapTextLines(ctx, summary.center.address, textMaxW, 1)[0] || summary.center.address, PAD, 1222);
-  ctx.font = `700 22px ${FONT}`;
-  ctx.fillStyle = '#fcd34d';
+  ctx.font = `700 22px ${FONT}`; ctx.fillStyle = '#fcd34d';
   ctx.fillText(`Hotline / Zalo Cô Mẫn: ${summary.center.hotline}`, PAD, 1258);
-  ctx.font = `600 17px ${FONT}`;
-  ctx.fillStyle = '#94a3b8';
-  ctx.fillText('Quét mã QR bên phải để xem Sổ liên lạc chi tiết điểm & lịch học', PAD, 1298);
+  ctx.font = `600 16px ${FONT}`; ctx.fillStyle = '#94a3b8';
+  ctx.fillText(remQrImg ? 'Quét QR xem Sổ liên lạc hoặc mở đề ôn bù / gỡ câu sai 1 chạm' : 'Quét mã QR bên phải để xem Sổ liên lạc chi tiết điểm & lịch học', PAD, 1298);
 
-  if (qrImg) {
-    const qrX = W - PAD - qrSize;
-    drawRoundedRect(ctx, qrX - 8, 1174, qrSize + 16, qrSize + 16, 16);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-    ctx.drawImage(qrImg, qrX, 1182, qrSize, qrSize);
-  }
+  qrBoxes.forEach((box, idx) => {
+    const startX = W - PAD - qrTotalW + idx * (qrSize + 30);
+    drawRoundedRect(ctx, startX, 1172, qrSize + 16, qrSize + 36, 14);
+    ctx.fillStyle = '#ffffff'; ctx.fill();
+    ctx.drawImage(box.img, startX + 8, 1178, qrSize, qrSize);
+    ctx.font = `800 13px ${FONT}`; ctx.fillStyle = pal.qrDark; ctx.textAlign = 'center';
+    ctx.fillText(box.label, startX + (qrSize + 16) / 2, 1178 + qrSize + 6);
+  });
 
   const dataUrl = canvas.toDataURL('image/png');
-  const sizeBytes = Math.round(((dataUrl.split(',')[1] || '').length * 3) / 4);
-  return { dataUrl, width: W, height: H, sizeBytes };
+  return { dataUrl, width: W, height: H, sizeBytes: Math.round(((dataUrl.split(',')[1] || '').length * 3) / 4) };
 }
 
-export async function dataUrlToPngBlob(dataUrl: string): Promise<Blob> {
-  return (await fetch(dataUrl)).blob();
-}
-
+export async function dataUrlToPngBlob(dataUrl: string): Promise<Blob> { return (await fetch(dataUrl)).blob(); }
 export function triggerProgressCardDownload(dataUrl: string, fileName: string): void {
   const link = document.createElement('a');
   link.href = dataUrl; link.download = fileName;

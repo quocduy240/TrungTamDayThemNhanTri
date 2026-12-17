@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Award, FileJson, Loader2, RefreshCw, Search, ShieldAlert, Sparkles } from 'lucide-react';
 import {
   fetchCuratedExamsForTeacher,
@@ -13,6 +13,10 @@ import {
   type NhanTriSyncGradebookResponse,
 } from '../services/nhantriExamApi';
 import { NhanTriExamCuratorCard, type CuratorDraftState } from './NhanTriExamCuratorCard';
+
+const NhanTriClassHeatmapModal = lazy(() =>
+  import('./NhanTriClassHeatmapModal').then((m) => ({ default: m.NhanTriClassHeatmapModal })),
+);
 
 interface NhanTriExamCuratorPanelProps {
   availableClasses: string[];
@@ -53,6 +57,7 @@ export const NhanTriExamCuratorPanel: React.FC<NhanTriExamCuratorPanelProps> = (
   const [attemptsExamId, setAttemptsExamId] = useState<string | null>(null);
   const [attemptsList, setAttemptsList] = useState<NhanTriExamAttemptRecord[]>([]);
   const [attemptsLoading, setAttemptsLoading] = useState(false);
+  const [heatmapExam, setHeatmapExam] = useState<{ id: string; title: string } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -489,9 +494,24 @@ export const NhanTriExamCuratorPanel: React.FC<NhanTriExamCuratorPanelProps> = (
               onQuickPatch={(patch, label) => handleQuickPatch(exam, patch, label)}
               onSyncToGradebook={() => handleSyncToGradebook(exam)}
               onToggleAttempts={() => handleToggleAttempts(exam.id)}
+              onOpenHeatmap={() => setHeatmapExam({ id: exam.id, title: exam.customTitle || exam.title })}
             />
           ))}
         </div>
+      )}
+
+      {heatmapExam && (
+        <Suspense fallback={null}>
+          <NhanTriClassHeatmapModal
+            examId={heatmapExam.id}
+            examTitle={heatmapExam.title}
+            onClose={() => setHeatmapExam(null)}
+            onRemedialCreated={(title) => {
+              setNotice({ tone: 'ok', text: `Đã tạo đề chữa bài 10p: "${title}" trong Kho Thực hành.` });
+              void loadExams();
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

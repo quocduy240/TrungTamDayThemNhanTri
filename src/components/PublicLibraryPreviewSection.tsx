@@ -57,10 +57,21 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
   onStartExam,
   onOpenTrialForItem,
 }) => {
-  const [activeTab, setActiveTab] = useState<'EXAMS' | 'NHANTRI_HUB' | 'TKS_BANK' | 'PREPS'>(initialTab);
+  const isRemedialDeepLink =
+    typeof window !== 'undefined' &&
+    (window.location.pathname.replace(/\/+$/, '') === '/exam-hub' ||
+      Boolean(new URLSearchParams(window.location.search).get('remedial')));
+  const [activeTab, setActiveTab] = useState<'EXAMS' | 'NHANTRI_HUB' | 'TKS_BANK' | 'PREPS'>(
+    isRemedialDeepLink ? 'NHANTRI_HUB' : initialTab,
+  );
   useEffect(() => {
-    setActiveTab(initialTab);
-  }, [initialTab]);
+    if (isRemedialDeepLink) {
+      setActiveTab('NHANTRI_HUB');
+      window.setTimeout(() => document.getElementById('thu-vien-de')?.scrollIntoView({ behavior: 'smooth' }), 150);
+    } else {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab, isRemedialDeepLink]);
   const [schoolFilter, setSchoolFilter] = useState<string>('Tất cả trường');
   const [levelFilter, setLevelFilter] = useState<'ALL' | 'CAP_1' | 'CAP_2' | 'CAP_3'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');

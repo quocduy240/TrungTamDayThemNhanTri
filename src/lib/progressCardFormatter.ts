@@ -48,8 +48,14 @@ export interface ProgressCardSummary {
   suggestedTheme: ProgressCardThemeId;
   autoComment: string;
   digestUrl: string;
+  remedialQrUrl?: string;
   center: { brandName: string; hotline: string; zaloUrl: string; address: string };
   dispatch: ProgressCardDispatchRecord | null;
+}
+
+export function buildRemedialExamQrUrl(studentId: string, origin = 'https://daythemnhantri.com'): string {
+  const cleanId = String(studentId || '').trim(), base = String(origin || 'https://daythemnhantri.com').replace(/\/+$/, '');
+  return cleanId ? `${base}/exam-hub?remedial=${encodeURIComponent(cleanId)}` : `${base}/exam-hub`;
 }
 
 export const PROGRESS_CARD_THEMES: {
@@ -324,6 +330,7 @@ export function computeProgressCardSummaryFromState(params: {
     suggestedTheme,
     autoComment,
     digestUrl,
+    remedialQrUrl: buildRemedialExamQrUrl(student.id, origin),
     center: {
       brandName: cfg.centerName || 'Trung Tâm Dạy Thêm Học Thêm Nhân Trí',
       hotline: cfg.hotlineZalo || '0383.884.575',
@@ -355,6 +362,7 @@ export function buildZaloProgressMessage(
         ? `${summary.practice.attemptsCount} đề luyện tập`
         : 'Đang cập nhật';
 
+  const remedialLine = summary.remedialQrUrl ? `• Ôn bù & gỡ câu sai 1 chạm: ${summary.remedialQrUrl}` : '';
   if (tone === 'CONCISE_CLASS') {
     return [
       `[Nhân Trí] Báo cáo ${summary.periodLabel} — Em ${summary.fullName} (${summary.centerClass}):`,
@@ -363,11 +371,9 @@ export function buildZaloProgressMessage(
       `• Điểm TB / Luyện đề: ${scoreText}`,
       note ? `• Nhận xét: ${note}` : '',
       summary.digestUrl ? `Xem chi tiết Sổ liên lạc: ${summary.digestUrl}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
+      remedialLine,
+    ].filter(Boolean).join('\n');
   }
-
   if (tone === 'CELEBRATION_PRAISE') {
     const topSubj = [...summary.subjectScores].sort((a, b) => b.score - a.score)[0];
     return [
@@ -378,20 +384,17 @@ export function buildZaloProgressMessage(
         : `• Chuyên cần ${attText} · Trả bài ${recText}.`,
       note ? `• Lời nhắn từ GVCN: ${note}` : '',
       summary.digestUrl ? `• Xem chi tiết điểm & lịch học: ${summary.digestUrl}` : '',
+      remedialLine,
       `Cảm ơn Quý Phụ huynh luôn đồng hành cùng Trung tâm Nhân Trí (${summary.center.hotline})!`,
-    ]
-      .filter(Boolean)
-      .join('\n');
+    ].filter(Boolean).join('\n');
   }
-
   return [
     `Kính gửi Quý Phụ huynh em ${summary.fullName} (${summary.centerClass}),`,
     `Trung tâm Nhân Trí xin gửi ảnh tổng kết học tập ${summary.periodLabel} của con:`,
     `• Chuyên cần: ${attText} | Trả bài: ${recText} | Điểm TB: ${scoreText}`,
     note ? `• Nhận xét GVCN: ${note}` : '',
     summary.digestUrl ? `• Xem Sổ liên lạc chi tiết 1 chạm: ${summary.digestUrl}` : '',
+    remedialLine,
     `Cần trao đổi thêm về việc học của con, Quý Phụ huynh cứ nhắn trực tiếp Cô Mẫn (${summary.center.hotline}). Trân trọng!`,
-  ]
-    .filter(Boolean)
-    .join('\n');
+  ].filter(Boolean).join('\n');
 }
