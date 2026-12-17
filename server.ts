@@ -5,6 +5,7 @@ import { registerSeoExpressRoutes } from './server/seoExpressRoutes.ts';
 import { registerPhase3RetentionRoutes } from './server/phase3RetentionRoutes.ts';
 import { registerPhase4Routes } from './server/phase4Routes.ts';
 import { registerSocialPublisherExpressRoutes } from './server/socialPublisherExpressRoutes.ts';
+import { registerNotebookLabelExpressRoutes } from './server/notebookLabelExpressRoutes.ts';
 import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
@@ -11694,6 +11695,7 @@ async function startServer() {
   registerPhase3RetentionRoutes({ app, loadDb, requireAuth, isRateLimited });
   registerPhase4Routes({ app, loadDb, saveDb, requireAuth, isRateLimited });
   registerSocialPublisherExpressRoutes({ app, requireAuth });
+  registerNotebookLabelExpressRoutes({ app, requireAuth });
   registerSeoExpressRoutes(app, loadDb);
 
   if (!isProd) {

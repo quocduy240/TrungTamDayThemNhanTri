@@ -10,6 +10,7 @@ interface BrandedPrintModalProps {
   fileBaseName?: string;
   htmlContent?: string;
   documentHtml?: string;
+  hideBrandBanner?: boolean;
   onDownloadWord?: () => void;
   onClose: () => void;
 }
@@ -25,6 +26,7 @@ export const BrandedPrintModal: React.FC<BrandedPrintModalProps> = ({
   fileBaseName,
   htmlContent,
   documentHtml,
+  hideBrandBanner = false,
   onDownloadWord,
   onClose,
 }) => {
@@ -80,7 +82,11 @@ export const BrandedPrintModal: React.FC<BrandedPrintModalProps> = ({
             <div className="min-w-0">
               <p className="text-[11px] font-semibold text-blue-900 flex items-center gap-1">
                 <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
-                <span>Tài liệu gắn Logo NT &amp; Watermark bản quyền Trung Tâm Nhân Trí</span>
+                <span>
+                  {hideBrandBanner
+                    ? 'Chuẩn khổ giấy A4 (210×297mm) · Tỷ lệ 100% — Tắt lề trình duyệt khi in'
+                    : 'Tài liệu gắn Logo NT & Watermark bản quyền Trung Tâm Nhân Trí'}
+                </span>
               </p>
               <h3 className="text-sm font-bold text-slate-950 truncate">{title}</h3>
               {subtitle && <p className="text-[11px] text-slate-600 truncate">{subtitle}</p>}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Calendar,
@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Tag,
   Trash2,
   UserCheck,
   UserPlus,
@@ -57,6 +58,10 @@ import { CenterClassManagerModal, CenterClassSelect } from './CenterClassManager
 import type { CrossNavIntent, QuickDrawerTarget } from './EntityQuickDrawer';
 import { StudentQuickFilterReviewGroupsTab } from './StudentQuickFilterReviewGroupsTab';
 import { reconcileReviewGroupsFromState } from '../lib/reviewGroupsEngine';
+
+const NotebookLabelStudioTab = lazy(() =>
+  import('./NotebookLabelStudioTab').then((m) => ({ default: m.NotebookLabelStudioTab })),
+);
 
 interface StudentsAttendanceModuleProps {
   workspace: WorkspacePayload;
@@ -149,7 +154,8 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
     workspace.authPolicy?.minGradeForPersonalGmail ??
     DEFAULT_AUTH_POLICY.minGradeForPersonalGmail;
 
-  const [activeSubTab, setActiveSubTab] = useState<'ROSTER' | 'QUICK_FILTER'>('ROSTER');
+  const [activeSubTab, setActiveSubTab] = useState<'ROSTER' | 'QUICK_FILTER' | 'LABELS'>('ROSTER');
+  const [labelPreselectedIds, setLabelPreselectedIds] = useState<string[]>([]);
   const reviewGroupCount = useMemo(
     () =>
       reconcileReviewGroupsFromState(
@@ -829,6 +835,18 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
             <SlidersHorizontal className="w-4 h-4" />
             <span>Lọc nhanh &amp; Nhóm trả bài ({reviewGroupCount} nhóm)</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('LABELS')}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeSubTab === 'LABELS'
+                ? 'border-blue-900 text-blue-950'
+                : 'border-transparent text-slate-600 hover:text-slate-950 hover:border-slate-300'
+            }`}
+          >
+            <Tag className="w-4 h-4" />
+            <span>Nhãn tập &amp; Sách A4</span>
+          </button>
         </div>
       )}
 
@@ -857,6 +875,21 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
           onCrossNavigate={onCrossNavigate}
           onRequestRelogin={onRequestRelogin}
         />
+      ) : isStaff && activeSubTab === 'LABELS' ? (
+        <Suspense
+          fallback={
+            <div className="p-8 text-center text-xs font-semibold text-slate-500 bg-white border border-slate-200 rounded-2xl">
+              Đang mở xưởng tạo Nhãn tập &amp; Sách A4...
+            </div>
+          }
+        >
+          <NotebookLabelStudioTab
+            students={workspace.students}
+            canManagePresets={canManageTemplates}
+            preselectedStudentIds={labelPreselectedIds}
+            onRefreshWorkspace={onRefresh}
+          />
+        </Suspense>
       ) : (
         <>
           {/* Smart Import Panel (Excel + Gemini Vision Roster OCR) */}
@@ -1346,6 +1379,17 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
             </button>
             <button
               type="button"
+              onClick={() => {
+                setLabelPreselectedIds(selectedStudentIds);
+                setActiveSubTab('LABELS');
+              }}
+              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              <Tag className="w-3.5 h-3.5" />
+              <span>In nhãn A4 ({selectedStudentIds.length})</span>
+            </button>
+            <button
+              type="button"
               disabled={bulkBusy}
               onClick={() => void runBulkPatchStudents(selectedStudentIds, { status: 'PAUSED' }, 'Tạm nghỉ')}
               className="min-h-[34px] px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
@@ -1691,6 +1735,18 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
                       <QrCode className="w-3 h-3 text-blue-900" />
                       <span>QR</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLabelPreselectedIds([st.id]);
+                        setActiveSubTab('LABELS');
+                      }}
+                      title="In nhãn tập A4 cho học sinh này"
+                      className="min-h-[40px] inline-flex items-center gap-1 px-2.5 text-xs font-semibold text-amber-950 bg-amber-50 border border-amber-200 rounded-lg cursor-pointer"
+                    >
+                      <Tag className="w-3 h-3 text-amber-700" />
+                      <span>Nhãn A4</span>
+                    </button>
                     {isAdmin && (
                       <button
                         type="button"
@@ -1955,6 +2011,18 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
                       >
                         <QrCode className="w-3 h-3 text-blue-900" />
                         <span>QR</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLabelPreselectedIds([st.id]);
+                          setActiveSubTab('LABELS');
+                        }}
+                        title="In nhãn tập A4 cho học sinh này"
+                        className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-amber-950 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md cursor-pointer"
+                      >
+                        <Tag className="w-3 h-3 text-amber-700" />
+                        <span>Nhãn</span>
                       </button>
                       {isAdmin && (
                         <button

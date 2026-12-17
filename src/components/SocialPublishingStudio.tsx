@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, ShieldCheck, Sparkles } from 'lucide-react';
+import { CheckCircle2, KeyRound, ShieldCheck, Sparkles } from 'lucide-react';
 import type { EditorialArticle } from '../types';
 import { apiRequest, listMediaVault, uploadMediaImage, type MediaVaultItem } from '../lib/api';
 import { ACTIVITY_PRESET_GALLERY } from '../lib/activityImageGallery';
@@ -22,6 +22,7 @@ import {
 import { SocialPostComposerColumn } from './SocialPostComposerColumn';
 import { SocialCardPreviewColumn } from './SocialCardPreviewColumn';
 import { SocialPublishQueuePanel } from './SocialPublishQueuePanel';
+import { SocialApiSetupGuideDrawer } from './SocialApiSetupGuideDrawer';
 
 export interface SocialPublishingStudioProps {
   editorialArticles: EditorialArticle[];
@@ -83,6 +84,8 @@ export const SocialPublishingStudio: React.FC<SocialPublishingStudioProps> = ({
   const [savingAction, setSavingAction] = useState(false);
   const [busyPostId, setBusyPostId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [showSetupGuide, setShowSetupGuide] = useState(false);
+  const [refreshingStatus, setRefreshingStatus] = useState(false);
 
   const activePersona = useMemo(
     () => personas.find((p) => p.id === selectedPersonaId) || personas[0] || FALLBACK_PERSONA,
@@ -136,6 +139,24 @@ export const SocialPublishingStudio: React.FC<SocialPublishingStudioProps> = ({
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  const refreshPublisherStatus = useCallback(async () => {
+    setRefreshingStatus(true);
+    try {
+      const st = await apiRequest<SocialPublisherStatusPayload>('/api/v1/social-publisher/status');
+      setStatusInfo(st);
+      showToast(
+        true,
+        `Đã kiểm tra kết nối: FB Fanpage ${st.fbFanpageConfigured ? 'Sẵn sàng' : 'Chưa gắn'} · Zalo OA ${
+          st.zaloOaConfigured ? 'Sẵn sàng' : 'Chưa gắn'
+        }.`,
+      );
+    } catch (err) {
+      showToast(false, err instanceof Error ? err.message : 'Không thể kiểm tra lại trạng thái kết nối.');
+    } finally {
+      setRefreshingStatus(false);
+    }
+  }, [showToast]);
 
   const applyFormatter = useCallback(
     (nextArticle: EditorialArticle | null, nextChannel: SocialPublishChannel, nextPersona: SocialPersonaPreset) => {
@@ -362,6 +383,18 @@ export const SocialPublishingStudio: React.FC<SocialPublishingStudioProps> = ({
             <ShieldCheck className="w-3.5 h-3.5" />
             <span>Zalo OA API: {statusInfo?.zaloOaConfigured ? 'Sẵn sàng' : 'Hữu cơ 1-chạm'}</span>
           </span>
+          <button
+            type="button"
+            onClick={() => setShowSetupGuide(true)}
+            className={`min-h-[40px] px-3.5 rounded-xl font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              !statusInfo?.fbFanpageConfigured || !statusInfo?.zaloOaConfigured
+                ? 'bg-sky-400/20 hover:bg-sky-400/30 text-sky-100 border border-sky-300/45'
+                : 'bg-white/10 hover:bg-white/20 text-white border border-white/20'
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>Hướng dẫn cài Token FB / Zalo</span>
+          </button>
         </div>
       </div>
 
@@ -512,6 +545,14 @@ export const SocialPublishingStudio: React.FC<SocialPublishingStudioProps> = ({
           setUploadedR2Url('');
           showToast(true, 'Đã nạp nội dung bài lên Studio để chỉnh sửa.');
         }}
+      />
+
+      <SocialApiSetupGuideDrawer
+        open={showSetupGuide}
+        onClose={() => setShowSetupGuide(false)}
+        statusInfo={statusInfo}
+        refreshingStatus={refreshingStatus}
+        onRefreshStatus={refreshPublisherStatus}
       />
     </div>
   );
