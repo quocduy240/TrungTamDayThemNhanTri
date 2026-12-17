@@ -3,10 +3,44 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseState } from '../src/types.ts';
 import { mergeWithMaster60Articles } from '../src/lib/masterArticlesCatalog.ts';
+import {
+  buildExamGeoGraph,
+  buildExamGeoLandingHtml,
+  buildGeoRobotsTxt,
+  buildLlmsTxt,
+  type GeoExamSummary,
+} from '../worker/lib/geoSeoBuilder.ts';
 
 const SITE_ORIGIN = 'https://daythemnhantri.com';
 const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/assets/activities/classroom_review.jpg`;
 const SLUG_REGEX = /^[a-z0-9][a-z0-9-]{1,140}$/i;
+const EXAM_ID_REGEX = /^[a-z0-9_-]{2,100}$/i;
+
+function loadPublishedPracticeExamsLocal(): GeoExamSummary[] {
+  try {
+    const storePath = path.resolve(process.cwd(), 'data', 'nhantri-exams-store.json');
+    if (!fs.existsSync(storePath)) return [];
+    const parsed = JSON.parse(fs.readFileSync(storePath, 'utf8')) as {
+      exams?: Array<Record<string, unknown>>;
+    };
+    return (parsed.exams || [])
+      .filter((e) => e.visibility === 'published' && e.usageMode === 'practice' && EXAM_ID_REGEX.test(String(e.id || '')))
+      .map((e) => ({
+        id: String(e.id),
+        title: String(e.title || ''),
+        custom_title: e.customTitle ? String(e.customTitle) : null,
+        subject: String(e.subject || 'toan'),
+        grade: typeof e.grade === 'number' ? e.grade : null,
+        duration_minutes: typeof e.durationMinutes === 'number' ? e.durationMinutes : 90,
+        total_questions: typeof e.totalQuestions === 'number' ? e.totalQuestions : 0,
+        sections_json: e.sections ? JSON.stringify(e.sections) : null,
+        synced_at: e.syncedAt ? String(e.syncedAt) : null,
+        updated_at: e.updatedAt ? String(e.updatedAt) : null,
+      }));
+  } catch {
+    return [];
+  }
+}
 
 function escapeXml(raw: string): string {
   return String(raw || '')
@@ -118,22 +152,26 @@ function injectMetaIntoHtml(
   return out;
 }
 
+function injectRootHtml(html: string, innerHtml: string): string {
+  return html.replace(/<div id=["']root["']><\/div>/i, `<div id="root">${innerHtml}</div>`);
+}
+
 export function registerSeoExpressRoutes(app: Express, loadDb: () => DatabaseState): void {
   app.get('/robots.txt', (_req, res) => {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=86400');
-    res.send(
-      [
-        'User-agent: *',
-        'Allow: /',
-        'Allow: /bai-viet/',
-        'Allow: /khoa-hoc/',
-        'Disallow: /api/',
-        '',
-        `Sitemap: ${SITE_ORIGIN}/sitemap.xml`,
-        '',
-      ].join('\n'),
-    );
+    res.send(buildGeoRobotsTxt());
+  });
+
+  app.get('/llms.txt', (_req, res) => {
+    const db = loadDb();
+    const publishedArticles = mergeWithMaster60Articles(db.editorialArticles)
+      .filter((a) => a.status === 'PUBLISHED' && a.slug && SLUG_REGEX.test(a.slug))
+      .map((a) => ({ slug: a.slug, title: stripTemplateTokens(a.title) }));
+    const exams = loadPublishedPracticeExamsLocal().slice(0, 50);
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(buildLlmsTxt({ exams, articleSlugs: publishedArticles }));
   });
 
   app.get('/sitemap.xml', (_req, res) => {
@@ -141,6 +179,7 @@ export function registerSeoExpressRoutes(app: Express, loadDb: () => DatabaseSta
     const published = mergeWithMaster60Articles(db.editorialArticles).filter(
       (a) => a.status === 'PUBLISHED' && a.slug && SLUG_REGEX.test(a.slug),
     );
+    const exams = loadPublishedPracticeExamsLocal();
     const today = new Date().toISOString().slice(0, 10);
     const urls = [
       { loc: `${SITE_ORIGIN}/`, lastmod: today, changefreq: 'daily', priority: '1.0' },
@@ -150,6 +189,12 @@ export function registerSeoExpressRoutes(app: Express, loadDb: () => DatabaseSta
         lastmod: toIsoDate(a.updatedAt || a.publishedAt),
         changefreq: 'weekly',
         priority: '0.8',
+      })),
+      ...exams.map((ex) => ({
+        loc: `${SITE_ORIGIN}/kho-de/${encodeURIComponent(ex.id)}`,
+        lastmod: toIsoDate(ex.updated_at || ex.synced_at),
+        changefreq: 'weekly',
+        priority: '0.7',
       })),
     ];
     const xml = [
@@ -224,6 +269,37 @@ export function registerSeoExpressRoutes(app: Express, loadDb: () => DatabaseSta
           },
         ],
       });
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.send(html);
+    } catch {
+      next();
+    }
+  });
+
+  app.get('/kho-de/:id', (req, res, next) => {
+    const examId = String(req.params.id || '').trim();
+    if (!EXAM_ID_REGEX.test(examId)) {
+      next();
+      return;
+    }
+    try {
+      const exam = loadPublishedPracticeExamsLocal().find((e) => e.id === examId);
+      if (!exam) {
+        next();
+        return;
+      }
+      const displayTitle = exam.custom_title || exam.title;
+      const canonicalUrl = `${SITE_ORIGIN}/kho-de/${encodeURIComponent(exam.id)}`;
+      const withHead = injectMetaIntoHtml(readSpaHtml(), {
+        title: `${displayTitle} | Kho Đề Nhân Trí`,
+        description: `Đề luyện tập ${displayTitle} (${exam.total_questions || 0} câu, ${exam.duration_minutes || 90} phút) chuẩn cấu trúc BGD 2025 tại Trung Tâm Nhân Trí Long Xuyên, An Giang.`,
+        canonicalUrl,
+        ogImage: DEFAULT_OG_IMAGE,
+        ogType: 'article',
+        jsonLdGraph: buildExamGeoGraph(exam),
+      });
+      const html = injectRootHtml(withHead, buildExamGeoLandingHtml(exam));
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=300');
       res.send(html);

@@ -12,6 +12,14 @@ import {
   resolveDynamicTokens,
 } from '../../src/lib/dynamicTokensEngine.ts';
 import { mergeWithMaster60Articles } from '../../src/lib/masterArticlesCatalog.ts';
+import {
+  buildExamGeoGraph,
+  buildExamGeoLandingHtml,
+  buildGeoRobotsTxt,
+  buildLlmsTxt,
+  findPublishedPracticeExamByIdFromD1,
+  listPublishedPracticeExamsFromD1,
+} from './geoSeoBuilder.ts';
 import { SECURITY_HEADERS } from './security.ts';
 import type { WorkerEnv } from './types.ts';
 
@@ -31,47 +39,29 @@ interface SeoArticleRecord {
 }
 
 function escapeXml(raw: string): string {
-  return String(raw || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
+  return String(raw || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 }
 
 function escapeHtmlAttr(raw: string): string {
-  return String(raw || '')
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+  return String(raw || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 function safeJsonLd(data: unknown): string {
-  return JSON.stringify(data)
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026')
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029');
+  return JSON.stringify(data).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 }
 
 function toAbsoluteMediaUrl(raw?: string | null): string {
   const val = String(raw || '').trim();
   if (!val) return DEFAULT_OG_IMAGE;
   if (/^https?:\/\//i.test(val)) return val;
-  if (val.startsWith('/')) return `${SITE_ORIGIN}${val}`;
-  return `${SITE_ORIGIN}/${val}`;
+  return `${SITE_ORIGIN}${val.startsWith('/') ? '' : '/'}${val}`;
 }
 
 function toIsoDate(raw?: string | null): string {
   const str = String(raw || '').trim();
   if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10);
   const parsed = new Date(str);
-  if (!Number.isNaN(parsed.getTime())) {
-    return parsed.toISOString().slice(0, 10);
-  }
-  return new Date().toISOString().slice(0, 10);
+  return Number.isNaN(parsed.getTime()) ? new Date().toISOString().slice(0, 10) : parsed.toISOString().slice(0, 10);
 }
 
 function stripTemplateTokens(text: string): string {
@@ -114,16 +104,17 @@ function buildArticleSsrHtml(
 async function listPublishedSlugs(
   env: WorkerEnv,
   loadState: (env: WorkerEnv) => Promise<DatabaseState>,
-): Promise<Array<{ slug: string; publishedAt: string }>> {
+): Promise<Array<{ slug: string; title: string; publishedAt: string }>> {
   if (env.DB) {
     try {
       const res = await env.DB.prepare(
-        `SELECT slug, published_at FROM articles WHERE status = 'PUBLISHED' ORDER BY order_num ASC, published_at DESC`,
-      ).all<{ slug: string; published_at?: string }>();
+        `SELECT slug, title, published_at FROM articles WHERE status = 'PUBLISHED' ORDER BY order_num ASC, published_at DESC`,
+      ).all<{ slug: string; title?: string; published_at?: string }>();
       const rows = (res.results || []).filter((r) => r.slug && SLUG_REGEX.test(r.slug));
       if (rows.length > 0) {
         return rows.map((r) => ({
           slug: r.slug,
+          title: stripTemplateTokens(r.title || r.slug),
           publishedAt: toIsoDate(r.published_at),
         }));
       }
@@ -138,12 +129,13 @@ async function listPublishedSlugs(
     );
     return merged.map((a) => ({
       slug: a.slug,
+      title: stripTemplateTokens(a.title || a.slug),
       publishedAt: toIsoDate(a.updatedAt || a.publishedAt),
     }));
   } catch {
     return mergeWithMaster60Articles([])
       .filter((a) => a.status === 'PUBLISHED' && a.slug)
-      .map((a) => ({ slug: a.slug, publishedAt: toIsoDate(a.publishedAt) }));
+      .map((a) => ({ slug: a.slug, title: stripTemplateTokens(a.title || a.slug), publishedAt: toIsoDate(a.publishedAt) }));
   }
 }
 
@@ -218,18 +210,7 @@ async function findPublishedArticleBySlug(
 }
 
 interface HtmlRewriterLike {
-  on(
-    selector: string,
-    handler: {
-      element?: (el: {
-        getAttribute(name: string): string | null;
-        setAttribute(name: string, value: string): void;
-        setInnerContent(content: string, options?: { html?: boolean }): void;
-        append(content: string, options?: { html?: boolean }): void;
-        remove(): void;
-      }) => void;
-    },
-  ): HtmlRewriterLike;
+  on(selector: string, handler: { element?: (el: { getAttribute(name: string): string | null; setAttribute(name: string, value: string): void; setInnerContent(content: string, options?: { html?: boolean }): void; append(content: string, options?: { html?: boolean }): void; remove(): void }) => void }): HtmlRewriterLike;
   transform(response: Response): Response;
 }
 
@@ -327,18 +308,9 @@ export async function handleSeoEdgeRoutes(
   const url = new URL(request.url);
   const pathname = url.pathname;
 
-  // 1. Dynamic /robots.txt
+  // 1. Dynamic /robots.txt (GEO AI crawler allowlist)
   if (pathname === '/robots.txt') {
-    const body = [
-      'User-agent: *',
-      'Allow: /',
-      'Allow: /bai-viet/',
-      'Allow: /khoa-hoc/',
-      'Disallow: /api/',
-      '',
-      `Sitemap: ${SITE_ORIGIN}/sitemap.xml`,
-      '',
-    ].join('\n');
+    const body = buildGeoRobotsTxt();
     return new Response(request.method === 'HEAD' ? null : body, {
       status: 200,
       headers: {
@@ -349,9 +321,32 @@ export async function handleSeoEdgeRoutes(
     });
   }
 
-  // 2. Dynamic /sitemap.xml from D1 `articles`
+  // 1b. Dynamic /llms.txt (GEO entity & published practice exam index from D1)
+  if (pathname === '/llms.txt') {
+    const [exams, articles] = await Promise.all([
+      listPublishedPracticeExamsFromD1(env, 50),
+      listPublishedSlugs(env, loadState),
+    ]);
+    const body = buildLlmsTxt({
+      exams,
+      articleSlugs: articles.map((a) => ({ slug: a.slug, title: a.title })),
+    });
+    return new Response(request.method === 'HEAD' ? null : body, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'public, max-age=3600',
+        ...SECURITY_HEADERS,
+      },
+    });
+  }
+
+  // 2. Dynamic /sitemap.xml from D1 `articles` + published `practice` exams
   if (pathname === '/sitemap.xml') {
-    const articles = await listPublishedSlugs(env, loadState);
+    const [articles, exams] = await Promise.all([
+      listPublishedSlugs(env, loadState),
+      listPublishedPracticeExamsFromD1(env, 600),
+    ]);
     const today = new Date().toISOString().slice(0, 10);
     const urls: Array<{ loc: string; lastmod: string; changefreq: string; priority: string }> = [
       { loc: `${SITE_ORIGIN}/`, lastmod: today, changefreq: 'daily', priority: '1.0' },
@@ -361,6 +356,12 @@ export async function handleSeoEdgeRoutes(
         lastmod: a.publishedAt,
         changefreq: 'weekly',
         priority: '0.8',
+      })),
+      ...exams.map((ex) => ({
+        loc: `${SITE_ORIGIN}/kho-de/${encodeURIComponent(ex.id)}`,
+        lastmod: toIsoDate(ex.updated_at || ex.synced_at),
+        changefreq: 'weekly',
+        priority: '0.7',
       })),
     ];
 
@@ -436,30 +437,14 @@ export async function handleSeoEdgeRoutes(
           datePublished: article.publishedAt,
           dateModified: article.publishedAt,
           mainEntityOfPage: { '@type': 'WebPage', '@id': canonicalUrl },
-          author: {
-            '@type': 'Organization',
-            name: 'Trung Tâm Dạy Thêm Học Thêm Nhân Trí',
-            url: SITE_ORIGIN,
-          },
-          publisher: {
-            '@type': 'Organization',
-            name: 'Trung Tâm Dạy Thêm Học Thêm Nhân Trí',
-            logo: {
-              '@type': 'ImageObject',
-              url: `${SITE_ORIGIN}/favicon.svg`,
-            },
-          },
+          author: { '@type': 'Organization', name: 'Trung Tâm Dạy Thêm Học Thêm Nhân Trí', url: SITE_ORIGIN },
+          publisher: { '@type': 'Organization', name: 'Trung Tâm Dạy Thêm Học Thêm Nhân Trí', logo: { '@type': 'ImageObject', url: `${SITE_ORIGIN}/favicon.svg` } },
         },
         {
           '@type': 'BreadcrumbList',
           itemListElement: [
             { '@type': 'ListItem', position: 1, name: 'Trang chủ', item: `${SITE_ORIGIN}/` },
-            {
-              '@type': 'ListItem',
-              position: 2,
-              name: 'Cẩm nang & Bản tin',
-              item: `${SITE_ORIGIN}/#hoat-dong-nhantri`,
-            },
+            { '@type': 'ListItem', position: 2, name: 'Cẩm nang & Bản tin', item: `${SITE_ORIGIN}/#hoat-dong-nhantri` },
             { '@type': 'ListItem', position: 3, name: article.title, item: canonicalUrl },
           ],
         },
@@ -473,8 +458,7 @@ export async function handleSeoEdgeRoutes(
     const canonicalUrl = `${SITE_ORIGIN}${pathname.replace(/\/+$/, '') || '/khoa-hoc'}`;
     return applySeoRewrite(shellRes, {
       title: 'Khóa học & Biểu phí 3 Cấp Văn hóa · 4 Khóa STEM Độc bản | Trung Tâm Nhân Trí',
-      description:
-        'Biểu phí minh bạch Tiểu học (Thông tư 29), THCS trọn gói, THPT luyện thi và 4 khóa Công nghệ STEM Độc bản nhóm nhỏ 6–7 học sinh tại Long Xuyên, An Giang.',
+      description: 'Biểu phí minh bạch Tiểu học (Thông tư 29), THCS trọn gói, THPT luyện thi và 4 khóa Công nghệ STEM Độc bản nhóm nhỏ 6–7 học sinh tại Long Xuyên, An Giang.',
       canonicalUrl,
       ogImage: DEFAULT_OG_IMAGE,
       ogType: 'website',
@@ -487,6 +471,25 @@ export async function handleSeoEdgeRoutes(
           ],
         },
       ],
+    });
+  }
+
+  // 5. GEO Edge Landing Page for published practice exams: /kho-de/:id
+  const examMatch = pathname.match(/^\/kho-de\/([a-z0-9_-]{2,100})\/?$/i);
+  if (examMatch && env.ASSETS) {
+    const exam = await findPublishedPracticeExamByIdFromD1(env, examMatch[1]);
+    const shellRes = await env.ASSETS.fetch(new Request(new URL('/', request.url)));
+    if (!exam) return shellRes;
+    const displayTitle = exam.custom_title || exam.title;
+    const canonicalUrl = `${SITE_ORIGIN}/kho-de/${encodeURIComponent(exam.id)}`;
+    return applySeoRewrite(shellRes, {
+      title: `${displayTitle} | Kho Đề Nhân Trí`,
+      description: `Đề luyện tập ${displayTitle} (${exam.total_questions || 0} câu, ${exam.duration_minutes || 90} phút) chuẩn cấu trúc BGD 2025 tại Trung Tâm Nhân Trí Long Xuyên, An Giang.`,
+      canonicalUrl,
+      ogImage: DEFAULT_OG_IMAGE,
+      ogType: 'article',
+      jsonLdGraph: buildExamGeoGraph(exam),
+      rootInnerHtml: buildExamGeoLandingHtml(exam),
     });
   }
 

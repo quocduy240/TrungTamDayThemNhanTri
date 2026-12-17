@@ -16,9 +16,12 @@
       "/media/*",
       "/sitemap.xml",
       "/robots.txt",
+      "/llms.txt",
       "/bai-viet/*",
       "/khoa-hoc",
-      "/khoa-hoc/*"
+      "/khoa-hoc/*",
+      "/kho-de",
+      "/kho-de/*"
     ]
   },
   "d1_databases": [
