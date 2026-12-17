@@ -1,229 +1,262 @@
 # Trung Tâm Dạy Thêm Học Thêm Nhân Trí — `daythemnhantri.com`
 
-> **Tài liệu tổng thể kiến trúc & ngữ cảnh dự án (AI-Ready Context Guide)**  
-> Hệ thống WebApp & Backend CMS Full-Stack cho **Trung Tâm Dạy Thêm Học Thêm Nhân Trí** (*"Trao tri thức – Gửi yêu thương"* — Long Xuyên, An Giang), triển khai trên **Cloudflare Workers + D1 + KV + R2 + Durable Objects** kết hợp **React 19 + Vite 8 + Tailwind CSS v4 + Firebase Auth (Gmail)**.
+> **AI-Ready Architecture & Engineering Context Guide**  
+> Tài liệu ngữ cảnh kỹ thuật toàn diện để AI Architect / Kỹ sư đọc nhanh là hiểu sâu kiến trúc, luồng dữ liệu, quy ước bất biến, toàn bộ 13 migration D1 và hướng nâng cấp an toàn cho dự án **Trung Tâm Dạy Thêm Học Thêm Nhân Trí** (*"Trao tri thức – Gửi yêu thương"* — Long Xuyên, An Giang).
 
 ---
 
-## 1. Mục tiêu sản phẩm & Phạm vi nghiệp vụ
+## 1. Tổng quan sản phẩm & 4 Cổng người dùng
 
-Hệ thống phục vụ đồng thời **4 nhóm người dùng** trong cùng một ứng dụng SPA + Edge API:
+Hệ thống là một **Full-Stack Edge WebApp + Master CMS** vận hành trên **Cloudflare Workers + D1 + KV + R2 + Durable Objects** với **React 19 + Vite 8 + Tailwind CSS v4 + Firebase Auth (Gmail)**, phục vụ 4 nhóm người dùng trong cùng một mã nguồn:
 
 1. **Khách hàng mới (`NEW_CUSTOMER`):**
-   - Khám phá 3 cấp học Văn hóa chuẩn Thông tư 29 & GDPT 2018 (Tiểu học, THCS, THPT) + 4 khóa Công nghệ STEM Độc bản (Lập trình, Arduino Robotics, Sáng tạo Video, Tin học ứng dụng).
-   - Công cụ **Dự toán học phí 30s** (tính tự động bán trú, đưa rước, ưu đãi đóng 12 tháng, ưu đãi nhiều con).
-   - **Phễu đăng ký 2 bước thống nhất (`UnifiedRegistrationSheet`)**: ghi trực tiếp bảng D1 `unified_leads`, cấp mã `DK-XXXXXX`, nhắn Zalo Cô Mẫn 1 chạm và bổ sung lịch kiểm tra đầu vào / lịch trùng tiết Thể dục.
-   - Hệ sinh thái **60 bài viết chuyên sâu** (tải nội dung chi tiết lười theo slug từ Edge Cache), thư viện đề thi / bài soạn xem trước, danh bạ giáo viên và hoạt động trung tâm.
+   - Khám phá 3 cấp học Văn hóa (Thông tư 29 & GDPT 2018) + 4 khóa STEM Độc bản, dự toán học phí 30s (`tuitionCalculator.ts`), trắc nghiệm chẩn đoán nhanh (`diagnosticQuizBank.ts`).
+   - **Phễu đăng ký 2 bước thống nhất (`UnifiedRegistrationSheet`)**: ghi trực tiếp bảng D1 `unified_leads`, cấp mã `DK-XXXXXX`, chống gửi trùng 10 phút, mở Zalo 1 chạm và bổ sung lịch kiểm tra đầu vào / trùng tiết Thể dục.
+   - **Hệ sinh thái 60 bài viết SEO + Dynamic Article Embeds V2**: tải nội dung chi tiết lười theo slug, hỗ trợ 7 thẻ nhúng dữ liệu sống `[[embed:...]]`, Lite YouTube Facade và SSR/Edge SEO cho `/bai-viet/:slug`, `/khoa-hoc`, `/sitemap.xml`, `/robots.txt`.
+   - **Kho Đề Thi & Thực hành**: đề thi chuẩn Quốc gia, **Kho Thực Hành & Bài Kiểm Thử cá nhân hóa Nhân Trí**, và **Kho Đề CBT `thuvientks`**.
 2. **Phụ huynh (`PARENT`):**
-   - Tra cứu điểm danh, thời khóa biểu, điểm số & học bạ online chuẩn Thông tư 22, lịch sử học phí + mã VietQR, đăng ký lịch học bù ca tối 17h30–19h00, gửi phản hồi và xem Góc Lớp Học.
+   - Tra cứu điểm danh, thời khóa biểu, học bạ chuẩn Thông tư 22, học phí + VietQR tự đối soát, đăng ký học bù ca tối 17h30–19h00, xem **Weekly Parent Digest** (link bảo mật không cần mật khẩu), tự in **Nhãn tập A4 có QR**.
 3. **Giáo viên & Học sinh (`TEACHER_STUDENT`):**
-   - Xem lịch dạy/lịch học đồng bộ, điểm danh QR, làm bài kiểm tra trực tuyến (`ExamSmartWorkbench`), tải/chia sẻ đề từ Google Drive, nhận thông báo đổi lịch thời gian thực.
+   - **Teacher Pocket Check-in**: điểm danh + ghi nhận trả bài + gắn chip điểm sáng 2 giây (`BRIGHT:*`) phục vụ Radar Học Tập.
+   - **Học sinh**: TKB cá nhân, Đấu trường Tự Luyện (`StudentPracticeArena`), **Kho Thực Hành & Bài Kiểm Thử theo lớp (`NhanTriStudentExamHub`)**, phòng thi CBT (`TksCbtRoomModal`), bảng nháp thông minh (`ExamSmartWorkbench`), tự in nhãn tập & thẻ học sinh.
 4. **Ban Quản trị & Học vụ (CMS — `SUPER_ADMIN`, `ADMIN`, `MANAGER`, `TEACHER`):**
-   - 13 phân hệ quản trị (`overview`, `leads`, `operations`, `teacher-portal`, `system`, `social`, `timetable`, `teachers`, `students`, `scores`, `exams`, `tuition`, `support`), quản lý điểm chuẩn GDPT 2018 / TT22 (nhập lưới, import Excel 2 bước, OCR phiếu điểm), CRUD gói khóa học, quản lý kho media R2, cấu hình giá động & ẩn/hiện cấp học.
+   - 13 phân hệ CMS (`overview`, `leads`, `operations`, `teacher-portal`, `system`, `social`, `timetable`, `teachers`, `students`, `scores`, `exams`, `tuition`, `support`).
+   - **6 Phát minh nghiệp vụ độc bản Nhân Trí** đã triển khai đầy đủ:
+     1. **Thước Đôi Nhân Trí (`LearningRadarDashboard`)**: chấm 4 trụ cột deterministic `35/30/20/15`, bản đồ 4 góc phần tư, SLA can thiệp 48h, 9 huy hiệu giấy khen A4 & kho học liệu bổ túc.
+     2. **Nhắc nhở SLA 48h & Tự động hóa Chăm sóc** (Cron + Digest + Bank Webhook).
+     3. **Soạn – Trả bài 2 lớp & Pocket Check-in**.
+     4. **Zalo Progress Card Studio**: xuất ảnh PNG `1080x1350` Canvas 2D 4 theme kèm QR digest & lời nhắn Zalo 1 chạm.
+     5. **Smart Notebook & Book Label Studio Pro**: in hàng loạt nhãn tập/sách A4 có mã QR học sinh, căn lề decal `±8mm`, 3 phông chữ & cổng phụ huynh tự in.
+     6. **Bộ Hồ Sơ Nhập Học 1 Chạm (`StudentOnboardingKitModal`)**: ghép 4 phần A4 trong 1 (Thư chào mừng + VietQR, Thẻ HS QR CR80 + thẻ dán bàn, TKB cá nhân, trọn bộ nhãn tập).
 
 ---
 
-## 2. Stack công nghệ & Hạ tầng Cloudflare
+## 2. Hạ tầng Dual-Runtime & Bindings (`wrangler.jsonc`)
 
-| Lớp | Công nghệ / Dịch vụ | Ghi chú quan trọng |
+Dự án bắt buộc vận hành **đồng bộ 1:1 giữa 2 runtime**:
+
+| Lớp | Production (Cloudflare Edge) | Local Dev (AI Studio / Node) |
 | :--- | :--- | :--- |
-| **Frontend** | React 19, TypeScript, Vite 8, Tailwind CSS v4 (`@tailwindcss/vite`), `vite-plugin-pwa`, Lucide Icons, Recharts, KaTeX, Mafs, Three.js | Lazy-loading mạnh cho các module CMS, Exam Studio, Firebase Auth, biểu đồ và modal nặng |
-| **Production Runtime** | **Cloudflare Workers** (`worker/index.ts`, `wrangler.jsonc`, `name: trungtamdaythemnhantri`) | Phục vụ cả Static Assets (`./dist`) lẫn `/api/*` và `/media/*` (`run_worker_first`) |
-| **Local Dev Runtime** | **Express + Vite Middleware** (`server.ts`, chạy qua `npm run dev` trên cổng `3000`) | Mô phỏng đầy đủ API tương thích 1:1 với Worker cho phát triển cục bộ |
-| **Database (Edge SQL)** | **Cloudflare D1** (`binding: DB`, `database_name: nhantri-db`) | Kết hợp state snapshot có optimistic lock (`nhantri_state`) + các bảng quan hệ ghi trực tiếp (`unified_leads`, `student_subject_scores`, ...) |
-| **Cache & Session** | **Cloudflare KV** (`binding: NHANTRI_KV`) + Edge Cache API (`caches.default`) | Cache bootstrap/articles/media, lưu token phiên và epoch cache tags |
-| **Object Storage** | **Cloudflare R2** (`binding: MEDIA_BUCKET`, `bucket_name: nhantri-media`) | Lưu ảnh minh họa 60 bài viết, ảnh minh chứng điểm số, avatar GV/HS, kho media CMS |
-| **Realtime** | **Cloudflare Durable Objects** (`binding: REALTIME_HUB`, class `NhanTriRealtimeHub`) | WebSocket/SSE broadcast sự kiện thời gian thực (`NEW_LEAD`, điểm danh, TKB, học phí...) |
-| **Auth** | **Firebase Auth (Gmail)** + HMAC Session Token + Phone/Student-Code Portal Auth | Firebase Auth được lazy-import ở client; phiên làm việc lưu trong bộ nhớ (memory token), không lưu `localStorage` |
-| **Cron** | Cloudflare Cron Trigger `*/10 * * * *` | Xử lý hàng đợi công việc nền (`jobQueue.ts`) & nhắc lịch tự động |
+| **Entrypoint** | `worker/index.ts` (`trungtamdaythemnhantri`) | `server.ts` (`npm run dev`, cổng `3000`) |
+| **Database** | **Cloudflare D1** (`DB` → `nhantri-db`) | JSON stores cục bộ trong `data/` (`server/db.ts` + các store riêng) |
+| **Cache / KV** | **Cloudflare KV** (`NHANTRI_KV`) + `caches.default` | In-memory cache & header tương thích |
+| **Media Storage** | **Cloudflare R2** (`MEDIA_BUCKET` → `nhantri-media`) | Local disk media fallback |
+| **Realtime** | **Durable Object** (`REALTIME_HUB` → `NhanTriRealtimeHub`) | Event bus cục bộ |
+| **Static + Edge SEO** | `ASSETS` (`./dist`) với `run_worker_first` cho `/api/*`, `/media/*`, `/sitemap.xml`, `/robots.txt`, `/bai-viet/*`, `/khoa-hoc*` | Express + `vite.middlewares` + `seoExpressRoutes.ts` |
+| **Cron** | `*/10 * * * *` (`jobQueue.ts` + `processScheduledSocialPosts`) | Trigger thủ công qua API |
+| **Frontend Bundle** | React 19 + Vite 8 + Tailwind v4 + PWA (`dist/sw.js`) | `index-*.js` giữ ổn định ~`345 kB` (`86 kB` gzip) nhờ `React.lazy` triệt để |
 
 ---
 
-## 3. Kiến trúc thư mục tổng thể
+## 3. Kiến trúc thư mục chi tiết
 
 ```text
 /
-├── index.html                      # Entry HTML + SEO meta tags + JSON-LD đồng bộ thương hiệu
-├── wrangler.jsonc                  # Cấu hình Cloudflare Worker, D1, KV, R2, DO, AI, Assets, Cron
-├── vite.config.ts                  # Cấu hình Vite 8, code splitting, PWA manifest & service worker
-├── package.json                    # Scripts dev/build/lint/deploy và dependencies
-├── server.ts                       # Local dev Express server + Vite middleware (mirror của Worker)
-├── schema.sql                      # Snapshot schema SQL tham chiếu
-├── migrations/                     # Cloudflare D1 SQL migrations (thuần SQL, KHÔNG `--`, KHÔNG `WITH`)
-│   ├── 0001_master_cms_schema.sql  # Courses, pricing_rules, articles, exam_library, lesson_preps, leads...
-│   ├── 0002_scores_module.sql      # school_scores, center_practice_scores, score_audit_logs, alerts
-│   ├── 0003_seed_60_articles.sql   # Seed 60 bài viết chuẩn SEO
-│   ├── 0004_scores_gradebook_tt22.sql # Hệ thống điểm & học bạ chuẩn Thông tư 22 (GDPT 2018)
-│   └── 0005_unified_leads_funnel.sql  # Bảng unified_leads + 3 index cho phễu đăng ký 2 bước
-├── worker/                         # Cloudflare Worker (Production Backend)
-│   ├── index.ts                    # Entry Worker, router chính, export NhanTriRealtimeHub DO & cron
-│   └── lib/
-│       ├── storage.ts              # Quản lý nhantri_state (optimistic locking) + ensureD1RelationalSchema
-│       ├── d1Repository.ts         # Truy vấn trực tiếp bảng quan hệ D1 (students, scores, timetable...)
-│       ├── unifiedLeadsRepository.ts # CRUD trực tiếp bảng D1 unified_leads (dedup 10p, verify 4 số cuối)
-│       ├── unifiedLeadsRoutes.ts   # Endpoints /api/v1/public/register-unified* & /api/v1/leads*
-│       ├── edgeRoutes.ts           # Edge APIs phụ trợ (health, cache purge, jobs, search, PDF...)
-│       ├── edgeCache.ts            # Edge Cache tagging & invalidation epoch
-│       ├── r2Media.ts              # Upload/list/delete & ký URL ảnh trên R2
-│       ├── realtimeHub.ts          # Durable Object NhanTriRealtimeHub + publishRealtimeEvent
-│       ├── security.ts             # Rate limiter, HMAC session verification, RBAC helpers
-│       ├── turnstile.ts            # Xác thực Cloudflare Turnstile chống spam form công khai
-│       ├── emailService.ts         # Tạo & gửi email thông báo trung tâm
-│       ├── jobQueue.ts             # Hàng đợi tác vụ nền (cron)
-│       ├── pdfGenerator.ts         # Kết xuất báo cáo/phiếu A4 HTML chuẩn in
-│       ├── edgeAi.ts               # Search & phân tích hỗ trợ phía edge
-│       └── types.ts                # Kiểu WorkerEnv, RealtimeBroadcastEvent, EdgeJobType
-├── server/                         # Module hỗ trợ Local Express (dev mode)
-│   ├── db.ts                       # Lưu/đọc state cục bộ + media cục bộ
-│   ├── seedData.ts                 # Dữ liệu khởi tạo trung tâm, 60 bài viết, khóa học, GV, TKB mẫu
-│   ├── unifiedLeadsStore.ts        # Lưu tách biệt data/unified-leads.json (không đổi nhantri_state.version)
-│   ├── auth.ts                     # Xác thực & phân quyền cục bộ
-│   ├── gemini.ts / schoolReportVision.ts # Tích hợp vision/OCR khi được gọi có kiểm soát
-│   └── schemaSql.ts                # Định nghĩa SQL khởi tạo cục bộ
-├── src/
-│   ├── main.tsx & App.tsx          # Root SPA, điều phối FrontendPortal, CMS Shell & Exam Studio
-│   ├── types.ts                    # Toàn bộ TypeScript domain types dùng chung Client/Server/Worker
-│   ├── components/                 # 100+ React components chia theo phân hệ
-│   │   ├── FrontendPortal.tsx      # Cổng công khai + Cổng Phụ huynh + Cổng GV/HS
-│   │   ├── UnifiedRegistrationSheet.tsx # Phễu đăng ký 2 bước (Bottom Sheet mobile / Modal desktop)
-│   │   ├── HeroIntroCarousel.tsx, CoursePackagesShowcase.tsx, OnboardingStepsInfographic.tsx
-│   │   ├── FacultyDirectoryShowcase.tsx, PublicLibraryPreviewSection.tsx, SoanTraBaiShowcase.tsx
-│   │   ├── FrontendPromoLayer.tsx, SocialActivityLibrary.tsx, CommunitySocialFeed.tsx
-│   │   ├── CmsNavigationShell.tsx, CmsOverview.tsx, LeadsManagementModule.tsx
-│   │   ├── StudentsAttendanceModule.tsx, TeachersDirectoryModule.tsx, TimetableModule.tsx
-│   │   ├── ScoresAiModule.tsx, SchoolScoresBackendHub.tsx, Gdpt2018ScorebookPanel.tsx, SchoolGradebookAppView.tsx
-│   │   ├── TuitionSupportModule.tsx, ExamLibraryModule.tsx, OperationsHubModule.tsx
-│   │   ├── CoursePackagesCrudManager.tsx, DynamicPricingConfigPanel.tsx, R2MediaVaultPanel.tsx
-│   │   └── SocialNotificationCms.tsx, SystemConfigCms.tsx, CloudflareInfraControlPanel.tsx
-│   ├── examStudio/                 # Phân hệ tạo/soạn/chấm đề thi độc lập (lazy-loaded)
-│   ├── lib/                        # 60+ pure engines & API client
-│   │   ├── api.ts                  # Typed fetch client, auto silent-refresh token, lazy article cache
-│   │   ├── deterministicCore.ts    # Bộ máy Zero-LLM (tư vấn 24/7, parse CSV/điểm/TKB xác định)
-│   │   ├── gdpt2018ScoreEngine.ts & gdptD1Repository.ts # Tính ĐTBm, học lực chuẩn Thông tư 22
-│   │   ├── tuitionCalculator.ts & vietqr.ts # Tính học phí + tạo VietQR chuẩn chuyển khoản
-│   │   ├── timetableEngine.ts & unifiedSyncEngine.ts # Xếp lịch, phát hiện trùng tiết Thể dục, xuất .ics
-│   │   ├── masterArticlesCatalog.ts # Danh mục 60 bài viết chuyên sâu + mapping ảnh R2
-│   │   ├── gradeLevelConfig.ts, dynamicTokensEngine.ts, upgradeWorkflowEngine.ts
-│   │   ├── smartCodeAndQr.ts, firebase.ts, firestoreStore.ts, realtimeClient.ts
-│   │   └── securityGuards.ts, identityPolicy.ts, workspaceIntegrity.ts
-│   └── hooks/ & utils/             # Custom hooks & tiện ích dùng chung
+├── index.html                        # Meta SEO, JSON-LD đồng bộ thương hiệu
+├── wrangler.jsonc                    # Bindings D1, KV, R2, DO, AI, ASSETS, Cron
+├── vite.config.ts                    # Vite 8 code-splitting + vite-plugin-pwa
+├── package.json                      # Scripts dev/build/lint/deploy + ETL scripts
+├── server.ts                         # Express Dev Server (LEGACY LARGE — chỉ thêm wiring tối thiểu)
+├── migrations/                       # 13 Cloudflare D1 SQL migrations (0 `--`, 0 `WITH`)
+│   ├── 0001_master_cms_schema.sql
+│   ├── 0002_scores_module.sql
+│   ├── 0003_seed_60_articles.sql
+│   ├── 0004_scores_gradebook_tt22.sql
+│   ├── 0005_unified_leads_funnel.sql
+│   ├── 0006_phase3_growth_and_retention.sql
+│   ├── 0007_phase4_automation_and_practice.sql
+│   ├── 0008_social_publishing_studio.sql
+│   ├── 0009_notebook_label_presets.sql
+│   ├── 0010_notebook_label_pro_options.sql
+│   ├── 0011_progress_card_dispatches.sql
+│   ├── 0012_learning_radar_rewards_remedial.sql
+│   └── 0013_nhantri_personalized_exams.sql
+├── worker/
+│   ├── index.ts                      # Worker router chính (LEGACY LARGE — chỉ thêm wiring tối thiểu)
+│   └── lib/                          # Modular domain routes & engines (<= 500 dòng/controller, <= 400 dòng/core)
+│       ├── storage.ts, d1Repository.ts, security.ts, edgeCache.ts, r2Media.ts, realtimeHub.ts
+│       ├── edgeRoutes.ts, seoEdgeRoutes.ts, turnstile.ts, emailService.ts, jobQueue.ts, pdfGenerator.ts
+│       ├── unifiedLeadsRepository.ts, unifiedLeadsRoutes.ts, leadsAnalyticsRoutes.ts
+│       ├── pocketCheckinRoutes.ts, parentDigestRoutes.ts, tuitionWebhookRoutes.ts, practiceArenaRoutes.ts
+│       ├── socialPublisherCore.ts, socialPublisherRoutes.ts
+│       ├── notebookLabelCore.ts, notebookLabelRoutes.ts
+│       ├── progressCardRoutes.ts
+│       ├── learningRadarStore.ts, learningRadarRoutes.ts
+│       └── nhantriExamCore.ts, nhantriExamGrader.ts, nhantriExamStarters.ts, nhantriExamRoutes.ts
+├── server/                           # Express 1:1 mirror cho mọi module mới của worker/lib/
+│   ├── db.ts, auth.ts, seedData.ts, schemaSql.ts, unifiedLeadsStore.ts, seoExpressRoutes.ts
+│   ├── phase3RetentionRoutes.ts, phase4Routes.ts, socialPublisherExpressRoutes.ts
+│   ├── notebookLabelExpressRoutes.ts, progressCardExpressRoutes.ts, learningRadarExpressRoutes.ts
+│   ├── nhantriExamExpressRoutes.ts
+│   └── gemini.ts, schoolReportVision.ts (lazy-import @google/genai, chỉ dùng trong CMS có kiểm soát)
 ├── scripts/
-│   └── push-to-cloudflare.mjs      # Đồng bộ / xuất dữ liệu sang Cloudflare D1
-├── docs/                           # Tài liệu thiết kế & hướng dẫn vận hành bổ sung
-└── public/                         # Static assets, manifest, ảnh tĩnh
+│   ├── push-to-cloudflare.mjs        # Đồng bộ / dry-run SQL đẩy dữ liệu lên D1
+│   ├── sync-thuvien-to-nhantri.mjs   # Chuẩn hóa export thuvientks -> nhantri.exams.v1 JSON
+│   └── pull-tks-to-nhantri.mjs       # ETL thuvientks -> nhantri_exams_ready.json + seed_nhantri_exams.sql
+└── src/
+    ├── types.ts                      # Shared domain types cho Client + Worker + Server
+    ├── services/                     # External & domain API clients
+    │   ├── tksExamNormalizer.ts      # Chuẩn hóa đề thuvientks, R2 URL allowlist, BGD 2025 sections
+    │   ├── tksLibraryClient.ts       # Client gọi API công khai thuvientks (cache 20p + stale fallback)
+    │   └── nhantriExamApi.ts         # Client gọi /api/nhantri/* (Teacher Curator + Student Practice/Test)
+    ├── lib/                          # 80 pure deterministic engines (Zero-LLM)
+    │   ├── api.ts                    # Typed client + silent token refresh + lazy article cache
+    │   ├── deterministicCore.ts      # Tư vấn 24/7, parse CSV/điểm/TKB xác định
+    │   ├── gdpt2018ScoreEngine.ts, tuitionCalculator.ts, vietqr.ts, timetableEngine.ts
+    │   ├── learningRadarEngine.ts, learningRadarCatalog.ts, certificatePrintBuilder.ts
+    │   ├── notebookLabelEngine.ts, notebookLabelTemplatesCss.ts, onboardingKitBuilder.ts
+    │   ├── progressCardRenderer.ts, progressCardFormatter.ts, socialCardRenderer.ts
+    │   ├── articleEmbedParser.ts, nhantriInnovationsCatalog.ts, masterArticlesCatalog.ts
+    │   └── smartCodeAndQr.ts, firebase.ts, realtimeClient.ts, securityGuards.ts
+    ├── examStudio/                   # Trình soạn đề thi độc lập (KaTeX + Mafs + Three.js, lazy-loaded)
+    └── components/
+        ├── FrontendPortal.tsx        # SPA cổng công khai / PH / GV-HS (LEGACY LARGE — tách con khi mở rộng)
+        ├── portal/                   # ClassroomPortalView, ClassroomTimetableAndExamPanels, PortalNotebookLabelModal
+        ├── PublicLibraryPreviewSection.tsx, ExamLibraryModule.tsx
+        ├── TksExamBankPanel.tsx, TksCbtRoomModal.tsx, TksAiSolutionsModal.tsx
+        ├── NhanTriExamCuratorPanel.tsx, NhanTriExamCuratorCard.tsx
+        ├── NhanTriStudentExamHub.tsx, NhanTriExamRunnerModal.tsx
+        ├── LearningRadarDashboard.tsx, NotebookLabelStudioTab.tsx, ZaloProgressCardStudio.tsx
+        ├── StudentOnboardingKitModal.tsx, ArticleDynamicEmbedRenderer.tsx, ArticleEmbedToolbar.tsx
+        └── ... (các phân hệ CMS khác)
 ```
 
 ---
 
-## 4. Mô hình Dữ liệu & Lưu trữ (Hybrid D1 Architecture)
+## 4. Mô hình dữ liệu Hybrid D1 & Danh mục 13 Migration
 
-Dự án áp dụng mô hình **Hybrid D1**:
+Hệ thống dùng mô hình **Hybrid D1**:
+- **`nhantri_state` (JSON snapshot có cột `version` optimistic locking)**: chỉ dùng cho cấu hình tổng ít thay đổi (`siteConfig`, `pricingRules`, `levelVisibility`, `courses`, `promoBanners`, `heroSlides`). **Tuyệt đối không ghi đè `nhantri_state`** cho dữ liệu tương tác công khai hay dữ liệu phát sinh tần suất cao.
+- **Các bảng quan hệ D1 ghi trực tiếp** (kèm `CREATE TABLE IF NOT EXISTS` auto-ensure trong từng Worker route mới để tránh crash nếu chưa chạy CLI migration):
 
-1. **Bảng cấu hình tổng có Optimistic Locking (`nhantri_state`)**:
-   - Lưu cấu hình trung tâm (`siteConfig`, `pricingRules`, `levelVisibility`, `promoBanners`, `heroSlides`, `courses`...) kèm cột `version` chống ghi đè xung đột (`409 Conflict`).
-   - **Nguyên tắc bắt buộc:** Tuyệt đối KHÔNG ghi đè `nhantri_state` cho các tương tác công khai tần suất cao (như đăng ký tư vấn / học thử).
-2. **Các bảng quan hệ D1 ghi trực tiếp (High-frequency & Relational Data)**:
-   - **Phễu tuyển sinh (Phase 2):** `unified_leads` (index theo `(status, created_at DESC)`, `(phone_digits, created_at DESC)`, `(tracking_code)`). Hỗ trợ chống trùng trong 10 phút theo `phone_digits + grade`, cập nhật Bước 2 bằng `tracking_code + phoneLast4`, và chuyển đổi 1 chạm thành học sinh chính thức (`converted_student_id`).
-   - **Điểm số & Học bạ Thông tư 22:** `score_subjects`, `student_enrollments`, `student_subject_scores`, `student_term_summaries`, `score_import_batches`, `school_scores`, `center_practice_scores`, `score_audit_logs`, `intervention_alerts`.
-   - **Nội dung & Vận hành:** `courses`, `pricing_rules`, `articles`, `exam_library`, `lesson_preps`, `makeup_requests`, `classroom_posts`, `teachers`, `students`, `timetable_slots`, `attendance_records`, `tuition_records`, `feedback_tickets`, `media_assets`, `center_classes`.
-
----
-
-## 5. Nhóm API Chính (`/api/*`)
-
-### 5.1. Public & Edge-Cached Routes (Khách vãng lai — Zero-LLM)
-- `GET /api/v1/bootstrap`: Payload khởi tạo trang chủ **siêu nhẹ (`< 45 KB` chưa nén)** — chỉ trả tóm tắt bài viết (không gồm HTML dài), bỏ email tác giả, không lộ dữ liệu nội bộ.
-- `GET /api/articles?summary=1` & `GET /api/articles/:slug`: Danh sách tóm tắt và chi tiết bài viết có `Cache-Control`, `ETag` và Edge Cache.
-- `POST /api/v1/public/register-unified`: Bước 1 phễu đăng ký 2 bước (rate-limit `8 req/phút/IP`, Turnstile nếu có, dedup 10 phút, ghi trực tiếp D1 `unified_leads`, broadcast realtime `NEW_LEAD`, không đổi `nhantri_state.version`).
-- `PATCH /api/v1/public/register-unified/:trackingCode`: Bước 2 bổ sung trường học, khung giờ test đầu vào (`preferredTestSlot`), ghi chú trùng tiết Thể dục (`peConflictNote`); bắt buộc khớp 4 số cuối SĐT (`phoneLast4`).
-- `POST /api/v1/public/advisor`: Trả lời tư vấn lịch học/học phí/bù Thể dục bằng `deterministicCore.ts` (Zero-LLM).
-- `GET /media/*`: Proxy đọc ảnh từ R2 (`MEDIA_BUCKET`) cùng tên miền có kiểm tra Regex đường dẫn & Edge Cache.
-
-### 5.2. Auth & Portal Routes
-- `POST /api/v1/auth/firebase`, `POST /api/v1/auth/parent-phone`, `POST /api/v1/auth/student-login`, `POST /api/v1/auth/passcode`, `POST /api/v1/auth/logout`: Đăng nhập đa vai trò & cấp HMAC Bearer token.
-- `GET /api/v1/workspace`: Tải dữ liệu làm việc theo phạm vi quyền (`SUPER_ADMIN`/`ADMIN`/`MANAGER`/`TEACHER`/`PARENT`/`STUDENT`); tự động hợp nhất `unified_leads` từ D1 với dữ liệu cũ.
-- `POST /api/v1/makeup-requests` & `PATCH /api/v1/makeup-requests/:id`: Đăng ký & điều phối lịch học bù ca tối 17h30–19h00.
-
-### 5.3. CMS & Management Routes (Yêu cầu RBAC phía server)
-- `GET /api/v1/leads` & `PATCH /api/v1/leads/:id` (`MANAGER+`): Quản lý phễu Leads, cập nhật trạng thái (`NEW`, `CONTACTED`/`CALLED_ZALO`, `TEST_SCHEDULED`/`TEST_BOOKED`, `ENROLLED`, `ARCHIVED`), hỗ trợ `convertToStudent: true` để tạo học sinh chính thức.
-- `POST /api/admin/scores/grid-save`, `POST /api/admin/scores/import-excel`, `POST /api/scores/entry`, `PATCH /api/admin/scores/:id/verify`, `GET /api/v1/gdpt-gradebook`: Hệ thống quản lý điểm & học bạ chuẩn Thông tư 22.
-- `POST /api/v1/media/upload`, `GET /api/v1/media/list`, `DELETE /api/v1/media/:year/:month/:fileName`: Quản lý kho ảnh R2.
-- CRUD đầy đủ cho `courses`, `teachers`, `students`, `timetable`, `attendance`, `tuition`, `exams`, `articles`, `promoBanners`, `siteConfig`, `pricingRules`, `levelVisibility`.
-
----
-
-## 6. Phân quyền (RBAC) & Bảo mật
-
-| Vai trò | Phạm vi truy cập |
+| Migration | Phạm vi bảng / nâng cấp |
 | :--- | :--- |
-| `SUPER_ADMIN` | Toàn quyền hệ thống, cấu hình Cloudflare/DB, phân quyền Gmail (`duyweb5@gmail.com`) |
-| `ADMIN` | Toàn quyền vận hành học vụ, CMS, tài chính, tuyển sinh (`lethituman2021@gmail.com`) |
-| `MANAGER` | Quản lý Leads, học sinh, lịch học, điểm danh, học bù |
-| `TEACHER` | Cổng giáo viên, điểm danh, nhập điểm lớp phụ trách, học liệu |
-| `PARENT` | Chỉ xem dữ liệu con em đã liên kết (SĐT / Mã HS), học bạ, học phí VietQR |
-| `STUDENT` | Chỉ xem lịch học, điểm số, đề thi của chính mình |
-
-**Nguyên tắc bảo mật cốt lõi:**
-- Mọi khóa bí mật (`SESSION_SECRET`, `ADMIN_PASSCODE`, `BANK_WEBHOOK_SECRET`, `TURNSTILE_SECRET_KEY`, `GEMINI_API_KEY`) chỉ nằm ở biến môi trường server/Worker, **tuyệt đối không đưa xuống `VITE_*`**.
-- Mọi câu lệnh D1 dùng `env.DB.prepare(sql).bind(...params)` (không nối chuỗi SQL).
-- Không dùng `window.alert`, `window.confirm`, `window.open` trong UI (dùng modal nội tuyến và thẻ `<a target="_blank" rel="noopener noreferrer">`).
-
----
-
-## 7. Tiến độ các Phase đã hoàn thành
-
-- **Nền tảng Master CMS + 60 Bài viết + Kho ảnh R2 + CRUD 7 Gói khóa học (3 Văn hóa + 4 STEM):** Đã hoàn tất.
-- **Nâng cấp Hệ thống Điểm & Học bạ Online chuẩn Thông tư 22 (GDPT 2018):** Đã hoàn tất (schema D1 `0004`, engine tính ĐTBm/học lực, lưới nhập điểm, import Excel 2 bước, xác minh minh chứng).
-- **Phase 1 — Quick Wins, Bootstrap `< 45 KB` & Edge Performance:** Đã hoàn tất (tách tải chi tiết bài viết `/api/articles/:slug` có Edge Cache, lazy-load `firebase/auth` & các phân hệ cổng, chuẩn hóa nhãn phòng học, đồng bộ SEO/JSON-LD).
-- **Phase 2 — Hợp nhất Phễu Đăng ký 2 Bước, Ghi D1 Trực tiếp & Tối ưu UX/CRO:** Đã hoàn tất (`0005_unified_leads_funnel.sql`, `UnifiedRegistrationSheet.tsx`, gộp 3 tab nội dung trang chủ, hiển thị 6 GV mặc định, thanh đáy di động tối ưu chuyển đổi cho khách mới, CMS Leads có nút chuyển thành HS chính thức).
+| `0001_master_cms_schema.sql` | Bảng cốt lõi CMS: `courses`, `pricing_rules`, `articles`, `exam_library`, `lesson_preps`, `teachers`, `students`, `timetable_slots`, `attendance_records`, `tuition_records`, `media_assets`... |
+| `0002_scores_module.sql` | `school_scores`, `center_practice_scores`, `score_audit_logs`, `intervention_alerts` |
+| `0003_seed_60_articles.sql` | Seed 60 bài viết chuyên sâu SEO |
+| `0004_scores_gradebook_tt22.sql` | Học bạ & điểm số chuẩn Thông tư 22 (GDPT 2018): `score_subjects`, `student_enrollments`, `student_subject_scores`, `student_term_summaries`, `score_import_batches` |
+| `0005_unified_leads_funnel.sql` | `unified_leads` + 3 index phục vụ phễu đăng ký 2 bước, dedup 10 phút & chuyển đổi thành học sinh |
+| `0006_phase3_growth_and_retention.sql` | `daily_recitation_logs` (Pocket Check-in + `tags_json`), `parent_digest_tokens`, referral & retention |
+| `0007_phase4_automation_and_practice.sql` | `bank_webhook_transactions` (đối soát VietQR/SePay/Casso), `practice_attempts` (Đấu trường Tự Luyện), care logs |
+| `0008_social_publishing_studio.sql` | `social_posts`, `social_personas` (xuất bản Facebook/Zalo OA & Organic 1 chạm) |
+| `0009_notebook_label_presets.sql` | `notebook_label_presets`, `notebook_label_settings` (Nhãn tập A4) |
+| `0010_notebook_label_pro_options.sql` | Bổ sung `default_font_style`, `show_qr_badge`, `offset_x_mm`, `offset_y_mm` (căn lề decal ±8mm) |
+| `0011_progress_card_dispatches.sql` | `progress_card_dispatches` (lịch sử gửi Thẻ Ảnh Zalo 1080×1350) |
+| `0012_learning_radar_rewards_remedial.sql` | `learning_interventions`, `learning_awards`, `remedial_packs` (Thước Đôi Nhân Trí, SLA 48h, 9 Huy hiệu) |
+| `0013_nhantri_personalized_exams.sql` | `nhantri_exams`, `nhantri_exam_attempts` (Kho Đề Cá Nhân Hóa tách biệt Thực hành `practice` & Kiểm thử `test`) |
 
 ---
 
-## 8. Quy ước kỹ thuật bắt buộc cho AI / Developer đóng góp sau này
+## 5. Bản đồ API theo Domain (`/api/*`)
 
-1. **Zero-LLM cho luồng cốt lõi:** Mọi luồng công khai, phễu tuyển sinh, tính học phí, tính điểm Thông tư 22, tra cứu và tư vấn mặc định chạy 100% logic TypeScript xác định; không tự ý thêm lời gọi LLM vào route công khai.
-2. **Cloudflare D1 SQL thuần sạch 100%:**
-   - **KHÔNG** viết comment `--` trong file `.sql` migration hoặc chuỗi SQL thực thi trên D1.
-   - **KHÔNG** dùng CTE (`WITH ... AS (...)`); viết trực tiếp `SELECT / INSERT / UPDATE / DELETE`.
-3. **Chống phình mã nguồn (Refactor Gate):** Không dồn tính năng mới vào các file lớn cũ (`FrontendPortal.tsx`, `worker/index.ts`, `server.ts`). Tách domain thành module riêng (`worker/lib/<domain>Repository.ts`, `worker/lib/<domain>Routes.ts`, `src/components/<Feature>.tsx`) rồi kết nối bằng số dòng tối thiểu.
-4. **Giữ đồng bộ 2 runtime:** Khi thêm route backend mới trong `worker/lib/*` + `worker/index.ts`, luôn bổ sung route tương ứng trong `server.ts` để môi trường local `npm run dev` khớp hành vi với Cloudflare Workers.
-5. **Cổng kiểm soát trước khi deploy (Pre-Deploy Gate):**
-   - `npm run lint` (`tsc --noEmit`) sạch lỗi.
-   - `npm run build` sạch lỗi.
-   - `npx wrangler deploy --dry-run` đóng gói Worker thành công.
-   - Chạy migration D1 mới (`npx wrangler d1 migrations apply nhantri-db --remote`) trước khi đẩy code lên production.
+### 5.1. Công khai, Edge SEO & Bootstrap (Zero-LLM)
+- `GET /api/v1/bootstrap`: Payload khởi tạo trang chủ `< 50 KB` chưa nén (bài viết trả dạng `summary`, không kèm HTML dài).
+- `GET /api/articles?summary=1` & `GET /api/articles/:slug`: Tải bài viết chi tiết qua Edge Cache + `ETag`.
+- `GET /bai-viet/:slug`, `GET /khoa-hoc`, `GET /sitemap.xml`, `GET /robots.txt`: Render HTML SEO trên Edge (`seoEdgeRoutes.ts`), tự giải mã thẻ `[[embed:...]]` thành semantic HTML.
+- `GET /media/*` & `GET /api/v1/media/signed/*`: Proxy đọc ảnh R2 cùng tên miền có kiểm tra Regex đường dẫn & Edge Cache.
+- `POST /api/v1/public/register-unified` & `PATCH /api/v1/public/register-unified/:trackingCode`: Phễu đăng ký 2 bước (rate-limit theo IP, Turnstile, khớp 4 số cuối SĐT).
+- `POST /api/v1/public/advisor`: Tư vấn học phí/lịch học thuần `deterministicCore.ts`.
+
+### 5.2. Vận hành, Chăm sóc & Tự động hóa (Phase 3–10)
+- **Leads & Analytics**: `GET/PATCH /api/v1/leads`, `GET /api/v1/leads/analytics`.
+- **Pocket Check-in & Digest**: `GET/POST /api/v1/pocket-checkin`, `POST /api/v1/digest/issue`, `GET /api/v1/public/digest/:token`.
+- **Học phí & Webhook Ngân hàng**: `POST /api/v1/webhooks/bank-transfer`, `GET /api/v1/tuition/bank-transactions`.
+- **Social Publisher**: `GET/POST/PATCH/DELETE /api/v1/social-publisher/*` (`posts`, `personas`, `status`).
+- **Notebook Labels Pro**: `GET/POST/PATCH/DELETE /api/v1/notebook-labels/presets`, `PUT /api/v1/notebook-labels/settings`.
+- **Zalo Progress Cards**: `GET /api/v1/progress-cards/summary`, `GET/POST /api/v1/progress-cards/dispatches`.
+- **Learning Radar (Thước Đôi Nhân Trí)**: `GET /api/v1/learning-radar/overview`, `GET/POST/PATCH /api/v1/learning-radar/interventions`, `GET/POST /api/v1/learning-radar/awards`, `GET/POST/PATCH /api/v1/learning-radar/remedial-packs`, `GET /api/v1/learning-radar/summary-badges`.
+
+### 5.3. Kho Đề Thi Cá Nhân Hóa & Tích hợp `thuvientks`
+- **Nguồn ngoài `thuvientks`** (`https://thuvientks.quocduy240.workers.dev`):
+  - Client `src/services/tksLibraryClient.ts` đọc trực tiếp `/api/health`, `/api/cf/library/stats`, `/api/cf/library/exams`, `/api/cf/ai-library/exam/:id`, `/api/cf/library/track-attempt` (cache `localStorage` 20 phút + stale fallback), nhúng phòng thi CBT qua `<iframe src="https://thuvientks.quocduy240.workers.dev/?exam=<accessCode>" allow="fullscreen; clipboard-write" />`.
+  - Mọi ảnh tương đối `/api/files/*`, `/api/cf/media/*` được nối prefix tuyệt đối của `thuvientks` (không tải/lưu Base64).
+- **Kho Đề Cá Nhân Hóa lưu tại D1 Nhân Trí (`/api/nhantri/*`)**:
+  - `GET /api/nhantri/exams` (`TEACHER+`): Lọc đề theo `visibility` (`draft|published|archived`), `usage_mode` (`practice|test`), `grade`, `subject`, `q`.
+  - `PATCH /api/nhantri/exams/:id` (`TEACHER+`): Cá nhân hóa `custom_title`, `usage_mode`, `visibility`, `assigned_classes_json`, `teacher_note`, `show_ai_solution`, `duration_minutes`.
+  - `POST /api/nhantri/exams/sync-tks` (`TEACHER+`): Kéo đề mới từ `thuvientks` `/api/cf/library/export` hoặc nạp trực tiếp batch JSON (chống trùng theo `content_hash`).
+  - `GET /api/nhantri/exams/:id/attempts` (`TEACHER+`): Xem lịch sử điểm & lượt nộp bài.
+  - `GET /api/nhantri/student/practice-exams` & `GET /api/nhantri/student/test-exams?class_name=`: Trả đề đã xuất bản tương ứng cho học sinh (**luôn bóc đáp án & lời giải trước khi gửi**).
+  - `POST /api/nhantri/exams/:id/submit`: Chấm tự động phía server theo chuẩn 3 phần BGD 2025 (MCQ + Đúng/Sai lũy tiến `0.1/0.25/0.5/1.0` + Trả lời ngắn), lưu `nhantri_exam_attempts`, chỉ trả `breakdown`/lời giải khi `show_ai_solution = 1`.
 
 ---
 
-## 9. Chạy cục bộ & Deploy lên Cloudflare Workers
+## 6. Lịch sử các Phase đã hoàn thành
 
-### Chạy cục bộ (Local Development)
+- **Nền tảng Master CMS + Học bạ TT22 (`0001`–`0004`)**: 60 bài viết, kho ảnh R2, 7 khóa học, hệ thống điểm & học bạ GDPT 2018.
+- **Phase 1 & 2 (`0005`)**: Tối ưu Bootstrap `< 45 KB`, Edge Cache bài viết, phễu đăng ký 2 bước ghi thẳng D1 `unified_leads`.
+- **Phase 3 & 4 (`0006`–`0007`)**: Teacher Pocket Check-in, Weekly Parent Digest, Bank Webhook VietQR, Đấu trường Tự Luyện.
+- **Phase 5 & 5.1 (`0008`)**: Social Publishing Studio (Facebook/Zalo OA + Organic 1 chạm + hướng dẫn cấu hình API trong CMS).
+- **Phase 6, 6.1 & 6.2 (`0009`–`0010`)**: Smart Notebook & Book Label Studio Pro (in nhãn A4 có QR, căn lề decal ±8mm, 3 font, cổng phụ huynh tự in).
+- **Phase 7 (`0011`)**: Zalo Progress Card Studio (xuất ảnh 1080×1350 PNG 4 theme + QR digest).
+- **Phase 9 (Zero Migration)**: Student Onboarding Kit A4 4-trong-1 (`onboardingKitBuilder.ts`).
+- **Phase 10 (`0012`)**: Learning Radar "Thước Đôi Nhân Trí", SLA 48h, Giấy khen 9 huy hiệu & Thư viện bổ túc.
+- **Phase 11 (Zero Migration)**: Dynamic Article Embeds V2 (7 thẻ `[[embed:...]]`, Lite YouTube Facade, Edge SEO decoding).
+- **Phase 12 — Kho Đề Thi CBT & Kho Đề Cá Nhân Hóa (`0013`)**: Tích hợp `thuvientks` + Kho Đề Cá Nhân Hóa tách biệt Thực hành & Kiểm thử theo lớp + ETL `pull-tks-to-nhantri.mjs`.
+
+---
+
+## 7. Quy ước kỹ thuật bất biến (Bắt buộc cho mọi AI nâng cấp dự án)
+
+1. **Zero-LLM 100% cho Runtime cốt lõi**: Mọi luồng công khai, phễu tuyển sinh, chấm điểm BGD 2025, tính học phí, Radar Học Tập, xuất nhãn/thẻ/hồ sơ phải chạy thuật toán TypeScript xác định. Không cài/gọi LLM ở route công khai (`@google/genai` chỉ lazy-import trong `server/schoolReportVision.ts` cho OCR CMS có kiểm soát).
+2. **Cloudflare D1 SQL sạch 100%**:
+   - **TUYỆT ĐỐI KHÔNG** dùng comment `--` trong bất kỳ file `.sql` migration hay seed nào.
+   - **TUYỆT ĐỐI KHÔNG** dùng CTE (`WITH ... AS (...)`).
+   - Luôn dùng `env.DB.prepare(sql).bind(...params)` (không nội suy chuỗi SQL).
+3. **Refactor Gate (Chống phình mã nguồn)**:
+   - React Component `.tsx`: `<= 600 dòng`
+   - Worker Route / Express Controller `.ts`: `<= 500 dòng`
+   - Utility / Engine / Repository `.ts`: `<= 400 dòng`
+   - Mọi module nặng chỉ dùng sau khi đăng nhập hoặc trong tab phụ **bắt buộc dùng `React.lazy`** để giữ `dist/assets/index-*.js` ở mức ~`345 kB`.
+4. **Dual-Runtime 1:1**: Mọi API mới trong `worker/lib/<domain>Routes.ts` phải có bản mirror tương ứng trong `server/<domain>ExpressRoutes.ts` và nối tối thiểu 2–4 dòng vào `worker/index.ts` và `server.ts`.
+5. **UI & Security Hygiene**:
+   - Không dùng `window.alert`, `window.confirm`, `window.open`.
+   - Không lộ secret (`SESSION_SECRET`, `ADMIN_PASSCODE`, `BANK_WEBHOOK_SECRET`, `GEMINI_API_KEY`, `FB_PAGE_ACCESS_TOKEN`, `ZALO_OA_ACCESS_TOKEN`) xuống client / `VITE_*`.
+   - Không để file `.md` tài liệu tạm trong `public/`.
+
+---
+
+## 8. Nợ kỹ thuật đã biết & Hướng nâng cấp đề xuất cho AI tiếp theo
+
+1. **Tách dần các file di sản kích thước lớn (không viết thêm logic trực tiếp vào chúng)**:
+   - `worker/index.ts` (~9.9k dòng), `server.ts` (~11.7k dòng), `src/components/FrontendPortal.tsx` (~2.4k dòng). Quy tắc hiện hành đã ngăn phình tiếp bằng module độc lập trong `worker/lib/`, `server/`, `src/components/`; các đợt refactor sau có thể tách dần các nhánh route cũ khỏi `worker/index.ts` và `server.ts`.
+2. **Đồng bộ kết quả `nhantri_exam_attempts` sang Học bạ TT22 & Learning Radar**:
+   - Hiện `nhantri_exam_attempts` lưu điểm tự động theo từng lần nộp đề Thực hành/Kiểm thử; bước nâng cấp giá trị cao tiếp theo là nút **"Chốt điểm kiểm thử vào Học bạ & Radar"** cho giáo viên để tự động cộng vào cột điểm luyện tập trung tâm (`center_practice_scores`) và kích hoạt cảnh báo SLA 48h nếu HS dưới 5.0.
+3. **Liên thông Service Binding / CORS với `thuvientks`**:
+   - Nếu `thuvientks` chạy cùng tài khoản Cloudflare, có thể nâng cấp từ `fetch()` công cộng sang **Cloudflare Workers Service Binding** (RPC) để đồng bộ 2.000+ đề nhanh, ổn định và không phụ thuộc CORS. Nếu vẫn gọi qua HTTPS công cộng, cần thêm `https://daythemnhantri.com` vào `ALLOWED_ORIGINS` của Worker `thuvientks`.
+4. **Phân quyền chi tiết đề Kiểm thử theo thời gian mở/đóng (`open_at`, `close_at`, `max_attempts`)**:
+   - Có thể mở rộng bảng `nhantri_exams` ở migration `0014` để hẹn giờ mở đề, giới hạn 1 lượt nộp cho bài kiểm thử chính thức và chống chuyển tab.
+
+---
+
+## 9. Lệnh phát triển, ETL, Migration & Deploy
+
 ```bash
+# 1. Cài đặt & chạy local (Express + Vite trên port 3000)
 npm install
 npm run dev
-```
-Ứng dụng chạy tại `http://localhost:3000`.
 
-### Các lệnh kiểm tra & đồng bộ
-```bash
-npm run lint                                         # Kiểm tra TypeScript (tsc --noEmit)
-npm run build                                        # Build Vite production bundle vào ./dist
-npx wrangler d1 migrations apply nhantri-db --remote # Áp dụng migration SQL lên D1 production
+# 2. Cổng kiểm soát bắt buộc trước khi deploy (Pre-Deploy Gate)
+npm run lint                                         # tsc --noEmit (0 lỗi)
+npm run build                                        # Vite production build -> ./dist
 npx wrangler deploy --dry-run                        # Kiểm tra đóng gói Cloudflare Worker
-npm run deploy                                       # Build + deploy lên Cloudflare Workers
+
+# 3. Áp dụng Migration D1 lên Production
+npx wrangler d1 migrations apply nhantri-db --remote
+# Hoặc chạy riêng migration 0013:
+npx wrangler d1 execute nhantri-db --remote --file=./migrations/0013_nhantri_personalized_exams.sql
+
+# 4. Kéo & chuẩn hóa Kho Đề Thi từ thuvientks (ETL Zero-dependency)
+npm run pull:tks-exams                               # Xuất ./data/nhantri-import/nhantri_exams_ready.json & seed_nhantri_exams.sql
+npx wrangler d1 execute nhantri-db --remote --file=./data/nhantri-import/seed_nhantri_exams.sql
+
+# 5. Deploy lên Cloudflare Workers
+npm run deploy
 ```
 
 ### Biến môi trường & Secrets (Cloudflare Workers → Settings → Variables and Secrets)
-- `SESSION_SECRET`: Chuỗi ngẫu nhiên >= 32 ký tự để ký HMAC session token.
-- `ADMIN_PASSCODE` *(tùy chọn)*: Mã quản trị dự phòng cho CMS.
-- `BANK_WEBHOOK_SECRET` *(tùy chọn)*: Khóa xác thực webhook chuyển khoản ngân hàng (SePay/Casso/VietQR).
-- `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` *(tùy chọn)*: Bảo vệ chống spam cho form đăng ký công khai.
-- `GEMINI_API_KEY` *(chỉ dùng cho tính năng OCR/Vision có kiểm soát trong CMS)*.
-
-### Deploy tự động từ GitHub lên Cloudflare Workers (`trungtamdaythemnhantri`)
-1. Đẩy mã nguồn lên GitHub.
-2. Vào **Cloudflare Dashboard → Workers & Pages → `trungtamdaythemnhantri` → Settings → Build → Build configuration**:
-   - **Build command**: `npm run build`
-   - **Deploy command**: `npx wrangler deploy`
-3. Thêm các Encrypted Secrets cần thiết ở mục **Variables and Secrets** và chạy `npx wrangler d1 migrations apply nhantri-db --remote` khi có file mới trong `migrations/`.
-4. Gắn Custom Domain **`daythemnhantri.com`** và đảm bảo domain này có trong **Firebase Console → Authentication → Settings → Authorized domains**.
+Xem mẫu đầy đủ trong `.env.example`:
+- `SESSION_SECRET` *(bắt buộc trên production, >= 32 ký tự)*
+- `ALLOW_DEMO_LOGIN="false"` *(bắt buộc `false` trên production)*
+- `ADMIN_PASSCODE`, `BANK_WEBHOOK_SECRET`, `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` *(tùy chọn)*
+- `FB_PAGE_ID`, `FB_PAGE_ACCESS_TOKEN`, `ZALO_OA_ACCESS_TOKEN` *(tùy chọn — chế độ Organic 1 chạm chạy không cần key)*
+- `GEMINI_API_KEY` *(chỉ dùng cho OCR/Vision có kiểm soát trong CMS)*
