@@ -1,16 +1,17 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Calculator,
   CheckCircle2,
   Clock,
   ExternalLink,
-  EyeOff,
+  Flag,
   Loader2,
+  NotebookPen,
   Send,
   ShieldAlert,
   X,
   XCircle,
-  Zap,
 } from 'lucide-react';
 import {
   submitNhanTriExam,
@@ -19,14 +20,28 @@ import {
   type NhanTriSubmitExamResponse,
 } from '../services/nhantriExamApi';
 import { formatTksSubjectLabel, isTrustedTksEmbedUrl } from '../services/tksExamNormalizer';
+import { ExamDraftBanner } from './exam/ExamDraftBanner';
+import { ExamResultInsightPanel } from './exam/ExamResultInsightPanel';
+import { useExamDraftAutoSave, type ExamDraftPayload } from './exam/useExamDraftAutoSave';
+
+const SmartScratchpadDrawer = lazy(() =>
+  import('./exam/SmartScratchpadDrawer').then((m) => ({ default: m.SmartScratchpadDrawer })),
+);
+const NationalCalculatorModal = lazy(() =>
+  import('./exam/NationalCalculatorModal').then((m) => ({ default: m.NationalCalculatorModal })),
+);
 
 interface NhanTriExamRunnerModalProps {
   exam: NhanTriCuratedExam | null;
   studentId?: string;
   studentName?: string;
   className?: string;
+  isGuest?: boolean;
+  availableExams?: NhanTriCuratedExam[];
   generatingRemedial?: boolean;
   onGenerateRemedial?: (attemptId: string) => void;
+  onSelectNextExam?: (nextExam: NhanTriCuratedExam) => void;
+  onOpenRegistration?: (prefillNote: string) => void;
   onClose: () => void;
   onOpenHybridCbt?: (exam: NhanTriCuratedExam) => void;
 }
@@ -36,22 +51,37 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
   studentId,
   studentName,
   className,
+  isGuest,
+  availableExams = [],
   generatingRemedial = false,
   onGenerateRemedial,
+  onSelectNextExam,
+  onOpenRegistration,
   onClose,
   onOpenHybridCbt,
 }) => {
   const [answers, setAnswers] = useState<Record<string, unknown>>({});
+  const [flaggedQuestionIds, setFlaggedQuestionIds] = useState<string[]>([]);
+  const [scratchpadNotes, setScratchpadNotes] = useState<Record<string, string>>({});
+  const [scratchpadImageDataUrl, setScratchpadImageDataUrl] = useState<string | null>(null);
+  const [scratchpadOpen, setScratchpadOpen] = useState(false);
+  const [calcOpen, setCalcOpen] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [tabSwitchCount, setTabSwitchCount] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [result, setResult] = useState<NhanTriSubmitExamResponse | null>(null);
   const autoSubmittedRef = useRef(false);
+  const effectiveIsGuest = isGuest !== undefined ? isGuest : !studentId || studentId === 'guest';
 
   useEffect(() => {
     if (!exam) return;
     setAnswers({});
+    setFlaggedQuestionIds([]);
+    setScratchpadNotes({});
+    setScratchpadImageDataUrl(null);
+    setScratchpadOpen(false);
+    setCalcOpen(false);
     setSecondsLeft(Math.max(5, exam.durationMinutes) * 60);
     setTabSwitchCount(0);
     setSubmitting(false);
@@ -59,6 +89,26 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
     setResult(null);
     autoSubmittedRef.current = false;
   }, [exam]);
+
+  const handleRestoreDraft = useCallback((draft: ExamDraftPayload) => {
+    setAnswers(draft.answers || {});
+    setFlaggedQuestionIds(draft.flaggedQuestionIds || []);
+    setScratchpadNotes(draft.scratchpadNotes || {});
+    setScratchpadImageDataUrl(draft.scratchpadImageDataUrl || null);
+    if (draft.remainingSeconds > 0) setSecondsLeft(draft.remainingSeconds);
+  }, []);
+
+  const { pendingDraft, lastSavedAt, acceptDraft, discardDraft, clearDraft } = useExamDraftAutoSave({
+    examId: exam?.id || null,
+    studentId,
+    submitted: Boolean(result),
+    answers,
+    flaggedQuestionIds,
+    scratchpadNotes,
+    scratchpadImageDataUrl,
+    remainingSeconds: secondsLeft,
+    onRestore: handleRestoreDraft,
+  });
 
   useEffect(() => {
     if (!exam || result) return;
@@ -101,6 +151,7 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
         tabSwitchCount,
       });
       setResult(res);
+      clearDraft();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Không thể nộp bài lúc này.');
     } finally {
@@ -180,8 +231,60 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
           </div>
         </div>
 
+        {/* Floating Workbench Bar (Scratchpad + 3 National Calculators + Auto-Save) */}
+        <div className="px-4 sm:px-6 py-2 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setScratchpadOpen((v) => !v)}
+              className={`min-h-[38px] px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer border ${
+                scratchpadOpen
+                  ? 'bg-blue-900 border-blue-900 text-white'
+                  : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
+              }`}
+            >
+              <NotebookPen className="w-3.5 h-3.5" />
+              <span>Giấy nháp</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCalcOpen((v) => !v)}
+              className={`min-h-[38px] px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer border ${
+                calcOpen
+                  ? 'bg-amber-400 border-amber-500 text-slate-950'
+                  : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
+              }`}
+            >
+              <Calculator className="w-3.5 h-3.5" />
+              <span>Máy tính (580 / 880 / 680)</span>
+            </button>
+          </div>
+          <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500">
+            {flaggedQuestionIds.length > 0 && (
+              <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 font-bold inline-flex items-center gap-1">
+                <Flag className="w-3 h-3" />
+                Đánh dấu: {flaggedQuestionIds.length}
+              </span>
+            )}
+            {lastSavedAt && !result && (
+              <span className="font-mono-num">
+                Đã lưu tạm {new Date(lastSavedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+              </span>
+            )}
+          </div>
+        </div>
+
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 bg-slate-50">
+          {!result && (
+            <ExamDraftBanner
+              draft={pendingDraft}
+              totalQuestions={totalInteractive}
+              onContinue={acceptDraft}
+              onRestart={discardDraft}
+            />
+          )}
+
           {exam.teacherNote && (
             <div className="bg-blue-50 border border-blue-200 rounded-xl p-3.5 text-xs text-blue-950">
               <strong className="font-extrabold">Dặn dò của giáo viên Nhân Trí:</strong> {exam.teacherNote}
@@ -216,60 +319,16 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
           )}
 
           {result && (
-            <div className="bg-blue-950 text-white rounded-2xl p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs text-blue-200 font-semibold">
-                    Đã nộp bài &amp; lưu kết quả vào hệ thống Nhân Trí
-                  </p>
-                  <p className="text-3xl font-extrabold font-mono-num text-amber-300 mt-1">
-                    {result.autoScore.toFixed(2)} / 10 điểm
-                  </p>
-                  <p className="text-xs text-blue-100 mt-0.5">
-                    Đúng trọn vẹn {result.correctCount}/{result.totalGradable} câu (Điểm thô: {result.earnedRaw}/{result.maxRaw})
-                    {result.tabSwitchCount > 0 ? ` · Số lần rời tab: ${result.tabSwitchCount}` : ''}.
-                  </p>
-                </div>
-                {!result.showAiSolution && (
-                  <div className="bg-white/10 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs text-amber-200 max-w-xs flex items-start gap-2">
-                    <EyeOff className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>Đáp án và lời giải đang được giáo viên tạm ẩn cho bài kiểm thử này.</span>
-                  </div>
-                )}
-              </div>
-              {result.weakTopics && result.weakTopics.length > 0 && (
-                <div className="pt-2 border-t border-white/15 space-y-2">
-                  <p className="text-[11px] font-bold text-amber-200 uppercase tracking-wider">
-                    Chuyên đề cần ôn bổ sung ngay:
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {result.weakTopics.map((wt) => (
-                      <span
-                        key={wt.topic}
-                        className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/15 text-xs font-semibold text-white"
-                      >
-                        {wt.topic} ({wt.wrongCount} câu sai)
-                      </span>
-                    ))}
-                  </div>
-                  {result.mode === 'practice' && onGenerateRemedial && (
-                    <button
-                      type="button"
-                      disabled={generatingRemedial}
-                      onClick={() => onGenerateRemedial(result.attemptId)}
-                      className="min-h-[40px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                    >
-                      {generatingRemedial ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Zap className="w-3.5 h-3.5" />
-                      )}
-                      <span>Ghép đề ôn bù 15 phút ngay</span>
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
+            <ExamResultInsightPanel
+              exam={exam}
+              result={result}
+              isGuest={effectiveIsGuest}
+              availableExams={availableExams}
+              generatingRemedial={generatingRemedial}
+              onGenerateRemedial={onGenerateRemedial}
+              onSelectNextExam={onSelectNextExam}
+              onOpenRegistration={onOpenRegistration}
+            />
           )}
 
           {totalInteractive === 0 ? (
@@ -506,6 +565,30 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
           </div>
         </div>
       </div>
+
+      {scratchpadOpen && (
+        <Suspense fallback={null}>
+          <SmartScratchpadDrawer
+            open={scratchpadOpen}
+            onClose={() => setScratchpadOpen(false)}
+            questions={[
+              ...exam.sections.part1_mcq.map((q, i) => ({ id: q.id, label: `Phần I · Câu ${i + 1}` })),
+              ...exam.sections.part2_true_false.map((q, i) => ({ id: q.id, label: `Phần II · Câu ${i + 1}` })),
+              ...exam.sections.part3_short_answer.map((q, i) => ({ id: q.id, label: `Phần III · Câu ${i + 1}` })),
+            ]}
+            notesByQuestionId={scratchpadNotes}
+            onChangeNote={(qId, text) => setScratchpadNotes((prev) => ({ ...prev, [qId]: text }))}
+            initialImageDataUrl={scratchpadImageDataUrl}
+            onImageChange={setScratchpadImageDataUrl}
+          />
+        </Suspense>
+      )}
+
+      {calcOpen && (
+        <Suspense fallback={null}>
+          <NationalCalculatorModal open={calcOpen} onClose={() => setCalcOpen(false)} />
+        </Suspense>
+      )}
     </div>
   );
 };

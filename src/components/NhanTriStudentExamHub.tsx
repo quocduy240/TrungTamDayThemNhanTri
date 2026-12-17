@@ -33,6 +33,7 @@ interface NhanTriStudentExamHubProps {
   studentName?: string;
   studentClass?: string;
   defaultTab?: 'practice' | 'test';
+  onOpenRegistration?: (payload: { note: string; grade?: number; subject?: string }) => void;
 }
 
 const SUBJECT_OPTIONS = [
@@ -63,6 +64,7 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
   studentName,
   studentClass = '',
   defaultTab = 'practice',
+  onOpenRegistration,
 }) => {
   const [activeTab, setActiveTab] = useState<'practice' | 'test'>(defaultTab);
   const [practiceExams, setPracticeExams] = useState<NhanTriCuratedExam[]>([]);
@@ -481,8 +483,20 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
         studentId={effectiveStudentId || undefined}
         studentName={studentName}
         className={classInput || studentClass}
+        isGuest={!effectiveStudentId || effectiveStudentId === 'guest'}
+        availableExams={practiceExams}
         generatingRemedial={generatingRemedial}
         onGenerateRemedial={(attemptId) => void handleLaunchRemedial15m(attemptId)}
+        onSelectNextExam={(nextEx) => setRunningExam(nextEx)}
+        onOpenRegistration={
+          onOpenRegistration
+            ? (prefillNote) => {
+                const current = runningExam;
+                setRunningExam(null);
+                onOpenRegistration({ note: prefillNote, grade: current?.grade, subject: current?.subject });
+              }
+            : undefined
+        }
         onClose={() => {
           setRunningExam(null);
           setSrsRefreshKey((k) => k + 1);

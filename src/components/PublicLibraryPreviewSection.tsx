@@ -35,6 +35,7 @@ interface PublicLibraryPreviewSectionProps {
   onRequireLogin: () => void;
   onStartExam: (exam: NationalExam) => void;
   onOpenTrialForItem?: (item: LibraryGateItem) => void;
+  onOpenExamRegistration?: (payload: { note: string; grade?: number; subject?: string }) => void;
 }
 
 const SCHOOL_TAGS = [
@@ -56,6 +57,7 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
   onRequireLogin,
   onStartExam,
   onOpenTrialForItem,
+  onOpenExamRegistration,
 }) => {
   const isRemedialDeepLink =
     typeof window !== 'undefined' &&
@@ -258,6 +260,7 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
             <NhanTriStudentExamHub
               studentId={currentUser?.linkedStudentId || currentUser?.id}
               studentName={currentUser?.name}
+              onOpenRegistration={onOpenExamRegistration}
             />
           </Suspense>
         ) : activeTab === 'TKS_BANK' ? (

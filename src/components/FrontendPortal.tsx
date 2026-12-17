@@ -1852,6 +1852,17 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                   note: `Nhận lịch học thử sau khi tải tài liệu: ${item.title}`,
                 });
               }}
+              onOpenExamRegistration={(payload) => {
+                const g = payload.grade && payload.grade >= 1 && payload.grade <= 12 ? payload.grade : undefined;
+                openUnifiedSheet({
+                  source: 'EXAM_RUNNER_GUEST',
+                  grade: g,
+                  level: g ? (g <= 5 ? 'CAP_1' : g <= 9 ? 'CAP_2' : 'CAP_3') : undefined,
+                  selectedSubjects: payload.subject ? [payload.subject] : undefined,
+                  note: payload.note,
+                  diagnosticSummary: payload.note,
+                });
+              }}
             />
           </Suspense>
 
