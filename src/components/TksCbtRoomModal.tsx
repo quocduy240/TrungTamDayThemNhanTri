@@ -161,7 +161,7 @@ export const TksCbtRoomModal: React.FC<TksCbtRoomModalProps> = ({ exam, onClose 
                       Đang khởi tạo Phòng thi CBT trực tuyến...
                     </p>
                     <p className="text-xs text-slate-500">
-                      Kết nối trực tiếp kho đề chuẩn hóa thuvientks · Mã đề{' '}
+                      Phòng thi trực tuyến Kho Đề Nhân Trí · Mã đề{' '}
                       <span className="font-mono font-bold text-blue-900">{exam.accessCode}</span>
                     </p>
                   </div>

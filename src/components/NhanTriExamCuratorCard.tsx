@@ -165,7 +165,7 @@ export const NhanTriExamCuratorCard: React.FC<NhanTriExamCuratorCardProps> = ({
             {exam.customTitle || exam.title}
           </h3>
           {exam.customTitle && exam.customTitle !== exam.title && (
-            <p className="text-[11px] text-slate-500">Tên gốc thuvientks: {exam.title}</p>
+            <p className="text-[11px] text-slate-500">Tên gốc kho đề: {exam.title}</p>
           )}
           {exam.teacherNote && (
             <p className="text-xs text-blue-950 bg-blue-50/70 border border-blue-100 rounded-lg px-2.5 py-1.5">

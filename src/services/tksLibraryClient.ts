@@ -150,6 +150,21 @@ export async function getExams(params: TksExamQueryParams = {}): Promise<TksExam
     writeLocalCache(cacheKey, result);
     return result;
   } catch (err) {
+    try {
+      const fallbackRes = await fetch('/api/nhantri/student/practice-exams', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      });
+      if (fallbackRes.ok) {
+        const fbData = (await fallbackRes.json()) as { exams?: Record<string, unknown>[]; total?: number };
+        const fbExams = (fbData.exams || []).map((item) => normalizeTksExamToNhanTriV1({ ...item, source: 'nhantri', isNativeInteractive: true }));
+        if (fbExams.length > 0) {
+          return { exams: fbExams, total: Number(fbData.total || fbExams.length) };
+        }
+      }
+    } catch {
+      // fall through to stale cache
+    }
     const stale = readLocalCache<TksExamsListResponse>(cacheKey, true);
     if (stale) return { ...stale, fromCache: true, staleFallback: true };
     throw err;

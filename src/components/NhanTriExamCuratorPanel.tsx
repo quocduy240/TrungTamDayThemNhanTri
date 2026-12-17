@@ -168,7 +168,7 @@ export const NhanTriExamCuratorPanel: React.FC<NhanTriExamCuratorPanelProps> = (
       const res = await syncTksExamsIntoNhanTri();
       setNotice({
         tone: 'ok',
-        text: `Đã đồng bộ từ thuvientks: thêm mới ${res.inserted} đề (bỏ qua ${res.skipped} đề trùng).`,
+        text: `Đã đồng bộ bổ sung vào Kho Đề Nhân Trí: thêm mới ${res.inserted} đề (bỏ qua ${res.skipped} đề trùng).`,
       });
       await loadExams();
     } catch (err) {
@@ -177,7 +177,7 @@ export const NhanTriExamCuratorPanel: React.FC<NhanTriExamCuratorPanelProps> = (
         text:
           err instanceof Error
             ? err.message
-            : 'Không thể đồng bộ trực tiếp từ thuvientks. Bạn có thể nạp file JSON đã xuất.',
+            : 'Chưa thể đồng bộ trực tuyến lúc này. Bạn có thể bấm Nhập JSON để nạp đề trực tiếp vào Kho Đề Nhân Trí.',
       });
     } finally {
       setSyncing(false);
@@ -271,10 +271,10 @@ export const NhanTriExamCuratorPanel: React.FC<NhanTriExamCuratorPanelProps> = (
               <span>Kho Đề Cá Nhân Hóa Nhân Trí (Thực Hành &amp; Kiểm Thử)</span>
             </p>
             <h2 className="text-lg sm:text-xl font-extrabold tracking-tight">
-              Duyệt đề từ thuvientks · Đổi tên · Gắn lớp &amp; Kiểm soát Lời giải AI
+              Quản trị Kho Đề Riêng Nhân Trí · Đổi tên · Gắn lớp &amp; Kiểm soát Lời giải
             </h2>
             <p className="text-xs text-slate-300 max-w-2xl">
-              Mỗi đề kéo về mặc định ở trạng thái <strong>Nháp</strong>. Giáo viên đặt tên riêng, thêm dặn dò, phân tách rõ <strong>Kho Thực Hành</strong> và <strong>Kho Kiểm Thử theo lớp</strong> rồi bấm Xuất bản.
+              Toàn bộ đề thi được lưu trữ độc lập trên CSDL D1 của Nhân Trí. Giáo viên đặt tên riêng, thêm dặn dò, phân tách rõ <strong>Kho Thực Hành</strong> và <strong>Kho Kiểm Thử theo lớp</strong> rồi bấm Xuất bản.
             </p>
           </div>
 
@@ -286,7 +286,7 @@ export const NhanTriExamCuratorPanel: React.FC<NhanTriExamCuratorPanelProps> = (
               className="min-h-[42px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
             >
               {syncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-              <span>Đồng bộ từ thuvientks</span>
+              <span>Đồng bộ bổ sung kho đề</span>
             </button>
             <button
               type="button"
@@ -467,7 +467,7 @@ export const NhanTriExamCuratorPanel: React.FC<NhanTriExamCuratorPanelProps> = (
         <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2">
           <p className="text-sm font-bold text-slate-800">Chưa có đề nào khớp bộ lọc hiện tại.</p>
           <p className="text-xs text-slate-500">
-            Bấm <strong>Đồng bộ từ thuvientks</strong> hoặc nạp file <code>nhantri_exams_ready.json</code> để kéo đề vào kho duyệt.
+            Bấm <strong>Nhập JSON</strong> hoặc <strong>Đồng bộ bổ sung kho đề</strong> để thêm đề vào Kho Đề Nhân Trí.
           </p>
         </div>
       ) : (

@@ -335,18 +335,17 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
             <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3">
               <ShieldAlert className="w-8 h-8 text-amber-600 mx-auto" />
               <p className="text-sm font-bold text-slate-900">
-                Đề này sử dụng giao diện Phòng thi CBT gốc của thuvientks.
+                Đề thi này thuộc Kho Đề PDF chuẩn cấu trúc BGD 2025 của Trung Tâm Nhân Trí.
               </p>
-              {hasCbtEmbed && onOpenHybridCbt && (
-                <button
-                  type="button"
-                  onClick={() => onOpenHybridCbt(exam)}
-                  className="min-h-[44px] px-5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
-                >
-                  <ExternalLink className="w-4 h-4" />
-                  <span>Mở phòng thi CBT ngay</span>
+              {exam.embedRoomUrl && /^https?:\/\//i.test(exam.embedRoomUrl) ? (
+                <a href={exam.embedRoomUrl} target="_blank" rel="noopener noreferrer" className="min-h-[44px] px-5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold inline-flex items-center gap-2">
+                  <ExternalLink className="w-4 h-4" /><span>Mở bản PDF đề thi ngay</span>
+                </a>
+              ) : hasCbtEmbed && onOpenHybridCbt ? (
+                <button type="button" onClick={() => onOpenHybridCbt(exam)} className="min-h-[44px] px-5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer">
+                  <ExternalLink className="w-4 h-4" /><span>Mở đề thi trực tuyến</span>
                 </button>
-              )}
+              ) : null}
             </div>
           ) : (
             <>
