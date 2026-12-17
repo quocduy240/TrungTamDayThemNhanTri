@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { BookOpen, CheckCircle2, Clock, Eye, EyeOff, Printer, RotateCcw, XCircle } from 'lucide-react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
+import { BookOpen, CheckCircle2, Clock, Eye, EyeOff, Globe, Printer, RotateCcw, XCircle } from 'lucide-react';
 import type { NationalExam, SiteConfig } from '../types';
 import { apiRequest, type WorkspacePayload } from '../lib/api';
 import { isGradePublished, sanitizeLevelVisibility } from '../lib/gradeLevelConfig';
@@ -9,6 +9,10 @@ import { BrandedPrintModal } from './BrandedPrintModal';
 import { ExamSmartWorkbench } from './ExamSmartWorkbench';
 import { LessonPrepsManagerPanel } from './LessonPrepsManagerPanel';
 import { ModuleQuickGuideBar } from './ModuleQuickGuideBar';
+
+const TksExamBankPanel = lazy(() =>
+  import('./TksExamBankPanel').then((m) => ({ default: m.TksExamBankPanel })),
+);
 
 interface ExamLibraryModuleProps {
   workspace: WorkspacePayload;
@@ -34,7 +38,7 @@ export const ExamLibraryModule: React.FC<ExamLibraryModuleProps> = ({
   siteConfig,
   onRefresh,
 }) => {
-  const [librarySubTab, setLibrarySubTab] = useState<'EXAMS' | 'LESSON_PREPS'>('EXAMS');
+  const [librarySubTab, setLibrarySubTab] = useState<'EXAMS' | 'TKS_BANK' | 'LESSON_PREPS'>('EXAMS');
   const [levelFilter, setLevelFilter] = useState<'ALL' | 'CAP_1' | 'CAP_2' | 'CAP_3'>('ALL');
   const [showHiddenLevels, setShowHiddenLevels] = useState(false);
   const [activeExam, setActiveExam] = useState<NationalExam | null>(null);
@@ -375,6 +379,18 @@ export const ExamLibraryModule: React.FC<ExamLibraryModuleProps> = ({
         </button>
         <button
           type="button"
+          onClick={() => setLibrarySubTab('TKS_BANK')}
+          className={`min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+            librarySubTab === 'TKS_BANK'
+              ? 'bg-blue-950 text-white shadow-xs'
+              : 'bg-white border border-blue-200 text-blue-900 hover:bg-blue-50'
+          }`}
+        >
+          <Globe className="w-4 h-4" />
+          <span>Kho Đề thuvientks (CBT)</span>
+        </button>
+        <button
+          type="button"
           onClick={() => setLibrarySubTab('LESSON_PREPS')}
           className={`min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
             librarySubTab === 'LESSON_PREPS'
@@ -387,7 +403,17 @@ export const ExamLibraryModule: React.FC<ExamLibraryModuleProps> = ({
         </button>
       </div>
 
-      {librarySubTab === 'LESSON_PREPS' ? (
+      {librarySubTab === 'TKS_BANK' ? (
+        <Suspense
+          fallback={
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
+              Đang tải Kho Đề Thi CBT thuvientks...
+            </div>
+          }
+        >
+          <TksExamBankPanel compact />
+        </Suspense>
+      ) : librarySubTab === 'LESSON_PREPS' ? (
         <LessonPrepsManagerPanel
           lessonPreps={workspace.lessonPreps || []}
           userRole={workspace.user.role}

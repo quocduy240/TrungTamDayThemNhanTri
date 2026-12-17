@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Download,
   FileText,
+  Globe,
   GraduationCap,
   Lock,
   Play,
@@ -15,6 +16,10 @@ import type { SeasonVisualTheme } from '../lib/seasonalThemeEngine';
 import { downloadProtectedLibraryItem } from '../lib/api';
 import { LibraryLeadGateModal, type LibraryGateItem } from './LibraryLeadGateModal';
 
+const TksExamBankPanel = lazy(() =>
+  import('./TksExamBankPanel').then((m) => ({ default: m.TksExamBankPanel })),
+);
+
 const SOFT_UNLOCK_SESSION_KEY = 'nhantri_lib_soft_unlock_v1';
 
 interface PublicLibraryPreviewSectionProps {
@@ -22,6 +27,7 @@ interface PublicLibraryPreviewSectionProps {
   lessonPreps: LessonPrepRecord[];
   currentUser: AuthUser | null;
   seasonTheme: SeasonVisualTheme;
+  initialTab?: 'EXAMS' | 'TKS_BANK' | 'PREPS';
   onRequireLogin: () => void;
   onStartExam: (exam: NationalExam) => void;
   onOpenTrialForItem?: (item: LibraryGateItem) => void;
@@ -42,11 +48,15 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
   lessonPreps,
   currentUser,
   seasonTheme,
+  initialTab = 'EXAMS',
   onRequireLogin,
   onStartExam,
   onOpenTrialForItem,
 }) => {
-  const [activeTab, setActiveTab] = useState<'EXAMS' | 'PREPS'>('EXAMS');
+  const [activeTab, setActiveTab] = useState<'EXAMS' | 'TKS_BANK' | 'PREPS'>(initialTab);
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
   const [schoolFilter, setSchoolFilter] = useState<string>('Tất cả trường');
   const [levelFilter, setLevelFilter] = useState<'ALL' | 'CAP_1' | 'CAP_2' | 'CAP_3'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -184,6 +194,18 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('TKS_BANK')}
+              className={`min-h-[42px] px-4 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer inline-flex items-center gap-2 ${
+                activeTab === 'TKS_BANK'
+                  ? 'bg-blue-900 text-white shadow-sm'
+                  : 'bg-white border border-blue-200 text-blue-900 hover:bg-blue-50'
+              }`}
+            >
+              <Globe className="w-4 h-4" />
+              <span>Kho Đề Thi CBT (thuvientks)</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('PREPS')}
               className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer inline-flex items-center gap-2 ${
                 activeTab === 'PREPS'
@@ -197,6 +219,19 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
           </div>
         </div>
 
+        {/* TKS CBT Exam Bank Tab (Lazy-loaded) */}
+        {activeTab === 'TKS_BANK' ? (
+          <Suspense
+            fallback={
+              <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
+                Đang tải Kho Đề Thi CBT &amp; Lời giải AI...
+              </div>
+            }
+          >
+            <TksExamBankPanel />
+          </Suspense>
+        ) : (
+          <>
         {/* Filter Bar + Access Banner */}
         <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
@@ -439,6 +474,8 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
               </article>
             ))}
           </div>
+        )}
+          </>
         )}
       </div>
 

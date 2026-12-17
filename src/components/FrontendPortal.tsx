@@ -341,6 +341,13 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
   });
 
   const [diagnosticQuizOpen, setDiagnosticQuizOpen] = useState(false);
+  const [libraryInitialTab, setLibraryInitialTab] = useState<'EXAMS' | 'TKS_BANK' | 'PREPS'>(() => {
+    if (typeof window === 'undefined') return 'EXAMS';
+    if (/^\/kho-de-thi(\/|$)/i.test(window.location.pathname) || window.location.hash === '#kho-de-tks') {
+      return 'TKS_BANK';
+    }
+    return 'EXAMS';
+  });
 
   useEffect(() => {
     captureReferralFromUrl();
@@ -349,6 +356,12 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
       const timer = window.setTimeout(() => {
         document.getElementById('khoa-hoc')?.scrollIntoView({ behavior: 'smooth' });
       }, 220);
+      return () => window.clearTimeout(timer);
+    }
+    if (/^\/kho-de-thi(\/|$)/i.test(window.location.pathname) || window.location.hash === '#kho-de-tks') {
+      const timer = window.setTimeout(() => {
+        document.getElementById('thu-vien-de')?.scrollIntoView({ behavior: 'smooth' });
+      }, 260);
       return () => window.clearTimeout(timer);
     }
     return undefined;
@@ -1359,6 +1372,21 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                     type="button"
                     onClick={() => {
                       setMobileDrawerOpen(false);
+                      setLibraryInitialTab('TKS_BANK');
+                      onChangeFrontendMode('NEW_CUSTOMER');
+                      window.setTimeout(() => {
+                        document.getElementById('thu-vien-de')?.scrollIntoView({ behavior: 'smooth' });
+                      }, 150);
+                    }}
+                    className="w-full min-h-[44px] flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold text-indigo-950 bg-indigo-50 hover:bg-indigo-100 cursor-pointer"
+                  >
+                    <BookOpen className="w-4 h-4 text-indigo-700 shrink-0" />
+                    <span>Kho Đề Thi CBT (thuvientks)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileDrawerOpen(false);
                       setShowQuickLookup(true);
                     }}
                     className="w-full min-h-[44px] flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 cursor-pointer"
@@ -1797,6 +1825,7 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
               lessonPreps={liveLessonPreps}
               currentUser={currentUser}
               seasonTheme={seasonTheme}
+              initialTab={libraryInitialTab}
               onRequireLogin={onOpenRoleModal}
               onStartExam={(exam) => {
                 setActiveExam(exam);
