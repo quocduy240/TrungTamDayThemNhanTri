@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FileJson, Loader2, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { Award, FileJson, Loader2, RefreshCw, Search, ShieldAlert, Sparkles } from 'lucide-react';
 import {
   fetchCuratedExamsForTeacher,
   fetchExamAttemptsForTeacher,
+  syncExamToGradebook,
   syncTksExamsIntoNhanTri,
   updateCuratedExam,
   type NhanTriCuratedExam,
   type NhanTriExamAttemptRecord,
   type NhanTriExamUsageMode,
   type NhanTriExamVisibility,
+  type NhanTriSyncGradebookResponse,
 } from '../services/nhantriExamApi';
 import { NhanTriExamCuratorCard, type CuratorDraftState } from './NhanTriExamCuratorCard';
 
@@ -32,6 +34,11 @@ export const NhanTriExamCuratorPanel: React.FC<NhanTriExamCuratorPanelProps> = (
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [syncingGradebookId, setSyncingGradebookId] = useState<string | null>(null);
+  const [syncSummary, setSyncSummary] = useState<{
+    examTitle: string;
+    result: NhanTriSyncGradebookResponse;
+  } | null>(null);
   const [notice, setNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
 
   const [visibilityFilter, setVisibilityFilter] = useState<'all' | NhanTriExamVisibility>('all');
@@ -107,6 +114,10 @@ export const NhanTriExamCuratorPanel: React.FC<NhanTriExamCuratorPanelProps> = (
       assignedClasses: [...exam.assignedClasses],
       showAiSolution: exam.showAiSolution,
       durationMinutes: exam.durationMinutes,
+      openAt: exam.openAt || '',
+      closeAt: exam.closeAt || '',
+      maxAttempts: exam.maxAttempts || 1,
+      tabSwitchLimit: exam.tabSwitchLimit ?? 3,
     });
   }
 
@@ -216,6 +227,35 @@ export const NhanTriExamCuratorPanel: React.FC<NhanTriExamCuratorPanelProps> = (
     }
   }
 
+  async function handleSyncToGradebook(exam: NhanTriCuratedExam) {
+    setSyncingGradebookId(exam.id);
+    setNotice(null);
+    setSyncSummary(null);
+    try {
+      const res = await syncExamToGradebook(exam.id);
+      setSyncSummary({ examTitle: exam.customTitle || exam.title, result: res });
+      setNotice({
+        tone: 'ok',
+        text:
+          res.syncedCount > 0
+            ? `Đã chốt ${res.syncedCount} điểm vào Học bạ TT22 · Mở ${res.interventionCount} phiếu SLA 48h (< 5.0) · ${res.brightCandidates.length} ứng viên khen thưởng (>= 8.5).`
+            : 'Không có bài nộp mới nào chưa chốt cho đề này.',
+      });
+      await loadExams();
+      if (attemptsExamId === exam.id) {
+        const refreshed = await fetchExamAttemptsForTeacher(exam.id);
+        setAttemptsList(refreshed.attempts || []);
+      }
+    } catch (err) {
+      setNotice({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Không thể chốt điểm vào Học bạ & Radar lúc này.',
+      });
+    } finally {
+      setSyncingGradebookId(null);
+    }
+  }
+
   return (
     <div className="space-y-5">
       <div className="bg-gradient-to-br from-slate-900 via-blue-950 to-slate-900 text-white rounded-2xl p-5 space-y-4">
@@ -291,6 +331,66 @@ export const NhanTriExamCuratorPanel: React.FC<NhanTriExamCuratorPanelProps> = (
           }`}
         >
           {notice.text}
+        </div>
+      )}
+
+      {syncSummary && (
+        <div className="bg-white border border-emerald-200 rounded-2xl p-4 space-y-3 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-extrabold text-emerald-900">
+              Kết quả chốt điểm Học bạ &amp; Radar — {syncSummary.examTitle}
+            </p>
+            <button
+              type="button"
+              onClick={() => setSyncSummary(null)}
+              className="text-[11px] font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+            >
+              Ẩn tóm tắt
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+            <div className="bg-blue-50 border border-blue-100 rounded-xl px-3 py-2">
+              <p className="text-[11px] text-blue-700 font-semibold">Điểm đã ghi Học bạ TT22</p>
+              <p className="text-base font-extrabold font-mono-num text-blue-950">
+                {syncSummary.result.syncedCount} học sinh
+              </p>
+            </div>
+            <div className="bg-rose-50 border border-rose-100 rounded-xl px-3 py-2">
+              <p className="text-[11px] text-rose-700 font-semibold flex items-center gap-1">
+                <ShieldAlert className="w-3.5 h-3.5" />
+                <span>Phiếu bổ túc SLA 48h (&lt; 5.0)</span>
+              </p>
+              <p className="text-base font-extrabold font-mono-num text-rose-900">
+                {syncSummary.result.interventionCount} phiếu mới
+              </p>
+            </div>
+            <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+              <p className="text-[11px] text-amber-800 font-semibold flex items-center gap-1">
+                <Award className="w-3.5 h-3.5" />
+                <span>Đề xuất Thước Đôi BRIGHT (≥ 8.5)</span>
+              </p>
+              <p className="text-base font-extrabold font-mono-num text-amber-950">
+                {syncSummary.result.brightCandidates.length} học sinh
+              </p>
+            </div>
+          </div>
+          {syncSummary.result.brightCandidates.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {syncSummary.result.brightCandidates.map((cand) => (
+                <span
+                  key={cand.attemptId}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100/80 border border-amber-200 text-[11px] font-bold text-amber-950"
+                >
+                  <span>{cand.studentName}</span>
+                  {cand.className && <span className="text-amber-700">({cand.className})</span>}
+                  <span className="font-mono-num text-emerald-800">{cand.autoScore.toFixed(2)}đ</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-white text-amber-900">
+                    {cand.suggestedTag}
+                  </span>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -375,6 +475,7 @@ export const NhanTriExamCuratorPanel: React.FC<NhanTriExamCuratorPanelProps> = (
               isEditing={editingId === exam.id}
               draft={editingId === exam.id ? draft : null}
               isBusy={savingId === exam.id}
+              isSyncingGradebook={syncingGradebookId === exam.id}
               attemptsOpen={attemptsExamId === exam.id}
               attemptsLoading={attemptsLoading}
               attemptsList={attemptsExamId === exam.id ? attemptsList : []}
@@ -386,6 +487,7 @@ export const NhanTriExamCuratorPanel: React.FC<NhanTriExamCuratorPanelProps> = (
                 setDraft(null);
               }}
               onQuickPatch={(patch, label) => handleQuickPatch(exam, patch, label)}
+              onSyncToGradebook={() => handleSyncToGradebook(exam)}
               onToggleAttempts={() => handleToggleAttempts(exam.id)}
             />
           ))}

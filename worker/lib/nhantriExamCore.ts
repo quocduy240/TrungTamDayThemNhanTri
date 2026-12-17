@@ -20,7 +20,14 @@ export interface NhanTriExamQuestion {
   options: NhanTriQuestionOption[];
   correctAnswer?: string;
   explanation?: string;
+  topic?: string;
+  chapter?: string;
   mediaUrls: string[];
+}
+
+export interface NhanTriWeakTopic {
+  topic: string;
+  wrongCount: number;
 }
 
 export interface NhanTriExamSections {
@@ -47,6 +54,15 @@ export interface NhanTriCuratedExam {
   assignedClasses: string[];
   teacherNote: string;
   showAiSolution: boolean;
+  openAt: string;
+  closeAt: string;
+  maxAttempts: number;
+  tabSwitchLimit: number;
+  syncedToGradebookAt: string;
+  unsyncedAttemptsCount?: number;
+  accessState?: 'upcoming' | 'open' | 'closed';
+  attemptsUsed?: number;
+  canStart?: boolean;
   sections: NhanTriExamSections;
   embedRoomUrl: string;
   syncedAt: string;
@@ -62,6 +78,10 @@ export interface NhanTriExamAttemptRecord {
   mode: NhanTriExamUsageMode;
   answers: Record<string, unknown>;
   autoScore: number;
+  tabSwitchCount: number;
+  weakTopics: NhanTriWeakTopic[];
+  gradebookSynced: boolean;
+  gradebookSyncedAt: string;
   submittedAt: string;
 }
 
@@ -82,6 +102,7 @@ export interface NhanTriGradingResult {
   totalGradable: number;
   earnedRaw: number;
   maxRaw: number;
+  weakTopics: NhanTriWeakTopic[];
   breakdown: NhanTriGradeBreakdownItem[];
 }
 
@@ -206,6 +227,8 @@ export function normalizeRawQuestion(raw: unknown, idx: number, baseUrl = TKS_DE
           ? sanitizeText(q.answer, 120)
           : undefined,
     explanation: q.explanation ? normalizeTksMediaText(q.explanation, baseUrl) : undefined,
+    topic: q.topic ? sanitizeText(q.topic, 120) : undefined,
+    chapter: q.chapter ? sanitizeText(q.chapter, 120) : undefined,
     mediaUrls,
   };
 }
@@ -293,6 +316,11 @@ export function normalizeImportedTksExam(
         : raw.showAiSolution !== undefined
           ? Boolean(raw.showAiSolution)
           : true,
+    openAt: sanitizeText(raw.open_at ?? raw.openAt, 40),
+    closeAt: sanitizeText(raw.close_at ?? raw.closeAt, 40),
+    maxAttempts: Math.max(1, Math.min(20, Number(raw.max_attempts ?? raw.maxAttempts ?? 1) || 1)),
+    tabSwitchLimit: Math.max(0, Math.min(20, Number(raw.tab_switch_limit ?? raw.tabSwitchLimit ?? 3) || 3)),
+    syncedToGradebookAt: sanitizeText(raw.synced_to_gradebook_at ?? raw.syncedToGradebookAt, 40),
     sections,
     embedRoomUrl:
       sanitizeText(raw.embed_room_url ?? raw.embedRoomUrl, 300) ||

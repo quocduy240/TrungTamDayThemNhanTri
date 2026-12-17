@@ -3,6 +3,7 @@ import type {
   NhanTriExamQuestion,
   NhanTriGradeBreakdownItem,
   NhanTriGradingResult,
+  NhanTriWeakTopic,
 } from './nhantriExamCore.ts';
 
 export function stripSolutionsForStudent(exam: NhanTriCuratedExam): NhanTriCuratedExam {
@@ -32,16 +33,27 @@ function normalizeAnswerToken(val: unknown): string {
     .toUpperCase();
 }
 
+function resolveQuestionTopic(q: NhanTriExamQuestion, fallbackLabel: string): string {
+  const candidate = String(q.topic || q.chapter || '').trim();
+  return candidate ? candidate.slice(0, 120) : fallbackLabel;
+}
+
 export function gradeNhanTriExamAttempt(
   exam: NhanTriCuratedExam,
   answers: Record<string, unknown>,
   includeSolutions: boolean,
 ): NhanTriGradingResult {
   const breakdown: NhanTriGradeBreakdownItem[] = [];
+  const wrongByTopic = new Map<string, number>();
   let earnedRaw = 0;
   let maxRaw = 0;
   let correctCount = 0;
   let totalGradable = 0;
+
+  const recordWrongTopic = (q: NhanTriExamQuestion, fallback: string) => {
+    const label = resolveQuestionTopic(q, fallback);
+    wrongByTopic.set(label, (wrongByTopic.get(label) || 0) + 1);
+  };
 
   for (const q of exam.sections.part1_mcq) {
     const maxPts = 0.25;
@@ -55,6 +67,7 @@ export function gradeNhanTriExamAttempt(
     const earned = isCorrect ? maxPts : 0;
     earnedRaw += earned;
     if (isCorrect) correctCount += 1;
+    else recordWrongTopic(q, 'Phần I: Trắc nghiệm nhiều lựa chọn');
     breakdown.push({
       questionId: q.id,
       part: 'part1_mcq',
@@ -93,6 +106,7 @@ export function gradeNhanTriExamAttempt(
     const isCorrect = matchedSub === totalSub;
     earnedRaw += earned;
     if (isCorrect) correctCount += 1;
+    else recordWrongTopic(q, 'Phần II: Trắc nghiệm Đúng / Sai');
     const expectedSummary = q.options.map((o) => `${o.key}:${o.isCorrect ? 'Đ' : 'S'}`).join(' ');
     breakdown.push({
       questionId: q.id,
@@ -121,6 +135,7 @@ export function gradeNhanTriExamAttempt(
     const earned = isCorrect ? maxPts : 0;
     earnedRaw += earned;
     if (isCorrect) correctCount += 1;
+    else recordWrongTopic(q, 'Phần III: Trả lời ngắn');
     breakdown.push({
       questionId: q.id,
       part: 'part3_short_answer',
@@ -132,6 +147,11 @@ export function gradeNhanTriExamAttempt(
     });
   }
 
+  const weakTopics: NhanTriWeakTopic[] = Array.from(wrongByTopic.entries())
+    .map(([topic, wrongCount]) => ({ topic, wrongCount }))
+    .sort((a, b) => b.wrongCount - a.wrongCount || a.topic.localeCompare(b.topic, 'vi'))
+    .slice(0, 3);
+
   const autoScore = maxRaw > 0 ? Number(((earnedRaw / maxRaw) * 10).toFixed(2)) : 0;
   return {
     autoScore,
@@ -139,6 +159,7 @@ export function gradeNhanTriExamAttempt(
     totalGradable,
     earnedRaw: Number(earnedRaw.toFixed(2)),
     maxRaw: Number(maxRaw.toFixed(2)),
+    weakTopics,
     breakdown,
   };
 }

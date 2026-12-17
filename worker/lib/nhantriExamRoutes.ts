@@ -1,6 +1,5 @@
 import type { AuthUser, UserRole } from '../../src/types.ts';
 import {
-  buildStarterCuratedExams,
   gradeNhanTriExamAttempt,
   NHANTRI_EXAM_CURATOR_ROLES,
   normalizeImportedTksExam,
@@ -10,10 +9,22 @@ import {
   sanitizeVisibility,
   stripSolutionsForStudent,
   TKS_DEFAULT_BASE_URL,
-  type NhanTriCuratedExam,
-  type NhanTriExamAttemptRecord,
-  type NhanTriExamSections,
 } from './nhantriExamCore.ts';
+import {
+  ensureNhanTriExamsSchema,
+  insertExamIgnore,
+  mapAttemptRow,
+  mapExamRow,
+  persistGradebookSyncToD1,
+} from './nhantriExamD1Store.ts';
+import {
+  buildSyncToGradebookArtifacts,
+  decorateStudentTestExam,
+  evaluateTestAccessState,
+  sanitizeIsoDateTime,
+  sanitizePositiveInt,
+  selectAttemptsForGradebookSync,
+} from './nhantriExamOperationsCore.ts';
 import type { WorkerEnv } from './types.ts';
 
 export * from './nhantriExamCore.ts';
@@ -28,137 +39,6 @@ export interface NhanTriExamRouteContext {
   requireRole: (allowed?: UserRole[]) => Response | null;
   readJson: (request: Request) => Promise<Record<string, unknown>>;
   json: (data: unknown, status?: number) => Response;
-}
-
-const EMPTY_SECTIONS: NhanTriExamSections = {
-  part1_mcq: [],
-  part2_true_false: [],
-  part3_short_answer: [],
-  other: [],
-};
-
-function parseJsonSafe<T>(raw: unknown, fallback: T): T {
-  try {
-    if (typeof raw === 'string' && raw.trim()) return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-  return fallback;
-}
-
-function mapExamRow(r: Record<string, unknown>): NhanTriCuratedExam {
-  const sections = parseJsonSafe<NhanTriExamSections>(r.sections_json, EMPTY_SECTIONS);
-  return {
-    id: String(r.id || ''),
-    sourceSystem: String(r.source_system || 'thuvientks'),
-    sourceExamId: String(r.source_exam_id || ''),
-    contentHash: String(r.content_hash || ''),
-    accessCode: String(r.access_code || ''),
-    title: String(r.title || ''),
-    customTitle: String(r.custom_title || ''),
-    subject: String(r.subject || 'toan'),
-    grade: Number(r.grade || 12),
-    durationMinutes: Number(r.duration_minutes || 90),
-    totalQuestions: Number(r.total_questions || 0),
-    usageMode: sanitizeUsageMode(r.usage_mode),
-    visibility: sanitizeVisibility(r.visibility),
-    assignedClasses: sanitizeAssignedClasses(r.assigned_classes_json),
-    teacherNote: String(r.teacher_note || ''),
-    showAiSolution: Number(r.show_ai_solution ?? 1) !== 0,
-    sections: {
-      part1_mcq: Array.isArray(sections.part1_mcq) ? sections.part1_mcq : [],
-      part2_true_false: Array.isArray(sections.part2_true_false) ? sections.part2_true_false : [],
-      part3_short_answer: Array.isArray(sections.part3_short_answer) ? sections.part3_short_answer : [],
-      other: Array.isArray(sections.other) ? sections.other : [],
-    },
-    embedRoomUrl: String(r.embed_room_url || ''),
-    syncedAt: String(r.synced_at || ''),
-    updatedAt: String(r.updated_at || ''),
-  };
-}
-
-function mapAttemptRow(r: Record<string, unknown>): NhanTriExamAttemptRecord {
-  return {
-    id: String(r.id || ''),
-    examId: String(r.exam_id || ''),
-    studentId: String(r.student_id || ''),
-    studentName: String(r.student_name || ''),
-    className: String(r.class_name || ''),
-    mode: sanitizeUsageMode(r.mode),
-    answers: parseJsonSafe<Record<string, unknown>>(r.answers_json, {}),
-    autoScore: Number(r.auto_score || 0),
-    submittedAt: String(r.submitted_at || ''),
-  };
-}
-
-async function insertExamIgnore(env: WorkerEnv, exam: NhanTriCuratedExam): Promise<boolean> {
-  if (!env.DB) return false;
-  const res = await env.DB.prepare(
-    'INSERT OR IGNORE INTO nhantri_exams (id, source_system, source_exam_id, content_hash, access_code, title, custom_title, subject, grade, duration_minutes, total_questions, usage_mode, visibility, assigned_classes_json, teacher_note, show_ai_solution, sections_json, embed_room_url, synced_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-  )
-    .bind(
-      exam.id,
-      exam.sourceSystem,
-      exam.sourceExamId,
-      exam.contentHash,
-      exam.accessCode,
-      exam.title,
-      exam.customTitle || null,
-      exam.subject,
-      exam.grade,
-      exam.durationMinutes,
-      exam.totalQuestions,
-      exam.usageMode,
-      exam.visibility,
-      JSON.stringify(exam.assignedClasses),
-      exam.teacherNote || null,
-      exam.showAiSolution ? 1 : 0,
-      JSON.stringify(exam.sections),
-      exam.embedRoomUrl,
-      exam.syncedAt,
-      exam.updatedAt,
-    )
-    .run();
-  return Boolean((res.meta as { changes?: number } | undefined)?.changes);
-}
-
-let schemaInitialized = false;
-
-export async function ensureNhanTriExamsSchema(env: WorkerEnv): Promise<boolean> {
-  if (!env.DB) return false;
-  if (!schemaInitialized) {
-    try {
-      await env.DB.prepare(
-        "CREATE TABLE IF NOT EXISTS nhantri_exams (id TEXT PRIMARY KEY, source_system TEXT NOT NULL DEFAULT 'thuvientks', source_exam_id TEXT, content_hash TEXT UNIQUE, access_code TEXT, title TEXT NOT NULL, custom_title TEXT, subject TEXT NOT NULL DEFAULT 'toan', grade INTEGER, duration_minutes INTEGER NOT NULL DEFAULT 90, total_questions INTEGER NOT NULL DEFAULT 0, usage_mode TEXT NOT NULL DEFAULT 'practice', visibility TEXT NOT NULL DEFAULT 'draft', assigned_classes_json TEXT NOT NULL DEFAULT '[]', teacher_note TEXT, show_ai_solution INTEGER NOT NULL DEFAULT 1, sections_json TEXT NOT NULL DEFAULT '{}', embed_room_url TEXT, synced_at TEXT, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
-      ).run();
-      await env.DB.prepare(
-        "CREATE TABLE IF NOT EXISTS nhantri_exam_attempts (id TEXT PRIMARY KEY, exam_id TEXT NOT NULL, student_id TEXT NOT NULL, student_name TEXT, class_name TEXT, mode TEXT NOT NULL, answers_json TEXT NOT NULL DEFAULT '{}', auto_score REAL, submitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (exam_id) REFERENCES nhantri_exams(id))",
-      ).run();
-      await env.DB.prepare(
-        'CREATE INDEX IF NOT EXISTS idx_nhantri_exams_mode ON nhantri_exams(usage_mode, visibility)',
-      ).run();
-      await env.DB.prepare(
-        'CREATE INDEX IF NOT EXISTS idx_nhantri_exams_grade ON nhantri_exams(subject, grade)',
-      ).run();
-      await env.DB.prepare(
-        'CREATE INDEX IF NOT EXISTS idx_nhantri_exam_attempts_exam ON nhantri_exam_attempts(exam_id, submitted_at DESC)',
-      ).run();
-      schemaInitialized = true;
-    } catch {
-      return false;
-    }
-  }
-  try {
-    const countRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM nhantri_exams').first<{ cnt: number }>();
-    if (!countRow || Number(countRow.cnt || 0) === 0) {
-      for (const starter of buildStarterCuratedExams()) {
-        await insertExamIgnore(env, starter);
-      }
-    }
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function matchesClassAssignment(assigned: string[], targetClass: string): boolean {
@@ -209,11 +89,20 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
       params.push(Math.round(gradeParam));
     }
 
-    const sql = `SELECT * FROM nhantri_exams WHERE ${clauses.join(' AND ')} ORDER BY updated_at DESC LIMIT 200`;
-    const rows = await env.DB.prepare(sql)
+    const rows = await env.DB.prepare(
+      `SELECT * FROM nhantri_exams WHERE ${clauses.join(' AND ')} ORDER BY updated_at DESC LIMIT 200`,
+    )
       .bind(...params)
       .all<Record<string, unknown>>();
-    let exams = (rows.results || []).map(mapExamRow);
+    const unsyncedRows = await env.DB.prepare(
+      'SELECT exam_id, COUNT(*) AS cnt FROM nhantri_exam_attempts WHERE COALESCE(gradebook_synced, 0) = 0 GROUP BY exam_id',
+    ).all<Record<string, unknown>>();
+    const unsyncedMap = new Map<string, number>();
+    for (const r of unsyncedRows.results || []) {
+      unsyncedMap.set(String(r.exam_id || ''), Number(r.cnt || 0));
+    }
+
+    let exams = (rows.results || []).map((r) => mapExamRow(r, unsyncedMap.get(String(r.id || '')) || 0));
     if (q) {
       exams = exams.filter((ex) =>
         `${ex.title} ${ex.customTitle} ${ex.accessCode} ${ex.subject} ${ex.teacherNote}`.toLowerCase().includes(q),
@@ -258,9 +147,7 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
             : [];
       } catch (err) {
         return json(
-          {
-            error: `Không thể kết nối thuvientks: ${err instanceof Error ? err.message : 'Lỗi mạng'}`,
-          },
+          { error: `Không thể kết nối thuvientks: ${err instanceof Error ? err.message : 'Lỗi mạng'}` },
           502,
         );
       }
@@ -315,9 +202,13 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
     return json({ ok: true, total: exams.length, exams });
   }
 
-  // 4. Student: GET /api/nhantri/student/test-exams
+  // 4. Student: GET /api/nhantri/student/test-exams (with access_state, attempts_used, can_start)
   if (method === 'GET' && pathname === '/api/nhantri/student/test-exams') {
     const className = sanitizeText(url.searchParams.get('class_name'), 60);
+    const studentId = sanitizeText(
+      url.searchParams.get('student_id') || user?.linkedStudentId || user?.id || '',
+      80,
+    );
     const isStaff = Boolean(user && NHANTRI_EXAM_CURATOR_ROLES.includes(user.role));
 
     const rows = await env.DB.prepare(
@@ -329,7 +220,26 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
     } else if (!isStaff) {
       exams = [];
     }
-    return json({ ok: true, total: exams.length, exams });
+
+    const attemptsByExam = new Map<string, number>();
+    if (studentId && exams.length > 0) {
+      const attRows = await env.DB.prepare(
+        'SELECT exam_id, COUNT(*) AS cnt FROM nhantri_exam_attempts WHERE student_id = ? GROUP BY exam_id',
+      )
+        .bind(studentId)
+        .all<Record<string, unknown>>();
+      for (const r of attRows.results || []) {
+        attemptsByExam.set(String(r.exam_id || ''), Number(r.cnt || 0));
+      }
+    }
+
+    const nowMs = Date.now();
+    const decorated = exams.map((ex) => {
+      const used = attemptsByExam.get(ex.id) || 0;
+      const item = decorateStudentTestExam(ex, used, nowMs);
+      return isStaff ? { ...item, canStart: true } : item;
+    });
+    return json({ ok: true, total: decorated.length, exams: decorated });
   }
 
   // 5. Teacher / Admin: PATCH /api/nhantri/exams/:id
@@ -372,12 +282,28 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
           : current.showAiSolution;
     const durationMinutes =
       body.duration_minutes !== undefined || body.durationMinutes !== undefined
-        ? Math.max(5, Math.min(240, Number(body.duration_minutes ?? body.durationMinutes) || current.durationMinutes))
+        ? sanitizePositiveInt(body.duration_minutes ?? body.durationMinutes, current.durationMinutes, 5, 240)
         : current.durationMinutes;
+    const openAt =
+      body.open_at !== undefined || body.openAt !== undefined
+        ? sanitizeIsoDateTime(body.open_at ?? body.openAt)
+        : current.openAt;
+    const closeAt =
+      body.close_at !== undefined || body.closeAt !== undefined
+        ? sanitizeIsoDateTime(body.close_at ?? body.closeAt)
+        : current.closeAt;
+    const maxAttempts =
+      body.max_attempts !== undefined || body.maxAttempts !== undefined
+        ? sanitizePositiveInt(body.max_attempts ?? body.maxAttempts, current.maxAttempts, 1, 20)
+        : current.maxAttempts;
+    const tabSwitchLimit =
+      body.tab_switch_limit !== undefined || body.tabSwitchLimit !== undefined
+        ? sanitizePositiveInt(body.tab_switch_limit ?? body.tabSwitchLimit, current.tabSwitchLimit, 0, 20)
+        : current.tabSwitchLimit;
     const now = new Date().toISOString();
 
     await env.DB.prepare(
-      'UPDATE nhantri_exams SET custom_title = ?, usage_mode = ?, visibility = ?, assigned_classes_json = ?, teacher_note = ?, show_ai_solution = ?, duration_minutes = ?, updated_at = ? WHERE id = ?',
+      'UPDATE nhantri_exams SET custom_title = ?, usage_mode = ?, visibility = ?, assigned_classes_json = ?, teacher_note = ?, show_ai_solution = ?, duration_minutes = ?, open_at = ?, close_at = ?, max_attempts = ?, tab_switch_limit = ?, updated_at = ? WHERE id = ?',
     )
       .bind(
         customTitle || null,
@@ -387,6 +313,10 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
         teacherNote || null,
         showAiSolution ? 1 : 0,
         durationMinutes,
+        openAt || null,
+        closeAt || null,
+        maxAttempts,
+        tabSwitchLimit,
         now,
         examId,
       )
@@ -395,7 +325,12 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
     const updated = await env.DB.prepare('SELECT * FROM nhantri_exams WHERE id = ?')
       .bind(examId)
       .first<Record<string, unknown>>();
-    return json({ ok: true, exam: updated ? mapExamRow(updated) : current });
+    const unsyncedCnt = await env.DB.prepare(
+      'SELECT COUNT(*) AS cnt FROM nhantri_exam_attempts WHERE exam_id = ? AND COALESCE(gradebook_synced, 0) = 0',
+    )
+      .bind(examId)
+      .first<{ cnt: number }>();
+    return json({ ok: true, exam: updated ? mapExamRow(updated, Number(unsyncedCnt?.cnt || 0)) : current });
   }
 
   // 6. Teacher / Admin: GET /api/nhantri/exams/:id/attempts
@@ -412,7 +347,56 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
     return json({ ok: true, attempts: (rows.results || []).map(mapAttemptRow) });
   }
 
-  // 7. Student / Public: POST /api/nhantri/exams/:id/submit
+  // 7. Teacher / Admin: POST /api/nhantri/exams/:id/sync-to-gradebook
+  const syncMatch = pathname.match(/^\/api\/nhantri\/exams\/([^/]+)\/sync-to-gradebook$/);
+  if (method === 'POST' && syncMatch) {
+    const denied = requireRole(NHANTRI_EXAM_CURATOR_ROLES);
+    if (denied) return denied;
+
+    const examId = decodeURIComponent(syncMatch[1]);
+    const examRow = await env.DB.prepare('SELECT * FROM nhantri_exams WHERE id = ?')
+      .bind(examId)
+      .first<Record<string, unknown>>();
+    if (!examRow) return json({ error: 'Không tìm thấy đề thi để chốt điểm.' }, 404);
+
+    const exam = mapExamRow(examRow);
+    const unsyncedRows = await env.DB.prepare(
+      'SELECT * FROM nhantri_exam_attempts WHERE exam_id = ? AND COALESCE(gradebook_synced, 0) = 0 ORDER BY submitted_at ASC LIMIT 200',
+    )
+      .bind(examId)
+      .all<Record<string, unknown>>();
+    const unsyncedAttempts = (unsyncedRows.results || []).map(mapAttemptRow);
+    if (unsyncedAttempts.length === 0) {
+      return json({
+        ok: true,
+        syncedCount: 0,
+        interventionCount: 0,
+        brightCandidates: [],
+        syncedAt: exam.syncedToGradebookAt || new Date().toISOString(),
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const selected = selectAttemptsForGradebookSync(exam, unsyncedAttempts);
+    const artifacts = buildSyncToGradebookArtifacts({
+      exam,
+      selectedAttempts: selected,
+      actorName: user?.name || user?.email || 'TEACHER',
+      nowIso,
+    });
+
+    await persistGradebookSyncToD1(env, examId, artifacts, nowIso);
+
+    return json({
+      ok: true,
+      syncedCount: artifacts.practiceScoreRows.length,
+      interventionCount: artifacts.interventionRows.length,
+      brightCandidates: artifacts.brightCandidates,
+      syncedAt: nowIso,
+    });
+  }
+
+  // 8. Student / Public: POST /api/nhantri/exams/:id/submit
   const submitMatch = pathname.match(/^\/api\/nhantri\/exams\/([^/]+)\/submit$/);
   if (method === 'POST' && submitMatch) {
     const examId = decodeURIComponent(submitMatch[1]);
@@ -428,19 +412,32 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
     }
 
     const body = await readJson(ctx.request);
+    const studentId = sanitizeText(body.studentId || user?.linkedStudentId || user?.id || 'guest', 80) || 'guest';
+    if (exam.usageMode === 'test' && !isStaff) {
+      const accessState = evaluateTestAccessState(exam);
+      if (accessState === 'upcoming') return json({ error: 'Bài kiểm thử chưa đến giờ mở.' }, 403);
+      if (accessState === 'closed') return json({ error: 'Bài kiểm thử đã hết hạn nộp.' }, 403);
+      const usedRow = await env.DB.prepare(
+        'SELECT COUNT(*) AS cnt FROM nhantri_exam_attempts WHERE exam_id = ? AND student_id = ?',
+      )
+        .bind(exam.id, studentId)
+        .first<{ cnt: number }>();
+      if (Number(usedRow?.cnt || 0) >= exam.maxAttempts) {
+        return json({ error: `Em đã sử dụng hết ${exam.maxAttempts} lượt làm bài kiểm thử này.` }, 403);
+      }
+    }
+
     const answers =
       body.answers && typeof body.answers === 'object' ? (body.answers as Record<string, unknown>) : {};
-    const studentId = sanitizeText(body.studentId || user?.linkedStudentId || user?.id || 'guest', 80) || 'guest';
     const studentName = sanitizeText(body.studentName || user?.name || 'Học sinh Nhân Trí', 120);
     const className = sanitizeText(body.className || body.class_name || '', 60);
-    const mode = exam.usageMode;
-
+    const tabSwitchCount = sanitizePositiveInt(body.tab_switch_count ?? body.tabSwitchCount, 0, 0, 999);
     const grading = gradeNhanTriExamAttempt(exam, answers, exam.showAiSolution);
     const attemptId = `nt_att_${crypto.randomUUID().slice(0, 12)}`;
     const submittedAt = new Date().toISOString();
 
     await env.DB.prepare(
-      'INSERT INTO nhantri_exam_attempts (id, exam_id, student_id, student_name, class_name, mode, answers_json, auto_score, submitted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO nhantri_exam_attempts (id, exam_id, student_id, student_name, class_name, mode, answers_json, auto_score, tab_switch_count, weak_topics_json, gradebook_synced, submitted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)',
     )
       .bind(
         attemptId,
@@ -448,9 +445,11 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
         studentId,
         studentName,
         className || null,
-        mode,
+        exam.usageMode,
         JSON.stringify(answers),
         grading.autoScore,
+        tabSwitchCount,
+        JSON.stringify(grading.weakTopics),
         submittedAt,
       )
       .run();
@@ -459,13 +458,15 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
       ok: true,
       attemptId,
       examId: exam.id,
-      mode,
+      mode: exam.usageMode,
       showAiSolution: exam.showAiSolution,
       autoScore: grading.autoScore,
       correctCount: grading.correctCount,
       totalGradable: grading.totalGradable,
       earnedRaw: grading.earnedRaw,
       maxRaw: grading.maxRaw,
+      tabSwitchCount,
+      weakTopics: grading.weakTopics,
       breakdown: exam.showAiSolution ? grading.breakdown : [],
       submittedAt,
     });

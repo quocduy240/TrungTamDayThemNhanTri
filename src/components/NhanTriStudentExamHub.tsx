@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   BookOpen,
+  CalendarClock,
   ClipboardCheck,
   Clock,
   ExternalLink,
   Eye,
   EyeOff,
   Loader2,
+  Lock,
   Play,
   Search,
   Sparkles,
@@ -37,6 +39,18 @@ const SUBJECT_OPTIONS = [
   { id: 'sinh', label: 'Sinh học' },
   { id: 'khtn', label: 'KHTN' },
 ];
+
+function formatShortWindowDate(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
   studentId,
@@ -70,7 +84,7 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
         const res = await fetchStudentPracticeExams({ subject, grade, q: searchQuery });
         setPracticeExams(res.exams || []);
       } else {
-        const res = await fetchStudentTestExams(classInput);
+        const res = await fetchStudentTestExams(classInput, studentId);
         setTestExams(res.exams || []);
       }
     } catch (err) {
@@ -78,7 +92,7 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [activeTab, subject, grade, searchQuery, classInput]);
+  }, [activeTab, subject, grade, searchQuery, classInput, studentId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -236,6 +250,19 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {displayedList.map((exam) => {
             const hasCbt = isTrustedTksEmbedUrl(exam.embedRoomUrl);
+            const isTest = exam.usageMode === 'test';
+            const accessState = exam.accessState || 'open';
+            const maxAttempts = exam.maxAttempts || 1;
+            const attemptsUsed = exam.attemptsUsed || 0;
+            const canStart = isTest ? exam.canStart !== false : true;
+            const blockReason = !canStart
+              ? accessState === 'upcoming'
+                ? 'Chưa đến giờ mở đề'
+                : accessState === 'closed'
+                  ? 'Đã hết hạn làm bài'
+                  : `Đã dùng hết ${attemptsUsed}/${maxAttempts} lượt`
+              : '';
+
             return (
               <article
                 key={exam.id}
@@ -243,13 +270,32 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
               >
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold">
-                    <span
-                      className={`px-2 py-0.5 rounded-md ${
-                        exam.usageMode === 'test' ? 'bg-rose-100 text-rose-900' : 'bg-emerald-100 text-emerald-900'
-                      }`}
-                    >
-                      {formatTksSubjectLabel(exam.subject)} · Khối {exam.grade}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`px-2 py-0.5 rounded-md ${
+                          isTest ? 'bg-rose-100 text-rose-900' : 'bg-emerald-100 text-emerald-900'
+                        }`}
+                      >
+                        {formatTksSubjectLabel(exam.subject)} · Khối {exam.grade}
+                      </span>
+                      {isTest && (
+                        <span
+                          className={`px-2 py-0.5 rounded-md ${
+                            accessState === 'open'
+                              ? 'bg-emerald-100 text-emerald-900'
+                              : accessState === 'upcoming'
+                                ? 'bg-amber-100 text-amber-900'
+                                : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {accessState === 'open'
+                            ? 'Đang mở'
+                            : accessState === 'upcoming'
+                              ? 'Sắp mở'
+                              : 'Đã đóng'}
+                        </span>
+                      )}
+                    </div>
                     <span className="font-mono-num text-slate-500 inline-flex items-center gap-1">
                       <Clock className="w-3.5 h-3.5" />
                       {exam.durationMinutes} phút · {exam.totalQuestions} câu
@@ -266,11 +312,27 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
                     </p>
                   )}
 
+                  {isTest && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
+                      {(exam.openAt || exam.closeAt) && (
+                        <span className="inline-flex items-center gap-1 text-indigo-800 font-semibold">
+                          <CalendarClock className="w-3.5 h-3.5" />
+                          {exam.openAt ? `Mở ${formatShortWindowDate(exam.openAt)}` : 'Mở ngay'}
+                          {' → '}
+                          {exam.closeAt ? `Đóng ${formatShortWindowDate(exam.closeAt)}` : 'Không hạn'}
+                        </span>
+                      )}
+                      <span className="font-mono-num font-bold text-slate-700">
+                        Lượt làm: {attemptsUsed}/{maxAttempts}
+                      </span>
+                    </div>
+                  )}
+
                   <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
                     {exam.showAiSolution ? (
                       <>
                         <Eye className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Có lời giải AI chi tiết ngay sau khi nộp bài</span>
+                        <span>Có lời giải chi tiết ngay sau khi nộp bài</span>
                       </>
                     ) : (
                       <>
@@ -284,17 +346,26 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
                 <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100">
                   <button
                     type="button"
-                    onClick={() => setRunningExam(exam)}
-                    className={`flex-1 min-h-[42px] px-4 rounded-xl text-xs font-extrabold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                      exam.usageMode === 'test'
-                        ? 'bg-rose-700 hover:bg-rose-800'
-                        : 'bg-blue-900 hover:bg-blue-800'
+                    disabled={!canStart}
+                    onClick={() => canStart && setRunningExam(exam)}
+                    className={`flex-1 min-h-[42px] px-4 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 ${
+                      !canStart
+                        ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                        : isTest
+                          ? 'bg-rose-700 hover:bg-rose-800 text-white cursor-pointer'
+                          : 'bg-blue-900 hover:bg-blue-800 text-white cursor-pointer'
                     }`}
                   >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>{exam.usageMode === 'test' ? 'Bắt đầu Kiểm thử' : 'Làm bài Thực hành'}</span>
+                    {canStart ? <Play className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                    <span>
+                      {!canStart
+                        ? blockReason
+                        : isTest
+                          ? 'Bắt đầu Kiểm thử'
+                          : 'Làm bài Thực hành'}
+                    </span>
                   </button>
-                  {hasCbt && (
+                  {hasCbt && canStart && (
                     <button
                       type="button"
                       onClick={() => openCbtHybrid(exam)}
@@ -316,7 +387,12 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
         studentId={studentId}
         studentName={studentName}
         className={classInput || studentClass}
-        onClose={() => setRunningExam(null)}
+        onClose={() => {
+          setRunningExam(null);
+          if (activeTab === 'test') {
+            void loadCurrentTab();
+          }
+        }}
         onOpenHybridCbt={openCbtHybrid}
       />
 

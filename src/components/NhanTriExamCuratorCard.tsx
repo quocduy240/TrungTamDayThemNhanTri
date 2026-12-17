@@ -1,14 +1,18 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
+  CalendarClock,
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  DatabaseZap,
   Eye,
   EyeOff,
   Loader2,
   Plus,
   Save,
+  ShieldAlert,
   Users,
 } from 'lucide-react';
 import type {
@@ -27,6 +31,38 @@ export interface CuratorDraftState {
   assignedClasses: string[];
   showAiSolution: boolean;
   durationMinutes: number;
+  openAt: string;
+  closeAt: string;
+  maxAttempts: number;
+  tabSwitchLimit: number;
+}
+
+function isoToDatetimeLocal(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function datetimeLocalToIso(localVal: string): string {
+  const clean = localVal.trim();
+  if (!clean) return '';
+  const d = new Date(clean);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toISOString();
+}
+
+function formatViDateTime(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 interface NhanTriExamCuratorCardProps {
@@ -35,6 +71,7 @@ interface NhanTriExamCuratorCardProps {
   isEditing: boolean;
   draft: CuratorDraftState | null;
   isBusy: boolean;
+  isSyncingGradebook: boolean;
   attemptsOpen: boolean;
   attemptsLoading: boolean;
   attemptsList: NhanTriExamAttemptRecord[];
@@ -50,6 +87,7 @@ interface NhanTriExamCuratorCardProps {
     },
     label: string,
   ) => void;
+  onSyncToGradebook: () => void;
   onToggleAttempts: () => void;
 }
 
@@ -59,6 +97,7 @@ export const NhanTriExamCuratorCard: React.FC<NhanTriExamCuratorCardProps> = ({
   isEditing,
   draft,
   isBusy,
+  isSyncingGradebook,
   attemptsOpen,
   attemptsLoading,
   attemptsList,
@@ -67,9 +106,13 @@ export const NhanTriExamCuratorCard: React.FC<NhanTriExamCuratorCardProps> = ({
   onSaveDraft,
   onCancelEdit,
   onQuickPatch,
+  onSyncToGradebook,
   onToggleAttempts,
 }) => {
   const [customClassInput, setCustomClassInput] = useState('');
+  const unsyncedCount = exam.unsyncedAttemptsCount || 0;
+  const maxAttempts = exam.maxAttempts || 1;
+  const tabLimit = exam.tabSwitchLimit ?? 3;
 
   function toggleClassInDraft(cls: string) {
     if (!draft) return;
@@ -126,14 +169,14 @@ export const NhanTriExamCuratorCard: React.FC<NhanTriExamCuratorCardProps> = ({
               <strong>Dặn dò GV:</strong> {exam.teacherNote}
             </p>
           )}
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600 pt-0.5">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-600 pt-0.5">
             <span className="inline-flex items-center gap-1">
               {exam.showAiSolution ? (
                 <Eye className="w-3.5 h-3.5 text-emerald-600" />
               ) : (
                 <EyeOff className="w-3.5 h-3.5 text-rose-600" />
               )}
-              {exam.showAiSolution ? 'Hiện lời giải AI sau khi nộp' : 'Ẩn đáp án & lời giải'}
+              {exam.showAiSolution ? 'Hiện lời giải sau nộp' : 'Ẩn đáp án & lời giải'}
             </span>
             <span>·</span>
             <span className="inline-flex items-center gap-1">
@@ -143,6 +186,34 @@ export const NhanTriExamCuratorCard: React.FC<NhanTriExamCuratorCardProps> = ({
                 {exam.assignedClasses.length > 0 ? exam.assignedClasses.join(', ') : 'Chưa gắn lớp'}
               </strong>
             </span>
+            {(exam.openAt || exam.closeAt) && (
+              <>
+                <span>·</span>
+                <span className="inline-flex items-center gap-1 text-indigo-800 font-semibold">
+                  <CalendarClock className="w-3.5 h-3.5" />
+                  {exam.openAt ? `Mở ${formatViDateTime(exam.openAt)}` : 'Mở ngay'}
+                  {' → '}
+                  {exam.closeAt ? `Đóng ${formatViDateTime(exam.closeAt)}` : 'Không hạn'}
+                </span>
+              </>
+            )}
+            {exam.usageMode === 'test' && (
+              <>
+                <span>·</span>
+                <span className="inline-flex items-center gap-1 text-slate-700">
+                  <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+                  Tối đa {maxAttempts} lượt · Cảnh báo tab ≥ {tabLimit}
+                </span>
+              </>
+            )}
+            {exam.syncedToGradebookAt && (
+              <>
+                <span>·</span>
+                <span className="text-emerald-700 font-semibold">
+                  Đã chốt Học bạ lúc {formatViDateTime(exam.syncedToGradebookAt)}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -169,7 +240,7 @@ export const NhanTriExamCuratorCard: React.FC<NhanTriExamCuratorCardProps> = ({
             onClick={() =>
               onQuickPatch(
                 { showAiSolution: !exam.showAiSolution },
-                exam.showAiSolution ? 'Đã ẩn lời giải AI' : 'Đã bật lời giải AI',
+                exam.showAiSolution ? 'Đã ẩn lời giải' : 'Đã bật lời giải',
               )
             }
             className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
@@ -200,6 +271,28 @@ export const NhanTriExamCuratorCard: React.FC<NhanTriExamCuratorCardProps> = ({
             className="min-h-[38px] px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-xs font-bold text-blue-950 cursor-pointer"
           >
             {isEditing ? 'Đóng sửa' : 'Cá nhân hóa'}
+          </button>
+          <button
+            type="button"
+            disabled={isSyncingGradebook}
+            onClick={onSyncToGradebook}
+            className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+              unsyncedCount > 0
+                ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                : 'border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900'
+            }`}
+          >
+            {isSyncingGradebook ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <DatabaseZap className="w-3.5 h-3.5" />
+            )}
+            <span>Chốt điểm Học bạ &amp; Radar</span>
+            {unsyncedCount > 0 && (
+              <span className="px-1.5 py-0.2 rounded-md bg-white/20 font-mono-num text-[10px]">
+                {unsyncedCount}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -240,6 +333,60 @@ export const NhanTriExamCuratorCard: React.FC<NhanTriExamCuratorCardProps> = ({
                   onChangeDraft({ ...draft, durationMinutes: Math.max(5, Number(e.target.value) || 45) })
                 }
                 className="w-full min-h-[40px] px-3 text-xs font-mono-num bg-white border border-slate-300 rounded-xl"
+              />
+            </div>
+          </div>
+
+          {/* Phase 13 Operational Guardrails: Open/Close Schedule, Max Attempts, Tab Switch Limit */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-white border border-slate-200 rounded-xl p-3">
+            <div className="space-y-1">
+              <label className="text-[11px] font-bold text-slate-700">Giờ mở đề (open_at)</label>
+              <input
+                type="datetime-local"
+                value={isoToDatetimeLocal(draft.openAt)}
+                onChange={(e) => onChangeDraft({ ...draft, openAt: datetimeLocalToIso(e.target.value) })}
+                className="w-full min-h-[40px] px-2.5 text-xs bg-slate-50 border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-bold text-slate-700">Giờ đóng đề (close_at)</label>
+              <input
+                type="datetime-local"
+                value={isoToDatetimeLocal(draft.closeAt)}
+                onChange={(e) => onChangeDraft({ ...draft, closeAt: datetimeLocalToIso(e.target.value) })}
+                className="w-full min-h-[40px] px-2.5 text-xs bg-slate-50 border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-bold text-slate-700">Số lượt làm tối đa</label>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={draft.maxAttempts}
+                onChange={(e) =>
+                  onChangeDraft({
+                    ...draft,
+                    maxAttempts: Math.max(1, Math.min(20, Number(e.target.value) || 1)),
+                  })
+                }
+                className="w-full min-h-[40px] px-3 text-xs font-mono-num bg-slate-50 border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-bold text-slate-700">Ngưỡng cảnh báo chuyển tab</label>
+              <input
+                type="number"
+                min={0}
+                max={50}
+                value={draft.tabSwitchLimit}
+                onChange={(e) =>
+                  onChangeDraft({
+                    ...draft,
+                    tabSwitchLimit: Math.max(0, Math.min(50, Number(e.target.value) || 0)),
+                  })
+                }
+                className="w-full min-h-[40px] px-3 text-xs font-mono-num bg-slate-50 border border-slate-300 rounded-lg"
               />
             </div>
           </div>
@@ -312,7 +459,7 @@ export const NhanTriExamCuratorCard: React.FC<NhanTriExamCuratorCardProps> = ({
                 onChange={(e) => onChangeDraft({ ...draft, showAiSolution: e.target.checked })}
                 className="w-4 h-4 accent-blue-900"
               />
-              <span>Cho phép hiện Lời giải AI sau khi học sinh nộp bài</span>
+              <span>Cho phép hiện Lời giải chi tiết sau khi học sinh nộp bài</span>
             </label>
             <div className="flex items-center gap-2">
               <button
@@ -353,25 +500,78 @@ export const NhanTriExamCuratorCard: React.FC<NhanTriExamCuratorCardProps> = ({
                   <tr className="border-b border-slate-200 text-slate-500">
                     <th className="py-1.5 pr-3">Học sinh</th>
                     <th className="py-1.5 pr-3">Lớp</th>
-                    <th className="py-1.5 pr-3">Chế độ</th>
                     <th className="py-1.5 pr-3">Điểm (/10)</th>
-                    <th className="py-1.5">Thời gian nộp</th>
+                    <th className="py-1.5 pr-3">Rời tab</th>
+                    <th className="py-1.5 pr-3">Lỗ hổng kiến thức</th>
+                    <th className="py-1.5 pr-3">Học bạ</th>
+                    <th className="py-1.5">Nộp lúc</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {attemptsList.map((att) => (
-                    <tr key={att.id} className="border-b border-slate-100">
-                      <td className="py-1.5 pr-3 font-semibold text-slate-900">{att.studentName}</td>
-                      <td className="py-1.5 pr-3 text-slate-600">{att.className || '—'}</td>
-                      <td className="py-1.5 pr-3 uppercase font-bold text-[10px] text-slate-600">{att.mode}</td>
-                      <td className="py-1.5 pr-3 font-mono-num font-extrabold text-blue-900">
-                        {att.autoScore.toFixed(2)}
-                      </td>
-                      <td className="py-1.5 text-slate-500 font-mono-num">
-                        {new Date(att.submittedAt).toLocaleString('vi-VN')}
-                      </td>
-                    </tr>
-                  ))}
+                  {attemptsList.map((att) => {
+                    const overTab = tabLimit > 0 && att.tabSwitchCount >= tabLimit;
+                    return (
+                      <tr key={att.id} className="border-b border-slate-100 align-top">
+                        <td className="py-2 pr-3 font-semibold text-slate-900">{att.studentName}</td>
+                        <td className="py-2 pr-3 text-slate-600">{att.className || '—'}</td>
+                        <td
+                          className={`py-2 pr-3 font-mono-num font-extrabold ${
+                            att.autoScore < 5
+                              ? 'text-rose-700'
+                              : att.autoScore >= 8.5
+                                ? 'text-emerald-700'
+                                : 'text-blue-900'
+                          }`}
+                        >
+                          {att.autoScore.toFixed(2)}
+                        </td>
+                        <td className="py-2 pr-3 font-mono-num">
+                          {att.tabSwitchCount > 0 ? (
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-bold ${
+                                overTab ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {overTab && <AlertTriangle className="w-3 h-3" />}
+                              {att.tabSwitchCount} lần
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">0</span>
+                          )}
+                        </td>
+                        <td className="py-2 pr-3">
+                          {att.weakTopics && att.weakTopics.length > 0 ? (
+                            <div className="flex flex-wrap gap-1">
+                              {att.weakTopics.map((wt) => (
+                                <span
+                                  key={wt.topic}
+                                  className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold"
+                                >
+                                  {wt.topic} ({wt.wrongCount})
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-emerald-700 text-[11px] font-semibold">Vững</span>
+                          )}
+                        </td>
+                        <td className="py-2 pr-3">
+                          {att.gradebookSynced ? (
+                            <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                              Đã chốt
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-bold text-[10px]">
+                              Chờ chốt
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2 text-slate-500 font-mono-num whitespace-nowrap">
+                          {new Date(att.submittedAt).toLocaleString('vi-VN')}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

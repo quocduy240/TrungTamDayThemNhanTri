@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock,
   ExternalLink,
@@ -37,6 +38,7 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
 }) => {
   const [answers, setAnswers] = useState<Record<string, unknown>>({});
   const [secondsLeft, setSecondsLeft] = useState(0);
+  const [tabSwitchCount, setTabSwitchCount] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [result, setResult] = useState<NhanTriSubmitExamResponse | null>(null);
@@ -46,6 +48,7 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
     if (!exam) return;
     setAnswers({});
     setSecondsLeft(Math.max(5, exam.durationMinutes) * 60);
+    setTabSwitchCount(0);
     setSubmitting(false);
     setErrorMsg('');
     setResult(null);
@@ -60,6 +63,17 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
     }, 1000);
     return () => window.clearInterval(id);
   }, [exam, result, secondsLeft]);
+
+  useEffect(() => {
+    if (!exam || exam.usageMode !== 'test' || result) return;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        setTabSwitchCount((prev) => prev + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [exam, result]);
 
   const breakdownMap = useMemo(() => {
     const map = new Map<string, NhanTriGradeBreakdownItem>();
@@ -79,6 +93,7 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
         studentId,
         studentName,
         className,
+        tabSwitchCount,
       });
       setResult(res);
     } catch (err) {
@@ -168,6 +183,27 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
             </div>
           )}
 
+          {exam.usageMode === 'test' && tabSwitchCount > 0 && !result && (
+            <div
+              className={`rounded-xl p-3.5 text-xs font-semibold border flex items-start gap-2.5 ${
+                exam.tabSwitchLimit && exam.tabSwitchLimit > 0 && tabSwitchCount >= exam.tabSwitchLimit
+                  ? 'bg-rose-50 border-rose-300 text-rose-900'
+                  : 'bg-amber-50 border-amber-300 text-amber-950'
+              }`}
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-extrabold">
+                  Hệ thống ghi nhận bạn vừa rời màn hình làm bài ({tabSwitchCount}
+                  {exam.tabSwitchLimit && exam.tabSwitchLimit > 0 ? `/${exam.tabSwitchLimit}` : ''} lần).
+                </p>
+                <p className="mt-0.5 font-normal">
+                  Số lần chuyển tab sẽ được lưu kèm bài nộp để giáo viên đối chiếu tính trung thực khi chấm điểm.
+                </p>
+              </div>
+            </div>
+          )}
+
           {errorMsg && (
             <div className="bg-rose-50 border border-rose-200 rounded-xl p-3.5 text-xs font-semibold text-rose-900">
               {errorMsg}
@@ -175,7 +211,7 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
           )}
 
           {result && (
-            <div className="bg-blue-950 text-white rounded-2xl p-5 space-y-2">
+            <div className="bg-blue-950 text-white rounded-2xl p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <p className="text-xs text-blue-200 font-semibold">
@@ -185,16 +221,34 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
                     {result.autoScore.toFixed(2)} / 10 điểm
                   </p>
                   <p className="text-xs text-blue-100 mt-0.5">
-                    Đúng trọn vẹn {result.correctCount}/{result.totalGradable} câu (Điểm thô: {result.earnedRaw}/{result.maxRaw}).
+                    Đúng trọn vẹn {result.correctCount}/{result.totalGradable} câu (Điểm thô: {result.earnedRaw}/{result.maxRaw})
+                    {result.tabSwitchCount > 0 ? ` · Số lần rời tab: ${result.tabSwitchCount}` : ''}.
                   </p>
                 </div>
                 {!result.showAiSolution && (
                   <div className="bg-white/10 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs text-amber-200 max-w-xs flex items-start gap-2">
                     <EyeOff className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>Đáp án và lời giải AI đang được giáo viên tạm ẩn cho bài kiểm thử này.</span>
+                    <span>Đáp án và lời giải đang được giáo viên tạm ẩn cho bài kiểm thử này.</span>
                   </div>
                 )}
               </div>
+              {result.weakTopics && result.weakTopics.length > 0 && (
+                <div className="pt-2 border-t border-white/15 space-y-1.5">
+                  <p className="text-[11px] font-bold text-amber-200 uppercase tracking-wider">
+                    Chuyên đề cần ôn bổ sung ngay:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {result.weakTopics.map((wt) => (
+                      <span
+                        key={wt.topic}
+                        className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/15 text-xs font-semibold text-white"
+                      >
+                        {wt.topic} ({wt.wrongCount} câu sai)
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

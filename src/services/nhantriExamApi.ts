@@ -2,6 +2,29 @@ import { apiRequest } from '../lib/api';
 
 export type NhanTriExamUsageMode = 'practice' | 'test';
 export type NhanTriExamVisibility = 'draft' | 'published' | 'archived';
+export type NhanTriTestAccessState = 'upcoming' | 'open' | 'closed';
+
+export interface NhanTriWeakTopic {
+  topic: string;
+  wrongCount: number;
+}
+
+export interface BrightCandidateSummary {
+  studentId: string;
+  studentName: string;
+  className: string;
+  autoScore: number;
+  attemptId: string;
+  suggestedTag: 'BRIGHT:SELF_STUDY' | 'BRIGHT:CREATIVE_METHOD';
+}
+
+export interface NhanTriSyncGradebookResponse {
+  ok: boolean;
+  syncedCount: number;
+  interventionCount: number;
+  brightCandidates: BrightCandidateSummary[];
+  syncedAt: string;
+}
 
 export interface NhanTriQuestionOption {
   key: string;
@@ -14,6 +37,8 @@ export interface NhanTriExamQuestion {
   index: number;
   type: string;
   stem: string;
+  topic?: string;
+  chapter?: string;
   options: NhanTriQuestionOption[];
   correctAnswer?: string;
   explanation?: string;
@@ -44,6 +69,15 @@ export interface NhanTriCuratedExam {
   assignedClasses: string[];
   teacherNote: string;
   showAiSolution: boolean;
+  openAt?: string;
+  closeAt?: string;
+  maxAttempts?: number;
+  tabSwitchLimit?: number;
+  syncedToGradebookAt?: string;
+  unsyncedAttemptsCount?: number;
+  accessState?: NhanTriTestAccessState;
+  attemptsUsed?: number;
+  canStart?: boolean;
   sections: NhanTriExamSections;
   embedRoomUrl: string;
   syncedAt: string;
@@ -59,6 +93,10 @@ export interface NhanTriExamAttemptRecord {
   mode: NhanTriExamUsageMode;
   answers: Record<string, unknown>;
   autoScore: number;
+  tabSwitchCount: number;
+  weakTopics: NhanTriWeakTopic[];
+  gradebookSynced: boolean;
+  gradebookSyncedAt: string;
   submittedAt: string;
 }
 
@@ -84,6 +122,8 @@ export interface NhanTriSubmitExamResponse {
   totalGradable: number;
   earnedRaw: number;
   maxRaw: number;
+  tabSwitchCount: number;
+  weakTopics: NhanTriWeakTopic[];
   breakdown: NhanTriGradeBreakdownItem[];
   submittedAt: string;
 }
@@ -115,6 +155,10 @@ export async function updateCuratedExam(
     teacherNote?: string;
     showAiSolution?: boolean;
     durationMinutes?: number;
+    openAt?: string;
+    closeAt?: string;
+    maxAttempts?: number;
+    tabSwitchLimit?: number;
   },
 ): Promise<{ ok: boolean; exam: NhanTriCuratedExam }> {
   return apiRequest<{ ok: boolean; exam: NhanTriCuratedExam }>(
@@ -129,6 +173,10 @@ export async function updateCuratedExam(
         teacher_note: patch.teacherNote,
         show_ai_solution: patch.showAiSolution !== undefined ? (patch.showAiSolution ? 1 : 0) : undefined,
         duration_minutes: patch.durationMinutes,
+        open_at: patch.openAt,
+        close_at: patch.closeAt,
+        max_attempts: patch.maxAttempts,
+        tab_switch_limit: patch.tabSwitchLimit,
       }),
     },
   );
@@ -155,6 +203,16 @@ export async function fetchExamAttemptsForTeacher(
   );
 }
 
+export async function syncExamToGradebook(examId: string): Promise<NhanTriSyncGradebookResponse> {
+  return apiRequest<NhanTriSyncGradebookResponse>(
+    `/api/nhantri/exams/${encodeURIComponent(examId)}/sync-to-gradebook`,
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
+    },
+  );
+}
+
 export async function fetchStudentPracticeExams(params: {
   grade?: number | '';
   subject?: string;
@@ -165,20 +223,18 @@ export async function fetchStudentPracticeExams(params: {
   if (params.subject && params.subject !== 'all') qs.set('subject', params.subject);
   if (params.q?.trim()) qs.set('q', params.q.trim());
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
-  return apiRequest<{ total: number; exams: NhanTriCuratedExam[] }>(
-    `/api/nhantri/student/practice-exams${suffix}`,
-  );
+  return apiRequest<{ total: number; exams: NhanTriCuratedExam[] }>(`/api/nhantri/student/practice-exams${suffix}`);
 }
 
 export async function fetchStudentTestExams(
   className: string,
+  studentId?: string,
 ): Promise<{ total: number; exams: NhanTriCuratedExam[] }> {
   const qs = new URLSearchParams();
   if (className.trim()) qs.set('class_name', className.trim());
+  if (studentId?.trim()) qs.set('student_id', studentId.trim());
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
-  return apiRequest<{ total: number; exams: NhanTriCuratedExam[] }>(
-    `/api/nhantri/student/test-exams${suffix}`,
-  );
+  return apiRequest<{ total: number; exams: NhanTriCuratedExam[] }>(`/api/nhantri/student/test-exams${suffix}`);
 }
 
 export async function submitNhanTriExam(
@@ -188,13 +244,17 @@ export async function submitNhanTriExam(
     studentId?: string;
     studentName?: string;
     className?: string;
+    tabSwitchCount?: number;
   },
 ): Promise<NhanTriSubmitExamResponse> {
   return apiRequest<NhanTriSubmitExamResponse>(
     `/api/nhantri/exams/${encodeURIComponent(examId)}/submit`,
     {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        ...payload,
+        tab_switch_count: payload.tabSwitchCount ?? 0,
+      }),
     },
   );
 }
