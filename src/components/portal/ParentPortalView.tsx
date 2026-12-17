@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Sparkles,
   Sun,
+  Tag,
 } from 'lucide-react';
 import type {
   AuthPolicy,
@@ -58,6 +59,9 @@ const LiveSyncTimetableHub = lazy(() =>
 );
 const StudentSmartScorePortal = lazy(() =>
   import('../StudentSmartScorePortal').then((m) => ({ default: m.StudentSmartScorePortal })),
+);
+const PortalNotebookLabelModal = lazy(() =>
+  import('./PortalNotebookLabelModal').then((m) => ({ default: m.PortalNotebookLabelModal })),
 );
 const UnifiedStudentScheduleHub = lazy(() =>
   import('../UnifiedStudentScheduleHub').then((m) => ({ default: m.UnifiedStudentScheduleHub })),
@@ -140,6 +144,7 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
   const [digestBusy, setDigestBusy] = useState(false);
   const [digestStatusMsg, setDigestStatusMsg] = useState('');
   const [digestUrl, setDigestUrl] = useState('');
+  const [showLabelModal, setShowLabelModal] = useState(false);
 
   const parentStudents = useMemo(() => {
     const list = workspace?.students || [];
@@ -486,6 +491,14 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
                       >
                         <Copy className="w-3.5 h-3.5" />
                         <span>{zaloCopied ? 'Đã chép Zalo' : 'Chép Zalo'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowLabelModal(true)}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 text-xs font-bold text-amber-950 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-xl cursor-pointer whitespace-nowrap"
+                      >
+                        <Tag className="w-3.5 h-3.5" />
+                        <span>In nhãn tập A4</span>
                       </button>
                       <button
                         type="button"
@@ -939,6 +952,17 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
       )}
 
       {fanpageFeedSection}
+
+      {showLabelModal && isAuthenticatedParent && parentStudents.length > 0 && (
+        <Suspense fallback={null}>
+          <PortalNotebookLabelModal
+            open={showLabelModal}
+            students={parentStudents}
+            initialStudentId={focusedStudent?.id}
+            onClose={() => setShowLabelModal(false)}
+          />
+        </Suspense>
+      )}
     </main>
   );
 };

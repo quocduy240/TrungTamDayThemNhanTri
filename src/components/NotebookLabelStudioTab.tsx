@@ -7,6 +7,7 @@ import {
   buildDefaultNotebookLabelSettings,
   type LabelBatchMode,
   type LabelCutMode,
+  type LabelFontStyle,
   type LabelGridPreset,
   type LabelTemplateId,
   type NotebookFieldLabel,
@@ -15,6 +16,7 @@ import {
   type NotebookLabelSettings,
 } from '../../worker/lib/notebookLabelCore';
 import {
+  buildCalibrationTestPageHtml,
   buildNotebookLabelBatch,
   buildNotebookLabelDocumentHtml,
   LABEL_GRID_SPECS,
@@ -76,6 +78,9 @@ export const NotebookLabelStudioTab: React.FC<NotebookLabelStudioTabProps> = ({
   const [templateId, setTemplateId] = useState<LabelTemplateId>('CLASSIC_DOTS');
   const [gridPreset, setGridPreset] = useState<LabelGridPreset>('GRID_2X7');
   const [cutMode, setCutMode] = useState<LabelCutMode>('DASHED_BOX');
+  const [fontStyle, setFontStyle] = useState<LabelFontStyle>(settings.defaultFontStyle);
+  const [offsetXMm, setOffsetXMm] = useState<number>(settings.offsetXMm);
+  const [offsetYMm, setOffsetYMm] = useState<number>(settings.offsetYMm);
   const [schoolYear, setSchoolYear] = useState<string>(settings.schoolYear);
   const [customBrandLine, setCustomBrandLine] = useState<string>(settings.customBrandLine);
   const [toggles, setToggles] = useState<LabelFieldToggles>({
@@ -85,6 +90,7 @@ export const NotebookLabelStudioTab: React.FC<NotebookLabelStudioTabProps> = ({
     showSchoolYear: true,
     showCenterBrand: false,
     showStudentCode: false,
+    showQrBadge: settings.showQrBadge,
     autoFillLastPage: true,
     pageBreakPerStudent: false,
   });
@@ -102,6 +108,7 @@ export const NotebookLabelStudioTab: React.FC<NotebookLabelStudioTabProps> = ({
   const [pageIndex, setPageIndex] = useState(0);
   const [showPresetModal, setShowPresetModal] = useState(false);
   const [showPrintModal, setShowPrintModal] = useState(false);
+  const [showCalibrationModal, setShowCalibrationModal] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -130,12 +137,16 @@ export const NotebookLabelStudioTab: React.FC<NotebookLabelStudioTabProps> = ({
           setTemplateId(res.settings.defaultTemplateId);
           setGridPreset(res.settings.defaultGridPreset);
           setCutMode(res.settings.defaultCutMode);
+          setFontStyle(res.settings.defaultFontStyle || 'STANDARD_SANS');
+          setOffsetXMm(res.settings.offsetXMm ?? 0);
+          setOffsetYMm(res.settings.offsetYMm ?? 0);
           setSchoolYear(res.settings.schoolYear);
           setCustomBrandLine(res.settings.customBrandLine);
           setToggles((prev) => ({
             ...prev,
             showCenterBrand: res.settings.showCenterBrand,
             showStudentCode: res.settings.showStudentCode,
+            showQrBadge: Boolean(res.settings.showQrBadge),
             autoFillLastPage: res.settings.autoFillLastPage,
           }));
         }
@@ -214,6 +225,9 @@ export const NotebookLabelStudioTab: React.FC<NotebookLabelStudioTabProps> = ({
       templateId,
       gridPreset,
       cutMode,
+      fontStyle,
+      offsetXMm,
+      offsetYMm,
       schoolYear,
       customBrandLine,
       toggles,
@@ -231,6 +245,9 @@ export const NotebookLabelStudioTab: React.FC<NotebookLabelStudioTabProps> = ({
       templateId,
       gridPreset,
       cutMode,
+      fontStyle,
+      offsetXMm,
+      offsetYMm,
       schoolYear,
       customBrandLine,
       toggles,
@@ -251,6 +268,10 @@ export const NotebookLabelStudioTab: React.FC<NotebookLabelStudioTabProps> = ({
   const singlePageHtml = useMemo(
     () => buildNotebookLabelDocumentHtml(batchResult.pages, buildInput, pageIndex),
     [batchResult.pages, buildInput, pageIndex],
+  );
+  const calibrationHtml = useMemo(
+    () => (showCalibrationModal ? buildCalibrationTestPageHtml(gridPreset, offsetXMm, offsetYMm) : ''),
+    [showCalibrationModal, gridPreset, offsetXMm, offsetYMm],
   );
 
   function toggleStudentPick(id: string) {
@@ -313,8 +334,12 @@ export const NotebookLabelStudioTab: React.FC<NotebookLabelStudioTabProps> = ({
             defaultTemplateId: templateId,
             defaultGridPreset: gridPreset,
             defaultCutMode: cutMode,
+            defaultFontStyle: fontStyle,
             showCenterBrand: toggles.showCenterBrand,
             showStudentCode: toggles.showStudentCode,
+            showQrBadge: toggles.showQrBadge,
+            offsetXMm,
+            offsetYMm,
             autoFillLastPage: toggles.autoFillLastPage,
             customBrandLine,
           }),
@@ -507,6 +532,9 @@ export const NotebookLabelStudioTab: React.FC<NotebookLabelStudioTabProps> = ({
             templateId={templateId}
             gridPreset={gridPreset}
             cutMode={cutMode}
+            fontStyle={fontStyle}
+            offsetXMm={offsetXMm}
+            offsetYMm={offsetYMm}
             schoolYear={schoolYear}
             customBrandLine={customBrandLine}
             toggles={toggles}
@@ -515,9 +543,13 @@ export const NotebookLabelStudioTab: React.FC<NotebookLabelStudioTabProps> = ({
             onChangeTemplateId={setTemplateId}
             onChangeGridPreset={setGridPreset}
             onChangeCutMode={setCutMode}
+            onChangeFontStyle={setFontStyle}
+            onChangeOffsetX={setOffsetXMm}
+            onChangeOffsetY={setOffsetYMm}
             onChangeSchoolYear={setSchoolYear}
             onChangeCustomBrandLine={setCustomBrandLine}
             onToggleField={(k, v) => setToggles((prev) => ({ ...prev, [k]: v }))}
+            onPrintCalibrationPage={() => setShowCalibrationModal(true)}
             onSaveDefaultSettings={() => void handleSaveDefaultSettings()}
           />
         </div>
@@ -552,6 +584,16 @@ export const NotebookLabelStudioTab: React.FC<NotebookLabelStudioTabProps> = ({
         htmlContent={batchResult.fullHtml}
         hideBrandBanner={true}
         onClose={() => setShowPrintModal(false)}
+      />
+
+      <BrandedPrintModal
+        open={showCalibrationModal}
+        title={`Tờ In Thử Căn Lề Decal (${LABEL_GRID_SPECS[gridPreset].shortLabel})`}
+        subtitle={`Bù lề X: ${offsetXMm >= 0 ? '+' : ''}${offsetXMm}mm · Y: ${offsetYMm >= 0 ? '+' : ''}${offsetYMm}mm · In Scale 100%`}
+        fileName={`CanLeDecalA4_${gridPreset}`}
+        htmlContent={calibrationHtml}
+        hideBrandBanner={true}
+        onClose={() => setShowCalibrationModal(false)}
       />
     </div>
   );

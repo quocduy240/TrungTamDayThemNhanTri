@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Sparkles,
   Sun,
+  Tag,
 } from 'lucide-react';
 import type {
   AuthPolicy,
@@ -52,6 +53,10 @@ import {
   ClassroomDynamicTimetableSection,
   ClassroomExamLibrarySection,
 } from './ClassroomTimetableAndExamPanels';
+
+const PortalNotebookLabelModal = lazy(() =>
+  import('./PortalNotebookLabelModal').then((m) => ({ default: m.PortalNotebookLabelModal })),
+);
 
 const QuickClassBanner = lazy(() =>
   import('../QuickClassHub').then((m) => ({ default: m.QuickClassBanner })),
@@ -200,6 +205,7 @@ export const ClassroomPortalView: React.FC<ClassroomPortalViewProps> = ({
     null,
   );
   const [activeAssignmentId, setActiveAssignmentId] = useState<string | null>(null);
+  const [showLabelModal, setShowLabelModal] = useState(false);
 
   useEffect(() => {
     setClassroomTab(isTeacherRole(currentUser?.role) ? 'POCKET' : 'TODAY');
@@ -354,6 +360,16 @@ export const ClassroomPortalView: React.FC<ClassroomPortalViewProps> = ({
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {!isTeacher && activeStudent && (
+                  <button
+                    type="button"
+                    onClick={() => setShowLabelModal(true)}
+                    className="min-h-[44px] px-3 inline-flex items-center gap-1.5 font-bold text-amber-950 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl cursor-pointer whitespace-nowrap"
+                  >
+                    <Tag className="w-3.5 h-3.5" />
+                    <span>In nhãn tập A4</span>
+                  </button>
+                )}
                 {onOpenNotificationPrefs && (
                   <button
                     type="button"
@@ -877,6 +893,16 @@ export const ClassroomPortalView: React.FC<ClassroomPortalViewProps> = ({
 
           {fanpageFeedSection}
         </>
+      )}
+      {showLabelModal && !isTeacher && activeStudent && (
+        <Suspense fallback={null}>
+          <PortalNotebookLabelModal
+            open={showLabelModal}
+            students={[activeStudent]}
+            initialStudentId={activeStudent.id}
+            onClose={() => setShowLabelModal(false)}
+          />
+        </Suspense>
       )}
     </main>
   );

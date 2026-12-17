@@ -1,5 +1,6 @@
 import type {
   LabelCutMode,
+  LabelFontStyle,
   LabelGridPreset,
   LabelTemplateId,
 } from '../../worker/lib/notebookLabelCore';
@@ -15,33 +16,9 @@ export interface LabelGridSpec {
 }
 
 export const LABEL_GRID_SPECS: Record<LabelGridPreset, LabelGridSpec> = {
-  GRID_2X7: {
-    id: 'GRID_2X7',
-    label: '2 × 7 (14 nhãn / A4 · Chuẩn thoáng đẹp)',
-    shortLabel: '2×7 (14/tờ)',
-    cols: 2,
-    rows: 7,
-    perPage: 14,
-    cellDesc: '~95 × 38.5 mm',
-  },
-  GRID_2X8: {
-    id: 'GRID_2X8',
-    label: '2 × 8 (16 nhãn / A4 · Gọn 4 dòng)',
-    shortLabel: '2×8 (16/tờ)',
-    cols: 2,
-    rows: 8,
-    perPage: 16,
-    cellDesc: '~95 × 33.5 mm',
-  },
-  GRID_3X7: {
-    id: 'GRID_3X7',
-    label: '3 × 7 (21 nhãn / A4 · Nhãn sách / Tiết kiệm)',
-    shortLabel: '3×7 (21/tờ)',
-    cols: 3,
-    rows: 7,
-    perPage: 21,
-    cellDesc: '~63 × 38.5 mm',
-  },
+  GRID_2X7: { id: 'GRID_2X7', label: '2 × 7 (14 nhãn / A4 · Chuẩn thoáng đẹp)', shortLabel: '2×7 (14/tờ)', cols: 2, rows: 7, perPage: 14, cellDesc: '~95 × 38.5 mm' },
+  GRID_2X8: { id: 'GRID_2X8', label: '2 × 8 (16 nhãn / A4 · Gọn 4 dòng)', shortLabel: '2×8 (16/tờ)', cols: 2, rows: 8, perPage: 16, cellDesc: '~95 × 33.5 mm' },
+  GRID_3X7: { id: 'GRID_3X7', label: '3 × 7 (21 nhãn / A4 · Nhãn sách / Tiết kiệm)', shortLabel: '3×7 (21/tờ)', cols: 3, rows: 7, perPage: 21, cellDesc: '~63 × 38.5 mm' },
 };
 
 export interface LabelTemplateMeta {
@@ -62,10 +39,27 @@ export const LABEL_TEMPLATE_META: LabelTemplateMeta[] = [
   { id: 'EXAM_SPECIAL_BADGE', name: 'Chuyên Đề & Luyện Thi', tagline: 'Dải ribbon góc trên · Dành cho đề cương & TS10', swatchBg: '#fef2f2', swatchBorder: '#991b1b', swatchAccent: '#b91c1c' },
 ];
 
+export const LABEL_FONT_OPTIONS: { id: LabelFontStyle; label: string; shortLabel: string; hint: string }[] = [
+  { id: 'STANDARD_SANS', label: 'Chữ in chuẩn', shortLabel: 'Chữ in chuẩn', hint: 'Sắc nét, dễ đọc trên mọi máy in' },
+  { id: 'HANDWRITING_CLASSIC', label: 'Chữ viết tay', shortLabel: 'Chữ viết tay', hint: 'Font Mali mềm mại giống nhãn tập học sinh' },
+  { id: 'SERIF_FORMAL', label: 'Trang trọng (Serif)', shortLabel: 'Trang trọng', hint: 'Font Merriweather cổ điển, nghiêm túc' },
+];
+
+export function buildLabelFontHeadLinks(fontStyle: LabelFontStyle): string {
+  if (fontStyle === 'HANDWRITING_CLASSIC') {
+    return '<link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin /><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mali:wght@500;600;700&display=swap" />';
+  }
+  if (fontStyle === 'SERIF_FORMAL') {
+    return '<link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin /><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Merriweather:wght@400;700;900&display=swap" />';
+  }
+  return '';
+}
+
 export function buildNotebookLabelPrintCss(
   grid: LabelGridSpec,
   templateId: LabelTemplateId,
   cutMode: LabelCutMode,
+  fontStyle: LabelFontStyle = 'STANDARD_SANS',
 ): string {
   const isCompact3Col = grid.cols === 3;
   const isCompact8Row = grid.rows === 8;
@@ -74,9 +68,17 @@ export function buildNotebookLabelPrintCss(
   const rowGap = isCompact8Row ? '1.2px' : '2.2px';
   const lineH = isCompact8Row ? '1.16' : '1.24';
   const labelW = isCompact3Col ? '11.5mm' : '15.5mm';
+  const qrSizeMm = isCompact3Col ? '9mm' : '10.5mm';
+  const qrPadRightMm = isCompact3Col ? '10.5mm' : '13mm';
   const isBw = templateId === 'LASER_BW_MINIMAL';
   const isGridBg = templateId === 'GRID_NOTEBOOK';
   const isOfficial = templateId === 'NHANTRI_OFFICIAL';
+  const valFontFamily =
+    fontStyle === 'HANDWRITING_CLASSIC'
+      ? "'Mali', 'Segoe Print', cursive"
+      : fontStyle === 'SERIF_FORMAL'
+        ? "'Merriweather', 'Times New Roman', Georgia, serif"
+        : '"Plus Jakarta Sans", "Segoe UI", Arial, sans-serif';
 
   return `
 @page { size: A4 portrait; margin: 0; }
@@ -93,13 +95,18 @@ html, body { margin: 0; padding: 0; background: #e2e8f0; font-family: "Plus Jaka
   break-after: page;
   overflow: hidden;
   position: relative;
+}
+.a4-sheet:last-child { page-break-after: auto; break-after: auto; margin-bottom: 0; }
+.a4-sheet-inner {
+  width: 100%;
+  height: 100%;
   display: grid;
   grid-template-columns: repeat(${grid.cols}, minmax(0, 1fr));
   grid-template-rows: repeat(${grid.rows}, minmax(0, 1fr));
   gap: ${gapMm}mm;
+  transform: translate(var(--offset-x, 0mm), var(--offset-y, 0mm));
 }
-.a4-sheet:last-child { page-break-after: auto; break-after: auto; margin-bottom: 0; }
-.cut-scissor { position: absolute; top: 2.2mm; left: 8mm; font-size: 8pt; color: #64748b; letter-spacing: 0.4px; }
+.cut-scissor { position: absolute; top: 2.2mm; left: 8mm; font-size: 8pt; color: #64748b; letter-spacing: 0.4px; z-index: 3; }
 .cut-cell { position: relative; min-width: 0; min-height: 0; padding: ${cutMode === 'DASHED_BOX' ? '1.1mm' : '0.4mm'}; ${cutMode === 'DASHED_BOX' ? 'border: 0.35mm dashed #94a3b8; border-radius: 1.5mm;' : ''} }
 .crop-mark { position: absolute; width: 2.2mm; height: 2.2mm; pointer-events: none; }
 .cm-tl { top: 0; left: 0; border-top: 0.25mm solid #64748b; border-left: 0.25mm solid #64748b; }
@@ -128,13 +135,38 @@ html, body { margin: 0; padding: 0; background: #e2e8f0; font-family: "Plus Jaka
 .classic-dots-deco { position: absolute; top: 1.2mm; right: 2mm; font-size: 7pt; color: #b45309; letter-spacing: 1.2px; opacity: 0.75; }
 .lbl-rows { display: flex; flex-direction: column; gap: ${rowGap}; width: 100%; }
 .lbl-row { display: flex; align-items: baseline; gap: 1.5mm; line-height: ${lineH}; min-width: 0; }
-.lbl-k { flex: 0 0 auto; min-width: ${labelW}; font-size: ${isCompact3Col ? '7.5pt' : '8.8pt'}; font-weight: 700; color: ${isBw ? '#0f172a' : '#334155'}; white-space: nowrap; }
-.lbl-v { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 0.25mm dotted ${isBw ? '#475569' : '#94a3b8'}; padding-bottom: 0.2mm; color: #0f172a; }
-.lbl-v.is-name { font-weight: 800; color: #0f172a; }
-.lbl-v.is-subject { font-weight: 800; color: ${isBw ? '#0f172a' : 'var(--accent, #b91c1c)'}; }
-.lbl-v .sub-prefix { font-weight: 600; color: ${isBw ? '#0f172a' : '#1e293b'}; margin-right: 1mm; }
-.lbl-v .sub-suffix { font-weight: 700; color: ${isBw ? '#0f172a' : '#475569'}; margin-left: 1mm; }
+.has-qr .lbl-row.qr-safe, .has-qr .lbl-meta-foot { padding-right: ${qrPadRightMm}; }
+.lbl-key { flex: 0 0 auto; min-width: ${labelW}; font-family: "Plus Jakarta Sans", "Segoe UI", Arial, sans-serif; font-size: ${isCompact3Col ? '7.5pt' : '8.8pt'}; font-weight: 700; color: ${isBw ? '#0f172a' : '#334155'}; white-space: nowrap; }
+.lbl-val { flex: 1 1 auto; min-width: 0; font-family: ${valFontFamily}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 0.25mm dotted ${isBw ? '#475569' : '#94a3b8'}; padding-bottom: 0.2mm; color: #0f172a; }
+.lbl-val.is-name { font-weight: 700; color: #0f172a; }
+.lbl-val.is-subject { font-weight: 700; color: ${isBw ? '#0f172a' : 'var(--accent, #b91c1c)'}; }
+.lbl-val .sub-prefix { font-weight: 600; color: ${isBw ? '#0f172a' : '#1e293b'}; margin-right: 1mm; }
+.lbl-val .sub-suffix { font-weight: 700; color: ${isBw ? '#0f172a' : '#475569'}; margin-left: 1mm; }
 .lbl-meta-foot { display: flex; justify-content: space-between; align-items: center; gap: 2mm; margin-top: 0.6mm; font-size: 6.2pt; color: ${isBw ? '#334155' : '#475569'}; font-weight: 600; white-space: nowrap; overflow: hidden; }
 .lbl-meta-foot span { overflow: hidden; text-overflow: ellipsis; }
+.lbl-qr-box { position: absolute; right: 2.2mm; bottom: 2mm; width: ${qrSizeMm}; height: ${qrSizeMm}; padding: 0.6mm; background: #ffffff; border: 0.2mm solid rgba(15,23,42,0.18); border-radius: 1.5mm; display: flex; align-items: center; justify-content: center; z-index: 2; }
+.lbl-qr-box img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+`;
+}
+
+export function buildCalibrationTestCss(grid: LabelGridSpec): string {
+  return `
+@page { size: A4 portrait; margin: 0; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+html, body { margin: 0; padding: 0; background: #e2e8f0; font-family: "Plus Jakarta Sans", Arial, sans-serif; color: #334155; }
+@media print { html, body { background: #ffffff; } .a4-sheet { margin: 0 !important; } }
+.a4-sheet { width: 210mm; height: 297mm; padding: 8mm; margin: 0 auto; background: #ffffff; position: relative; overflow: hidden; }
+.a4-sheet-inner { width: 100%; height: 100%; display: grid; grid-template-columns: repeat(${grid.cols}, minmax(0, 1fr)); grid-template-rows: repeat(${grid.rows}, minmax(0, 1fr)); gap: 2mm; transform: translate(var(--offset-x, 0mm), var(--offset-y, 0mm)); }
+.cal-cell { border: 0.3mm solid #94a3b8; border-radius: 2mm; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 2.5mm; }
+.cal-cross { font-size: 13pt; line-height: 1; color: #64748b; font-weight: 400; }
+.cal-idx { position: absolute; top: 1.2mm; left: 2mm; font-size: 6.5pt; color: #94a3b8; font-weight: 700; }
+.cal-guide { font-size: 7.4pt; line-height: 1.32; color: #0f172a; text-align: left; width: 100%; }
+.cal-guide strong { color: #1e3a8a; }
+.ruler-h { position: absolute; left: 8mm; right: 8mm; height: 3.5mm; background-image: repeating-linear-gradient(to right, #64748b 0, #64748b 0.2mm, transparent 0.2mm, transparent 1mm); opacity: 0.55; }
+.ruler-top { top: 1.5mm; }
+.ruler-bottom { bottom: 1.5mm; }
+.ruler-v { position: absolute; top: 8mm; bottom: 8mm; width: 3.5mm; background-image: repeating-linear-gradient(to bottom, #64748b 0, #64748b 0.2mm, transparent 0.2mm, transparent 1mm); opacity: 0.55; }
+.ruler-left { left: 1.5mm; }
+.ruler-right { right: 1.5mm; }
 `;
 }

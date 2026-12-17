@@ -43,9 +43,15 @@ function readStore(): LocalNotebookLabelStore {
       Array.isArray(parsed.presets) && parsed.presets.length > 0
         ? sortPresets(parsed.presets)
         : buildDefaultNotebookLabelPresets();
-    const settings = parsed.settings
-      ? { ...buildDefaultNotebookLabelSettings(), ...parsed.settings }
-      : buildDefaultNotebookLabelSettings();
+    const defaults = buildDefaultNotebookLabelSettings();
+    const settings: NotebookLabelSettings = parsed.settings
+      ? {
+          ...defaults,
+          ...sanitizeSettingsInput(parsed.settings as unknown as Record<string, unknown>, defaults),
+          updatedBy: parsed.settings.updatedBy || defaults.updatedBy,
+          updatedAt: parsed.settings.updatedAt || defaults.updatedAt,
+        }
+      : defaults;
     return { presets, settings };
   } catch {
     return {

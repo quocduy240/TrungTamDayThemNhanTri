@@ -12,6 +12,7 @@ export type LabelTemplateId =
   | 'EXAM_SPECIAL_BADGE';
 export type LabelGridPreset = 'GRID_2X7' | 'GRID_2X8' | 'GRID_3X7';
 export type LabelCutMode = 'DASHED_BOX' | 'CROP_MARKS' | 'NONE';
+export type LabelFontStyle = 'STANDARD_SANS' | 'HANDWRITING_CLASSIC' | 'SERIF_FORMAL';
 export type LabelBatchMode =
   | 'SINGLE_STUDENT_FULL_SET'
   | 'CLASS_BATCH_FULL_SET'
@@ -49,9 +50,13 @@ export interface NotebookLabelSettings {
   defaultTemplateId: LabelTemplateId;
   defaultGridPreset: LabelGridPreset;
   defaultCutMode: LabelCutMode;
+  defaultFontStyle: LabelFontStyle;
   showCenterBrand: boolean;
   showStudentCode: boolean;
+  showQrBadge: boolean;
   autoFillLastPage: boolean;
+  offsetXMm: number;
+  offsetYMm: number;
   customBrandLine: string;
   updatedBy: string;
   updatedAt: string;
@@ -66,6 +71,7 @@ const VALID_FIELD_LABELS: NotebookFieldLabel[] = ['Tập', 'Môn', 'Sách', 'Tà
 const VALID_TEMPLATES: LabelTemplateId[] = ['CLASSIC_DOTS', 'GRID_NOTEBOOK', 'NHANTRI_OFFICIAL', 'LASER_BW_MINIMAL', 'PASTEL_SUBJECT_COLOR', 'EXAM_SPECIAL_BADGE'];
 const VALID_GRIDS: LabelGridPreset[] = ['GRID_2X7', 'GRID_2X8', 'GRID_3X7'];
 const VALID_CUTS: LabelCutMode[] = ['DASHED_BOX', 'CROP_MARKS', 'NONE'];
+const VALID_FONTS: LabelFontStyle[] = ['STANDARD_SANS', 'HANDWRITING_CLASSIC', 'SERIF_FORMAL'];
 
 export function computeDefaultSchoolYear(now: Date = new Date()): string {
   const year = now.getFullYear();
@@ -79,9 +85,13 @@ export function buildDefaultNotebookLabelSettings(): NotebookLabelSettings {
     defaultTemplateId: 'CLASSIC_DOTS',
     defaultGridPreset: 'GRID_2X7',
     defaultCutMode: 'DASHED_BOX',
+    defaultFontStyle: 'STANDARD_SANS',
     showCenterBrand: false,
     showStudentCode: false,
+    showQrBadge: false,
     autoFillLastPage: true,
+    offsetXMm: 0,
+    offsetYMm: 0,
     customBrandLine: 'Trung Tâm Nhân Trí · Long Xuyên',
     updatedBy: 'system',
     updatedAt: new Date().toISOString(),
@@ -120,6 +130,18 @@ export function sanitizeGridPreset(value: unknown): LabelGridPreset {
 export function sanitizeCutMode(value: unknown): LabelCutMode {
   const up = String(value ?? '').trim().toUpperCase() as LabelCutMode;
   return VALID_CUTS.includes(up) ? up : 'DASHED_BOX';
+}
+
+export function sanitizeFontStyle(value: unknown): LabelFontStyle {
+  const up = String(value ?? '').trim().toUpperCase() as LabelFontStyle;
+  return VALID_FONTS.includes(up) ? up : 'STANDARD_SANS';
+}
+
+export function sanitizeOffsetMm(value: unknown, fallback = 0): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  const clamped = Math.max(-8, Math.min(8, n));
+  return Math.round(clamped * 2) / 2;
 }
 
 export function sanitizeGradesArray(raw: unknown): number[] {
@@ -175,9 +197,13 @@ export function sanitizeSettingsInput(
     defaultTemplateId: raw.defaultTemplateId !== undefined ? sanitizeTemplateId(raw.defaultTemplateId) : current.defaultTemplateId,
     defaultGridPreset: raw.defaultGridPreset !== undefined ? sanitizeGridPreset(raw.defaultGridPreset) : current.defaultGridPreset,
     defaultCutMode: raw.defaultCutMode !== undefined ? sanitizeCutMode(raw.defaultCutMode) : current.defaultCutMode,
+    defaultFontStyle: raw.defaultFontStyle !== undefined ? sanitizeFontStyle(raw.defaultFontStyle) : current.defaultFontStyle,
     showCenterBrand: raw.showCenterBrand !== undefined ? Boolean(raw.showCenterBrand) : current.showCenterBrand,
     showStudentCode: raw.showStudentCode !== undefined ? Boolean(raw.showStudentCode) : current.showStudentCode,
+    showQrBadge: raw.showQrBadge !== undefined ? Boolean(raw.showQrBadge) : current.showQrBadge,
     autoFillLastPage: raw.autoFillLastPage !== undefined ? Boolean(raw.autoFillLastPage) : current.autoFillLastPage,
+    offsetXMm: raw.offsetXMm !== undefined ? sanitizeOffsetMm(raw.offsetXMm, current.offsetXMm) : current.offsetXMm,
+    offsetYMm: raw.offsetYMm !== undefined ? sanitizeOffsetMm(raw.offsetYMm, current.offsetYMm) : current.offsetYMm,
     customBrandLine: sanitizeLabelText(raw.customBrandLine ?? current.customBrandLine, 120) || 'Trung Tâm Nhân Trí · Long Xuyên',
   };
 }
