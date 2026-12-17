@@ -151,7 +151,13 @@ export const SoanTraBaiShowcase: React.FC<SoanTraBaiShowcaseProps> = ({
       document.getElementById('khoa-hoc')?.scrollIntoView({ behavior: 'smooth' });
       return;
     }
-    window.open(zaloUrl, '_blank', 'noopener,noreferrer');
+    if (/^https?:\/\//i.test(zaloUrl)) {
+      const link = document.createElement('a');
+      link.href = zaloUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.click();
+    }
   };
 
   return (

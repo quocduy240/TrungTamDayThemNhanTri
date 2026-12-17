@@ -1,4 +1,5 @@
 import { buildQrSvgDataUrl } from './qrSvgGenerator';
+import { evaluateSafeMathExpression as evalZeroEvalMath } from '../../components/exam/safeMathEngine';
 import type {
   ExamEmbeddedFigure,
   ExamFigureAlign,
@@ -883,31 +884,13 @@ export function buildMeetExamQrFigureDataUrl(params: {
  * sin(x), cos(x), (2*x - 1)/(x - 1), sqrt(x), abs(x), etc.) — crisp vector output for Word/PDF/Print!
  */
 export function evaluateSafeMathExpression(expr: string, x: number): number {
-  const cleaned = expr
-    .toLowerCase()
+  const normalized = String(expr || '')
     .replace(/,/g, '.')
-    .replace(/\s+/g, '')
-    .replace(/(\d)([a-z(])/g, '$1*$2')
-    .replace(/(\))([a-z0-9(])/g, '$1*$2')
-    .replace(/\^/g, '**');
-
-  // Strict allowlist: digits, operators, x, parentheses, and safe Math identifiers only
-  const stripped = cleaned.replace(/\b(sin|cos|tan|sqrt|abs|log|ln|exp|pi|e|x)\b/g, '');
-  if (/[^0-9+\-*/().]/.test(stripped)) {
-    return NaN;
-  }
-
-  const jsExpr = cleaned
-    .replace(/\bpi\b/g, 'Math.PI')
-    .replace(/\bln\b/g, 'Math.log')
-    .replace(/\blog\b/g, 'Math.log10')
-    .replace(/\b(sin|cos|tan|sqrt|abs|exp)\b/g, 'Math.$1')
-    .replace(/\be\b/g, 'Math.E');
-
+    .replace(/\*\*/g, '^')
+    .trim();
+  if (!normalized) return NaN;
   try {
-    // eslint-disable-next-line no-new-func
-    const fn = new Function('x', `"use strict"; return (${jsExpr});`) as (v: number) => number;
-    const val = fn(x);
+    const val = evalZeroEvalMath(normalized, { angleMode: 'RAD', x });
     return typeof val === 'number' && Number.isFinite(val) ? val : NaN;
   } catch {
     return NaN;
