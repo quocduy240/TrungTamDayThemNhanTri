@@ -13,12 +13,27 @@ import {
   splitArticleHtmlForInlineImage,
 } from '../lib/brandGalleryConfig';
 import { BrandedArticleImage } from './BrandedArticleImage';
-import type { DynamicTokensPayload, EditorialArticle } from '../types';
+import {
+  stripRawEmbedShortcodes,
+  type ArticleEmbedStatsContext,
+} from '../lib/articleEmbedParser';
+import type {
+  CoursePackage,
+  DynamicTokensPayload,
+  EditorialArticle,
+  EducationLevelVisibilityConfig,
+  SiteConfig,
+} from '../types';
 export { FrontendBannerSlot, type FrontendBannerSlotProps } from './FrontendBannerSlot';
 
 const Gdpt2018FrontendTranscriptLookup = lazy(() =>
   import('./Gdpt2018ScorebookPanel').then((m) => ({
     default: m.Gdpt2018FrontendTranscriptLookup,
+  })),
+);
+const ArticleDynamicEmbedRenderer = lazy(() =>
+  import('./ArticleDynamicEmbedRenderer').then((m) => ({
+    default: m.ArticleDynamicEmbedRenderer,
   })),
 );
 
@@ -42,16 +57,26 @@ export interface FrontendEditorialFeedProps {
   articles: EditorialArticle[];
   totalArticlesCount?: number;
   dynamicTokens?: DynamicTokensPayload;
+  courses?: CoursePackage[];
+  levelVisibility?: EducationLevelVisibilityConfig;
+  stats?: ArticleEmbedStatsContext;
+  siteConfig?: Partial<SiteConfig>;
   initialArticleSlug?: string | null;
   onJumpToTarget?: (courseId?: string, linkedModule?: string) => void;
+  onOpenDiagnosticQuiz?: () => void;
 }
 
 export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
   articles,
   totalArticlesCount,
   dynamicTokens,
+  courses,
+  levelVisibility,
+  stats,
+  siteConfig,
   initialArticleSlug,
   onJumpToTarget,
+  onOpenDiagnosticQuiz,
 }) => {
   const [activeArticle, setActiveArticle] = useState<EditorialArticle | null>(null);
   const [loadingArticleDetail, setLoadingArticleDetail] = useState(false);
@@ -115,10 +140,12 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
             ...prev,
             ...full,
             coverImageUrl: prev.coverImageUrl || full.coverImageUrl,
-            title: dynamicTokens ? resolveDynamicTokens(full.title, dynamicTokens, false) : full.title,
-            excerpt: dynamicTokens
-              ? resolveDynamicTokens(full.excerpt, dynamicTokens, false)
-              : full.excerpt,
+            title: stripRawEmbedShortcodes(
+              dynamicTokens ? resolveDynamicTokens(full.title, dynamicTokens, false) : full.title,
+            ),
+            excerpt: stripRawEmbedShortcodes(
+              dynamicTokens ? resolveDynamicTokens(full.excerpt, dynamicTokens, false) : full.excerpt,
+            ),
             contentHtml:
               dynamicTokens && full.contentHtml
                 ? resolveDynamicTokens(full.contentHtml, dynamicTokens, true)
@@ -189,8 +216,12 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
       return {
         ...art,
         coverImageUrl: coverUrl,
-        title: dynamicTokens ? resolveDynamicTokens(art.title, dynamicTokens, false) : art.title,
-        excerpt: dynamicTokens ? resolveDynamicTokens(art.excerpt, dynamicTokens, false) : art.excerpt,
+        title: stripRawEmbedShortcodes(
+          dynamicTokens ? resolveDynamicTokens(art.title, dynamicTokens, false) : art.title,
+        ),
+        excerpt: stripRawEmbedShortcodes(
+          dynamicTokens ? resolveDynamicTokens(art.excerpt, dynamicTokens, false) : art.excerpt,
+        ),
         contentHtml:
           art.contentHtml && dynamicTokens
             ? resolveDynamicTokens(art.contentHtml, dynamicTokens, true)
@@ -491,12 +522,47 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                     const crossSpec = getCrossInsertConfigForArticle(activeArticle);
                     const proseClass =
                       'text-[15px] leading-relaxed text-slate-800 [&_h1]:my-3 [&_h1]:text-2xl [&_h1]:font-extrabold [&_h2]:my-3 [&_h2]:text-xl [&_h2]:font-bold [&_h2]:text-[#0F2942] [&_h3]:my-2 [&_h3]:text-lg [&_h3]:font-bold [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-2.5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-6';
+                    const resolvedStats: ArticleEmbedStatsContext = {
+                      activeStudents: stats?.activeStudents ?? dynamicTokens?.stats?.active_students,
+                      teachersCount: stats?.teachersCount ?? dynamicTokens?.stats?.teachers_count,
+                      groupSizeMax: stats?.groupSizeMax ?? dynamicTokens?.stats?.group_size_max,
+                      examSetsCount: stats?.examSetsCount ?? dynamicTokens?.stats?.exam_sets_count,
+                      lessonPrepsCount: stats?.lessonPrepsCount ?? dynamicTokens?.stats?.lesson_preps_count,
+                    };
+                    const handleEmbedCourseSelect = (courseId?: string, linkedModule?: string) => {
+                      closeArticleModal();
+                      onJumpToTarget?.(courseId || activeArticle.linkedCourseId, linkedModule || activeArticle.linkedModule);
+                    };
+                    const handleEmbedDiagnosticOpen = () => {
+                      closeArticleModal();
+                      if (onOpenDiagnosticQuiz) {
+                        onOpenDiagnosticQuiz();
+                      } else {
+                        onJumpToTarget?.(activeArticle.linkedCourseId, 'Chẩn đoán năng lực 5 phút');
+                      }
+                    };
                     return (
                       <div className="mt-6">
-                        <div
-                          className={proseClass}
-                          dangerouslySetInnerHTML={{ __html: beforeHtml }}
-                        />
+                        <Suspense
+                          fallback={
+                            <div
+                              className={proseClass}
+                              dangerouslySetInnerHTML={{ __html: beforeHtml }}
+                            />
+                          }
+                        >
+                          <ArticleDynamicEmbedRenderer
+                            html={beforeHtml}
+                            proseClassName={proseClass}
+                            slug={activeArticle.slug}
+                            courses={courses}
+                            levelVisibility={levelVisibility}
+                            stats={resolvedStats}
+                            siteConfig={siteConfig}
+                            onSelectCourse={handleEmbedCourseSelect}
+                            onOpenDiagnosticQuiz={handleEmbedDiagnosticOpen}
+                          />
+                        </Suspense>
                         <BrandedArticleImage
                           imageUrl={crossSpec.imageUrl}
                           fallbackUrl={crossSpec.fallbackUrl}
@@ -514,10 +580,26 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                           }}
                         />
                         {afterHtml && (
-                          <div
-                            className={proseClass}
-                            dangerouslySetInnerHTML={{ __html: afterHtml }}
-                          />
+                          <Suspense
+                            fallback={
+                              <div
+                                className={proseClass}
+                                dangerouslySetInnerHTML={{ __html: afterHtml }}
+                              />
+                            }
+                          >
+                            <ArticleDynamicEmbedRenderer
+                              html={afterHtml}
+                              proseClassName={proseClass}
+                              slug={activeArticle.slug}
+                              courses={courses}
+                              levelVisibility={levelVisibility}
+                              stats={resolvedStats}
+                              siteConfig={siteConfig}
+                              onSelectCourse={handleEmbedCourseSelect}
+                              onOpenDiagnosticQuiz={handleEmbedDiagnosticOpen}
+                            />
+                          </Suspense>
                         )}
                       </div>
                     );

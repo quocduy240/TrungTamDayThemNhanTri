@@ -72,6 +72,8 @@ import type {
   ReusableBlockCategory,
   ReusableContentBlock,
 } from '../types';
+import { ArticleDynamicEmbedRenderer } from './ArticleDynamicEmbedRenderer';
+import { ArticleEmbedToolbar } from './ArticleEmbedToolbar';
 import { BrandGalleryR2Uploader } from './BrandGalleryR2Uploader';
 import { BrandedArticleImage } from './BrandedArticleImage';
 import { GoogleDrivePickerModal } from './GoogleDrivePickerModal';
@@ -202,6 +204,7 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
   const [insertImgWidth, setInsertImgWidth] = useState<'50%' | '75%' | '100%'>('100%');
 
   const [showTokenBox, setShowTokenBox] = useState(false);
+  const [showEmbedBox, setShowEmbedBox] = useState(false);
   const [tokenSearch, setTokenSearch] = useState('');
   const [listPillarFilter, setListPillarFilter] = useState<number | 'ALL'>('ALL');
   const [listSearch, setListSearch] = useState('');
@@ -1348,6 +1351,7 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
                   onClick={() => {
                     captureCaretSelection();
                     setShowTokenBox((v) => !v);
+                    setShowEmbedBox(false);
                     setShowTableBox(false);
                     setShowLinkBox(false);
                     setShowImageBox(false);
@@ -1360,6 +1364,26 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
                 >
                   <Braces className="h-4 w-4" />
                   Biến số động
+                </button>
+                <button
+                  type="button"
+                  title="Chèn 7 thẻ Dữ liệu sống [[embed:...]] (Khóa học, Video, Thư viện ảnh, 6 Phát minh, So sánh, CTA)"
+                  onClick={() => {
+                    captureCaretSelection();
+                    setShowEmbedBox((v) => !v);
+                    setShowTokenBox(false);
+                    setShowTableBox(false);
+                    setShowLinkBox(false);
+                    setShowImageBox(false);
+                  }}
+                  className={`inline-flex h-9 items-center gap-1 rounded-lg border px-2.5 text-xs font-bold ${
+                    showEmbedBox
+                      ? 'border-emerald-900 bg-emerald-800 text-white'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-950 hover:bg-emerald-100'
+                  }`}
+                >
+                  <Blocks className="h-4 w-4" />
+                  Chèn Dữ Liệu Sống
                 </button>
 
                 <button
@@ -1378,6 +1402,28 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
                   {previewMode ? 'Đang xem trước (Đã thay biến)' : 'Xem trước'}
                 </button>
               </div>
+
+              <ArticleEmbedToolbar
+                open={showEmbedBox}
+                onClose={() => setShowEmbedBox(false)}
+                courses={courses}
+                pillar={pillar}
+                onInsertShortcode={(shortcode, label) => {
+                  const paragraphs = shortcode
+                    .split('\n')
+                    .map((line) => line.trim())
+                    .filter(Boolean)
+                    .map(
+                      (line) =>
+                        `<p style="background-color: #ECFDF5; border: 1px solid #A7F3D0; border-radius: 8px; padding: 6px 10px; font-family: ui-monospace, monospace; font-size: 13px; color: #065F46;">${line
+                          .replace(/&/g, '&amp;')
+                          .replace(/</g, '&lt;')
+                          .replace(/>/g, '&gt;')}</p>`,
+                    )
+                    .join('');
+                  insertHtmlAtCursor(paragraphs, label);
+                }}
+              />
 
               {/* Popover: Insert Dynamic KV Token */}
               {showTokenBox && (
@@ -1652,10 +1698,25 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
                               />
                             </div>
                           )}
-                          <div
-                            className="prose prose-slate mt-6 max-w-none text-[15px] leading-relaxed [&_h1]:text-2xl [&_h1]:font-extrabold [&_h2]:mt-5 [&_h2]:text-xl [&_h2]:font-bold [&_h3]:mt-4 [&_h3]:text-lg [&_h3]:font-bold [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-2.5 [&_ul]:list-disc [&_ul]:pl-6"
-                            dangerouslySetInnerHTML={{ __html: beforeHtml }}
-                          />
+                          <div className="mt-6">
+                            <ArticleDynamicEmbedRenderer
+                              html={beforeHtml}
+                              proseClassName="prose prose-slate max-w-none text-[15px] leading-relaxed [&_h1]:text-2xl [&_h1]:font-extrabold [&_h2]:mt-5 [&_h2]:text-xl [&_h2]:font-bold [&_h3]:mt-4 [&_h3]:text-lg [&_h3]:font-bold [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-2.5 [&_ul]:list-disc [&_ul]:pl-6"
+                              slug={editingArticleId || 'xem-truoc'}
+                              courses={courses}
+                              stats={
+                                dynamicTokens
+                                  ? {
+                                      activeStudents: dynamicTokens.stats.active_students,
+                                      teachersCount: dynamicTokens.stats.teachers_count,
+                                      groupSizeMax: dynamicTokens.stats.group_size_max,
+                                      examSetsCount: dynamicTokens.stats.exam_sets_count,
+                                      lessonPrepsCount: dynamicTokens.stats.lesson_preps_count,
+                                    }
+                                  : undefined
+                              }
+                            />
+                          </div>
                           {afterHtml && (
                             <>
                               <div className="my-6">
@@ -1670,9 +1731,22 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
                                   microCtaLabel={crossInsert.ctaLabel}
                                 />
                               </div>
-                              <div
-                                className="prose prose-slate max-w-none text-[15px] leading-relaxed [&_h1]:text-2xl [&_h1]:font-extrabold [&_h2]:mt-5 [&_h2]:text-xl [&_h2]:font-bold [&_h3]:mt-4 [&_h3]:text-lg [&_h3]:font-bold [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-2.5 [&_ul]:list-disc [&_ul]:pl-6"
-                                dangerouslySetInnerHTML={{ __html: afterHtml }}
+                              <ArticleDynamicEmbedRenderer
+                                html={afterHtml}
+                                proseClassName="prose prose-slate max-w-none text-[15px] leading-relaxed [&_h1]:text-2xl [&_h1]:font-extrabold [&_h2]:mt-5 [&_h2]:text-xl [&_h2]:font-bold [&_h3]:mt-4 [&_h3]:text-lg [&_h3]:font-bold [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-2.5 [&_ul]:list-disc [&_ul]:pl-6"
+                                slug={editingArticleId || 'xem-truoc'}
+                                courses={courses}
+                                stats={
+                                  dynamicTokens
+                                    ? {
+                                        activeStudents: dynamicTokens.stats.active_students,
+                                        teachersCount: dynamicTokens.stats.teachers_count,
+                                        groupSizeMax: dynamicTokens.stats.group_size_max,
+                                        examSetsCount: dynamicTokens.stats.exam_sets_count,
+                                        lessonPrepsCount: dynamicTokens.stats.lesson_preps_count,
+                                      }
+                                    : undefined
+                                }
                               />
                             </>
                           )}

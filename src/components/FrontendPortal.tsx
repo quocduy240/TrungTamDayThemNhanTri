@@ -851,7 +851,19 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
               articles={editorialArticles}
               totalArticlesCount={editorialArticlesTotal}
               dynamicTokens={liveDynamicTokens}
+              courses={courses}
+              levelVisibility={activeLevelVis}
+              stats={{
+                activeStudents: bootstrap.stats.activeStudents,
+                teachersCount: bootstrap.stats.teachersCount,
+                groupSizeMax: livePricingRules.maxGroupSize,
+                examSetsCount: liveDynamicTokens?.stats?.exam_sets_count ?? bootstrap.stats.examsCount,
+                lessonPrepsCount:
+                  liveDynamicTokens?.stats?.lesson_preps_count ?? bootstrap.stats.lessonPrepsCount,
+              }}
+              siteConfig={siteConfig}
               initialArticleSlug={initialArticleSlug}
+              onOpenDiagnosticQuiz={() => setDiagnosticQuizOpen(true)}
               onJumpToTarget={(courseId, linkedModule) => {
                 const modLower = String(linkedModule || '').toLowerCase();
                 if (
@@ -908,15 +920,15 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
                   return;
                 }
                 let targetLevel: EducationLevel = calcLevel;
-                if (courseId === 'cap1' || courseId === 'primary_skills') {
+                if (courseId === 'cap1' || courseId === 'course-cap1' || courseId === 'primary_skills') {
                   targetLevel = 'CAP_1';
                   setCalcLevel('CAP_1');
                   setCalcMode('CAP_1');
-                } else if (courseId === 'cap2' || courseId === 'thcs_full') {
+                } else if (courseId === 'cap2' || courseId === 'course-cap2' || courseId === 'thcs_full') {
                   targetLevel = 'CAP_2';
                   setCalcLevel('CAP_2');
                   setCalcMode('CAP_2');
-                } else if (courseId === 'cap3' || courseId === 'thpt_subject') {
+                } else if (courseId === 'cap3' || courseId === 'course-cap3' || courseId === 'thpt_subject') {
                   targetLevel = 'CAP_3';
                   setCalcLevel('CAP_3');
                   setCalcMode('CAP_3');

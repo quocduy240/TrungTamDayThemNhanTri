@@ -1,4 +1,16 @@
 import type { DatabaseState, EditorialArticle } from '../../src/types.ts';
+import {
+  escapeHtml,
+  parseArticleWithEmbeds,
+  renderEmbedToSemanticHtml,
+  stripRawEmbedShortcodes,
+  type ArticleEmbedRenderContext,
+} from '../../src/lib/articleEmbedParser.ts';
+import { sanitizeRichHtml } from '../../src/lib/contentStudioEngine.ts';
+import {
+  buildDynamicTokensPayload,
+  resolveDynamicTokens,
+} from '../../src/lib/dynamicTokensEngine.ts';
 import { mergeWithMaster60Articles } from '../../src/lib/masterArticlesCatalog.ts';
 import { SECURITY_HEADERS } from './security.ts';
 import type { WorkerEnv } from './types.ts';
@@ -12,6 +24,7 @@ interface SeoArticleRecord {
   slug: string;
   title: string;
   summary: string;
+  rawBody: string;
   coverImageUrl: string;
   publishedAt: string;
   pillar: number;
@@ -62,10 +75,40 @@ function toIsoDate(raw?: string | null): string {
 }
 
 function stripTemplateTokens(text: string): string {
-  return String(text || '')
+  return stripRawEmbedShortcodes(String(text || ''))
     .replace(/\{\{[^}]{1,64}\}\}/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
+}
+
+function buildArticleSsrHtml(
+  article: SeoArticleRecord,
+  embedCtx: ArticleEmbedRenderContext,
+): string {
+  const segments = parseArticleWithEmbeds(article.rawBody);
+  const bodyHtml = segments
+    .map((seg) => {
+      if (seg.kind === 'EMBED') {
+        return renderEmbedToSemanticHtml(seg, embedCtx);
+      }
+      const trimmed = seg.content.trim();
+      if (!trimmed) return '';
+      if (/<[a-z][\s\S]*>/i.test(trimmed)) {
+        return sanitizeRichHtml(trimmed);
+      }
+      return trimmed
+        .split(/\n{2,}/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .map((p) => `<p>${escapeHtml(p)}</p>`)
+        .join('\n');
+    })
+    .filter(Boolean)
+    .join('\n');
+
+  return `<main data-edge-seo="article" style="max-width:768px;margin:0 auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;color:#0f172a"><article><header><h1>${escapeHtml(
+    article.title,
+  )}</h1><p>${escapeHtml(article.summary)}</p></header>${bodyHtml}</article></main>`;
 }
 
 async function listPublishedSlugs(
@@ -107,15 +150,21 @@ async function listPublishedSlugs(
 async function findPublishedArticleBySlug(
   env: WorkerEnv,
   slug: string,
-  loadState: (env: WorkerEnv) => Promise<DatabaseState>,
+  dbState: DatabaseState | null,
 ): Promise<SeoArticleRecord | null> {
   const cleanSlug = slug.trim().toLowerCase();
   if (!SLUG_REGEX.test(cleanSlug)) return null;
 
+  const tokens = dbState ? buildDynamicTokensPayload(dbState) : null;
+  const resolveText = (raw?: string | null, htmlSafe = false): string => {
+    const str = String(raw || '');
+    return tokens ? resolveDynamicTokens(str, tokens, htmlSafe) : str;
+  };
+
   if (env.DB) {
     try {
       const row = await env.DB.prepare(
-        `SELECT id, slug, title, summary, cover_r2_key, published_at, pillar FROM articles WHERE slug = ? AND status = 'PUBLISHED' LIMIT 1`,
+        `SELECT id, slug, title, summary, content_md, cover_r2_key, published_at, pillar FROM articles WHERE slug = ? AND status = 'PUBLISHED' LIMIT 1`,
       )
         .bind(cleanSlug)
         .first<{
@@ -123,6 +172,7 @@ async function findPublishedArticleBySlug(
           slug: string;
           title: string;
           summary?: string;
+          content_md?: string;
           cover_r2_key?: string;
           published_at?: string;
           pillar?: number;
@@ -131,11 +181,15 @@ async function findPublishedArticleBySlug(
         return {
           id: row.id,
           slug: row.slug,
-          title: stripTemplateTokens(row.title),
+          title: stripTemplateTokens(resolveText(row.title, false)),
           summary: stripTemplateTokens(
-            row.summary ||
-              'Cẩm nang giáo dục, lộ trình học tập GDPT 2018 & kinh nghiệm đồng hành cùng con tại Trung Tâm Nhân Trí Long Xuyên.',
+            resolveText(
+              row.summary ||
+                'Cẩm nang giáo dục, lộ trình học tập GDPT 2018 & kinh nghiệm đồng hành cùng con tại Trung Tâm Nhân Trí Long Xuyên.',
+              false,
+            ),
           ),
+          rawBody: resolveText(row.content_md || '', false),
           coverImageUrl: toAbsoluteMediaUrl(row.cover_r2_key),
           publishedAt: toIsoDate(row.published_at),
           pillar: Number(row.pillar || 1),
@@ -146,13 +200,7 @@ async function findPublishedArticleBySlug(
     }
   }
 
-  let catalog: EditorialArticle[] = [];
-  try {
-    const db = await loadState(env);
-    catalog = mergeWithMaster60Articles(db.editorialArticles);
-  } catch {
-    catalog = mergeWithMaster60Articles([]);
-  }
+  const catalog: EditorialArticle[] = mergeWithMaster60Articles(dbState?.editorialArticles || []);
   const found = catalog.find(
     (a) => a.status === 'PUBLISHED' && String(a.slug || '').toLowerCase() === cleanSlug,
   );
@@ -160,8 +208,9 @@ async function findPublishedArticleBySlug(
   return {
     id: found.id,
     slug: found.slug,
-    title: stripTemplateTokens(found.title),
-    summary: stripTemplateTokens(found.excerpt || found.title),
+    title: stripTemplateTokens(resolveText(found.title, false)),
+    summary: stripTemplateTokens(resolveText(found.excerpt || found.title, false)),
+    rawBody: resolveText(found.contentHtml || found.contentMd || '', true),
     coverImageUrl: toAbsoluteMediaUrl(found.coverImageUrl),
     publishedAt: toIsoDate(found.updatedAt || found.publishedAt),
     pillar: Number(found.pillar || 1),
@@ -195,6 +244,7 @@ function applySeoRewrite(
     ogImage: string;
     ogType: 'article' | 'website';
     jsonLdGraph?: unknown[];
+    rootInnerHtml?: string;
   },
 ): Response {
   const safeTitle = meta.title.slice(0, 140);
@@ -239,42 +289,27 @@ function applySeoRewrite(
   });
 
   if (typeof HTMLRewriter !== 'undefined') {
+    const removeEl = { element(el: { remove(): void }) { el.remove(); } };
     const rewriter = new HTMLRewriter()
-      .on('title', {
-        element(el) {
-          el.remove();
-        },
-      })
-      .on('meta[name="description"]', {
-        element(el) {
-          el.remove();
-        },
-      })
-      .on('link[rel="canonical"]', {
-        element(el) {
-          el.remove();
-        },
-      })
+      .on('title, meta[name="description"], link[rel="canonical"], meta[name^="twitter:"]', removeEl)
       .on(
         'meta[property="og:type"], meta[property="og:url"], meta[property="og:image"], meta[property="og:title"], meta[property="og:description"]',
-        {
-          element(el) {
-            el.remove();
-          },
-        },
+        removeEl,
       )
-      .on('meta[name^="twitter:"]', {
-        element(el) {
-          el.remove();
-        },
-      })
       .on('head', {
         element(el) {
-          el.append(`\n    ${extraHeadHtml}\n  `, {
-            html: true,
-          });
+          el.append(`\n    ${extraHeadHtml}\n  `, { html: true });
         },
       });
+
+    if (meta.rootInnerHtml) {
+      const ssrRootHtml = meta.rootInnerHtml;
+      rewriter.on('#root', {
+        element(el) {
+          el.setInnerContent(ssrRootHtml, { html: true });
+        },
+      });
+    }
 
     return rewriter.transform(baseResponse);
   }
@@ -351,15 +386,38 @@ export async function handleSeoEdgeRoutes(
     });
   }
 
-  // 3. Dynamic OG + JSON-LD HTMLRewriter for /bai-viet/:slug
+  // 3. Dynamic OG + JSON-LD + Decoded [[embed:...]] Semantic SSR for /bai-viet/:slug
   const articleMatch = pathname.match(/^\/bai-viet\/([a-z0-9-]{2,140})\/?$/i);
   if (articleMatch && env.ASSETS) {
     const slug = articleMatch[1].toLowerCase();
-    const article = await findPublishedArticleBySlug(env, slug, loadState);
+    let dbState: DatabaseState | null = null;
+    try {
+      dbState = await loadState(env);
+    } catch {
+      dbState = null;
+    }
+    const article = await findPublishedArticleBySlug(env, slug, dbState);
     const shellRes = await env.ASSETS.fetch(new Request(new URL('/', request.url)));
     if (!article) {
       return shellRes;
     }
+    const tokens = dbState ? buildDynamicTokensPayload(dbState) : null;
+    const embedCtx: ArticleEmbedRenderContext = {
+      courses: dbState?.courses,
+      levelVisibility: dbState?.levelVisibility,
+      siteConfig: dbState?.siteConfigOverrides,
+      stats: tokens
+        ? {
+            activeStudents: tokens.stats.active_students,
+            teachersCount: tokens.stats.teachers_count,
+            groupSizeMax: tokens.stats.group_size_max,
+            examSetsCount: tokens.stats.exam_sets_count,
+            lessonPrepsCount: tokens.stats.lesson_preps_count,
+          }
+        : undefined,
+      slug: article.slug,
+    };
+    const rootInnerHtml = buildArticleSsrHtml(article, embedCtx);
     const canonicalUrl = `${SITE_ORIGIN}/bai-viet/${encodeURIComponent(article.slug)}`;
     const fullTitle = `${article.title} | Trung Tâm Nhân Trí Long Xuyên`;
     return applySeoRewrite(shellRes, {
@@ -368,6 +426,7 @@ export async function handleSeoEdgeRoutes(
       canonicalUrl,
       ogImage: article.coverImageUrl,
       ogType: 'article',
+      rootInnerHtml,
       jsonLdGraph: [
         {
           '@type': 'Article',
