@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, lazy, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
   BookCheck,
@@ -7,6 +7,7 @@ import {
   Copy,
   FileSpreadsheet,
   GraduationCap,
+  Image as ImageIcon,
   Layers,
   MessageSquareText,
   Receipt,
@@ -29,7 +30,11 @@ interface OperationsHubModuleProps {
   onRefresh: () => Promise<void>;
 }
 
-type HubSection = 'REPORTS' | 'HOMEWORK' | 'RECONCILE' | 'LIFECYCLE';
+const ZaloProgressCardStudio = lazy(() =>
+  import('./ZaloProgressCardStudio').then((m) => ({ default: m.ZaloProgressCardStudio })),
+);
+
+type HubSection = 'REPORTS' | 'ZALO_CARDS' | 'HOMEWORK' | 'RECONCILE' | 'LIFECYCLE';
 
 export const OperationsHubModule: React.FC<OperationsHubModuleProps> = ({
   workspace,
@@ -421,6 +426,20 @@ export const OperationsHubModule: React.FC<OperationsHubModuleProps> = ({
           <MessageSquareText className="w-3.5 h-3.5" />
           <span>Sổ Liên Lạc ({reports.length})</span>
         </button>
+        {isStaff && (
+          <button
+            type="button"
+            onClick={() => setSection('ZALO_CARDS')}
+            className={`inline-flex items-center gap-1.5 min-h-[40px] px-3.5 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              section === 'ZALO_CARDS'
+                ? 'bg-white text-blue-950 shadow-sm'
+                : 'text-slate-600 hover:text-slate-950'
+            }`}
+          >
+            <ImageIcon className="w-3.5 h-3.5" />
+            <span>Thẻ ảnh gửi Zalo</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setSection('HOMEWORK')}
@@ -472,6 +491,19 @@ export const OperationsHubModule: React.FC<OperationsHubModuleProps> = ({
         <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-800">
           {error}
         </div>
+      )}
+
+      {/* SECTION 1B: THẺ ẢNH BÁO CÁO GỬI ZALO */}
+      {section === 'ZALO_CARDS' && isStaff && (
+        <Suspense
+          fallback={
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs font-semibold text-slate-500">
+              Đang nạp xưởng tạo Thẻ Ảnh Báo Cáo Zalo...
+            </div>
+          }
+        >
+          <ZaloProgressCardStudio students={workspace.students} />
+        </Suspense>
       )}
 
       {/* SECTION 1: SỔ LIÊN LẠC ĐIỆN TỬ */}

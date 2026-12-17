@@ -13,6 +13,7 @@ import {
   processScheduledSocialPosts,
 } from './lib/socialPublisherRoutes.ts';
 import { handleNotebookLabelRoutes } from './lib/notebookLabelRoutes.ts';
+import { handleProgressCardRoutes } from './lib/progressCardRoutes.ts';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
   FANPAGE_POSTS_FEED,
@@ -6965,6 +6966,11 @@ export async function handleApiRequest(
     request, method, pathname, url, env, ctx, user, requireRole, readJson, json,
   });
   if (notebookLabelResp) return notebookLabelResp;
+
+  const progressCardResp = await handleProgressCardRoutes({
+    request, method, pathname, url, env, user, requireRole, readJson, json, loadState,
+  });
+  if (progressCardResp) return progressCardResp;
 
   const publicReceiptMatch = pathname.match(/^\/api\/v1\/public\/receipt\/([^/]+)$/);
   if (method === 'GET' && publicReceiptMatch) {

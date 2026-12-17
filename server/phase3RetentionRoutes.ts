@@ -49,7 +49,7 @@ function signLocalDigest(payloadB64: string, secret: string): string {
     .digest('base64url');
 }
 
-function issueLocalDigestToken(studentId: string): { token: string; expiresAt: string } {
+export function issueLocalDigestToken(studentId: string): { token: string; expiresAt: string } {
   const exp = Date.now() + DIGEST_TTL_MS;
   const payloadB64 = Buffer.from(JSON.stringify({ sid: studentId, exp }), 'utf8').toString('base64url');
   const sig = signLocalDigest(payloadB64, getLocalDigestSecret());

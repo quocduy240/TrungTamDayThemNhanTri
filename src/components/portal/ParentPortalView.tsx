@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useMemo, useState } from 'react';
 import {
+  Award,
   BellRing,
   BookOpenCheck,
   CalendarDays,
@@ -62,6 +63,9 @@ const StudentSmartScorePortal = lazy(() =>
 );
 const PortalNotebookLabelModal = lazy(() =>
   import('./PortalNotebookLabelModal').then((m) => ({ default: m.PortalNotebookLabelModal })),
+);
+const ParentAchievementCardModal = lazy(() =>
+  import('./ParentAchievementCardModal').then((m) => ({ default: m.ParentAchievementCardModal })),
 );
 const UnifiedStudentScheduleHub = lazy(() =>
   import('../UnifiedStudentScheduleHub').then((m) => ({ default: m.UnifiedStudentScheduleHub })),
@@ -145,6 +149,7 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
   const [digestStatusMsg, setDigestStatusMsg] = useState('');
   const [digestUrl, setDigestUrl] = useState('');
   const [showLabelModal, setShowLabelModal] = useState(false);
+  const [showAchievementModal, setShowAchievementModal] = useState(false);
 
   const parentStudents = useMemo(() => {
     const list = workspace?.students || [];
@@ -499,6 +504,14 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
                       >
                         <Tag className="w-3.5 h-3.5" />
                         <span>In nhãn tập A4</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowAchievementModal(true)}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 text-xs font-bold text-indigo-950 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 rounded-xl cursor-pointer whitespace-nowrap"
+                      >
+                        <Award className="w-3.5 h-3.5" />
+                        <span>Tải ảnh thành tích</span>
                       </button>
                       <button
                         type="button"
@@ -960,6 +973,15 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
             students={parentStudents}
             initialStudentId={focusedStudent?.id}
             onClose={() => setShowLabelModal(false)}
+          />
+        </Suspense>
+      )}
+      {showAchievementModal && isAuthenticatedParent && focusedStudent && (
+        <Suspense fallback={null}>
+          <ParentAchievementCardModal
+            open={showAchievementModal}
+            student={focusedStudent}
+            onClose={() => setShowAchievementModal(false)}
           />
         </Suspense>
       )}
