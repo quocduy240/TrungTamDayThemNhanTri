@@ -10,6 +10,7 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  FolderOpen,
   Image as ImageIcon,
   KeyRound,
   Layers,
@@ -61,6 +62,9 @@ import { reconcileReviewGroupsFromState } from '../lib/reviewGroupsEngine';
 
 const NotebookLabelStudioTab = lazy(() =>
   import('./NotebookLabelStudioTab').then((m) => ({ default: m.NotebookLabelStudioTab })),
+);
+const StudentOnboardingKitModal = lazy(() =>
+  import('./StudentOnboardingKitModal').then((m) => ({ default: m.StudentOnboardingKitModal })),
 );
 
 interface StudentsAttendanceModuleProps {
@@ -175,6 +179,8 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'PAUSED'>('ALL');
   const [shiftLabel, setShiftLabel] = useState(initialShiftLabel || 'Chiều Ca 2 (15:15–16:45)');
   const [feedbackMsg, setFeedbackMsg] = useState('');
+  const [onboardingStudent, setOnboardingStudent] = useState<StudentRecord | null>(null);
+  const [recentCreatedRef, setRecentCreatedRef] = useState<{ id?: string; fullName: string; parentPhone: string } | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [customPrintOpen, setCustomPrintOpen] = useState(false);
   const [localTemplates, setLocalTemplates] = useState<PrintTemplate[]>(() =>
@@ -612,18 +618,21 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
         .map((x) => x.trim().toLowerCase())
         .filter((x) => x.includes('@'));
 
-      await apiRequest('/api/v1/students', {
+      const createdName = newStudent.fullName.trim();
+      const createdPhone = newStudent.parentPhone.trim();
+      const createdClass = newStudent.centerClass.trim();
+      const createRes = await apiRequest<{ student?: StudentRecord }>('/api/v1/students', {
         method: 'POST',
         body: JSON.stringify({
-          fullName: newStudent.fullName.trim(),
+          fullName: createdName,
           grade: inferredGrade,
-          centerClass: newStudent.centerClass.trim(),
+          centerClass: createdClass,
           schoolClass: newStudent.schoolClass || `${inferredGrade}A`,
           school: newStudent.school.trim(),
           studentPhone: newStudent.studentPhone.trim() || undefined,
           studentEmail: newStudent.studentEmail.trim().toLowerCase() || undefined,
           parentName: newStudent.parentName.trim(),
-          parentPhone: newStudent.parentPhone.trim(),
+          parentPhone: createdPhone,
           parentZalo: resolvedParentZalo,
           parentEmails: parsedParentEmails,
           hasBoarding: newStudent.hasBoarding,
@@ -648,7 +657,8 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
         hasBoarding: true,
         hasShuttle: false,
       });
-      setFeedbackMsg(`Đã thêm học sinh ${newStudent.fullName} vào lớp ${newStudent.centerClass}.`);
+      setRecentCreatedRef({ id: createRes?.student?.id, fullName: createdName, parentPhone: createdPhone });
+      setFeedbackMsg(`Đã thêm học sinh ${createdName} vào lớp ${createdClass}.`);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Không thể thêm học sinh.');
     }
@@ -851,11 +861,42 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
       )}
 
       {feedbackMsg && (
-        <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs font-medium text-emerald-900 flex items-center justify-between">
+        <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs font-medium text-emerald-900 flex flex-wrap items-center justify-between gap-2">
           <span>{feedbackMsg}</span>
-          <button type="button" onClick={() => setFeedbackMsg('')} className="cursor-pointer">
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            {recentCreatedRef && (() => {
+              const createdSt =
+                (recentCreatedRef.id && workspace.students.find((s) => s.id === recentCreatedRef.id)) ||
+                [...workspace.students]
+                  .reverse()
+                  .find(
+                    (s) =>
+                      s.fullName.trim().toLowerCase() === recentCreatedRef.fullName.toLowerCase() &&
+                      (!recentCreatedRef.parentPhone || s.parentPhone === recentCreatedRef.parentPhone),
+                  );
+              if (!createdSt) return null;
+              return (
+                <button
+                  type="button"
+                  onClick={() => setOnboardingStudent(createdSt)}
+                  className="min-h-[36px] px-3 rounded-lg bg-blue-900 hover:bg-blue-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-amber-300" />
+                  <span>In Bộ Hồ Sơ Nhập Học A4 (4 trong 1)</span>
+                </button>
+              );
+            })()}
+            <button
+              type="button"
+              onClick={() => {
+                setFeedbackMsg('');
+                setRecentCreatedRef(null);
+              }}
+              className="cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
       <InlineErrorAlert
@@ -1747,6 +1788,15 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
                       <Tag className="w-3 h-3 text-amber-700" />
                       <span>Nhãn A4</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setOnboardingStudent(st)}
+                      title="Bộ hồ sơ nhập học A4 (4 trong 1)"
+                      className="min-h-[40px] inline-flex items-center gap-1 px-2.5 text-xs font-semibold text-indigo-950 bg-indigo-50 border border-indigo-200 rounded-lg cursor-pointer"
+                    >
+                      <FolderOpen className="w-3 h-3 text-indigo-700" />
+                      <span>Hồ sơ A4</span>
+                    </button>
                     {isAdmin && (
                       <button
                         type="button"
@@ -2023,6 +2073,15 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
                       >
                         <Tag className="w-3 h-3 text-amber-700" />
                         <span>Nhãn</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOnboardingStudent(st)}
+                        title="Bộ hồ sơ nhập học A4 (4 trong 1)"
+                        className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-indigo-950 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md cursor-pointer"
+                      >
+                        <FolderOpen className="w-3 h-3 text-indigo-700" />
+                        <span>Hồ sơ</span>
                       </button>
                       {isAdmin && (
                         <button
@@ -2416,6 +2475,20 @@ export const StudentsAttendanceModule: React.FC<StudentsAttendanceModuleProps> =
         onRefreshWorkspace={onRefresh}
         onNotify={(msg) => setFeedbackMsg(msg)}
       />
+
+      {onboardingStudent && (
+        <Suspense fallback={null}>
+          <StudentOnboardingKitModal
+            open={Boolean(onboardingStudent)}
+            student={onboardingStudent}
+            timetable={workspace.timetable}
+            tuitionRecords={workspace.tuition}
+            siteConfig={siteConfig}
+            viewerRole={workspace.user.role}
+            onClose={() => setOnboardingStudent(null)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };
