@@ -25,6 +25,7 @@ import {
   sanitizePositiveInt,
   selectAttemptsForGradebookSync,
 } from '../worker/lib/nhantriExamOperationsCore.ts';
+import { registerNhanTriAdaptiveExamExpressRoutes } from './nhantriAdaptiveExamExpressRoutes.ts';
 
 interface LocalNhanTriExamsStore {
   exams: NhanTriCuratedExam[];
@@ -485,5 +486,12 @@ export function registerNhanTriExamExpressRoutes(deps: {
       breakdown: exam.showAiSolution ? grading.breakdown : [],
       submittedAt,
     });
+  });
+
+  registerNhanTriAdaptiveExamExpressRoutes({
+    app,
+    readStore,
+    writeStore: (nextStore) => writeJsonAtomic(STORE_PATH, nextStore),
+    resolveUser: (req) => (req as AuthedRequest).user || null,
   });
 }

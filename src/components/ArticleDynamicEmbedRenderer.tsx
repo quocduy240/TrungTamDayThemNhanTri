@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { lazy, Suspense, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Award,
@@ -41,6 +41,11 @@ import {
   GalleryLightboxModal,
   LiteVideoEmbedCard,
 } from './ArticleEmbedMediaCards';
+import type { MiniExamRoadmapClaimPayload } from './MiniExamEmbedWidget';
+
+const MiniExamEmbedWidget = lazy(() =>
+  import('./MiniExamEmbedWidget').then((m) => ({ default: m.MiniExamEmbedWidget })),
+);
 
 export interface ArticleDynamicEmbedRendererProps {
   html: string;
@@ -52,63 +57,23 @@ export interface ArticleDynamicEmbedRendererProps {
   siteConfig?: Partial<SiteConfig>;
   onSelectCourse?: (courseId?: string, linkedModule?: string) => void;
   onOpenDiagnosticQuiz?: () => void;
+  onClaimMiniExamRoadmap?: (payload: MiniExamRoadmapClaimPayload) => void;
 }
 
 const INNOVATION_ICON_MAP: Record<NhanTriInnovationItem['iconName'], React.FC<{ className?: string }>> = {
-  Compass,
-  ShieldAlert,
-  Users,
-  Smartphone,
-  Printer,
-  PackageCheck,
+  Compass, ShieldAlert, Users, Smartphone, Printer, PackageCheck,
 };
 
 const INNOVATION_ACCENT_STYLES: Record<
   NhanTriInnovationItem['accent'],
   { shell: string; badge: string; iconBg: string; bullet: string; btn: string }
 > = {
-  navy: {
-    shell: 'border-blue-200 bg-gradient-to-br from-slate-900 via-blue-950 to-slate-900 text-white',
-    badge: 'bg-white/15 text-blue-100',
-    iconBg: 'bg-blue-500/20 text-sky-200 border border-blue-400/30',
-    bullet: 'text-sky-300',
-    btn: 'bg-white text-blue-950 hover:bg-blue-50',
-  },
-  rose: {
-    shell: 'border-rose-200 bg-gradient-to-br from-rose-50 via-white to-amber-50/70 text-slate-900',
-    badge: 'bg-rose-100 text-rose-800',
-    iconBg: 'bg-rose-600 text-white',
-    bullet: 'text-rose-600',
-    btn: 'bg-rose-700 text-white hover:bg-rose-800',
-  },
-  emerald: {
-    shell: 'border-emerald-200 bg-gradient-to-br from-emerald-50/90 via-white to-teal-50/70 text-slate-900',
-    badge: 'bg-emerald-100 text-emerald-900',
-    iconBg: 'bg-emerald-700 text-white',
-    bullet: 'text-emerald-600',
-    btn: 'bg-emerald-700 text-white hover:bg-emerald-800',
-  },
-  sky: {
-    shell: 'border-sky-200 bg-gradient-to-br from-sky-50/90 via-white to-blue-50/70 text-slate-900',
-    badge: 'bg-sky-100 text-sky-900',
-    iconBg: 'bg-sky-700 text-white',
-    bullet: 'text-sky-600',
-    btn: 'bg-blue-900 text-white hover:bg-blue-800',
-  },
-  indigo: {
-    shell: 'border-indigo-200 bg-gradient-to-br from-indigo-50/90 via-white to-slate-50 text-slate-900',
-    badge: 'bg-indigo-100 text-indigo-900',
-    iconBg: 'bg-indigo-700 text-white',
-    bullet: 'text-indigo-600',
-    btn: 'bg-indigo-800 text-white hover:bg-indigo-900',
-  },
-  amber: {
-    shell: 'border-amber-200 bg-gradient-to-br from-amber-50/90 via-white to-orange-50/60 text-slate-900',
-    badge: 'bg-amber-100 text-amber-900',
-    iconBg: 'bg-amber-600 text-white',
-    bullet: 'text-amber-600',
-    btn: 'bg-slate-900 text-white hover:bg-slate-800',
-  },
+  navy: { shell: 'border-blue-200 bg-gradient-to-br from-slate-900 via-blue-950 to-slate-900 text-white', badge: 'bg-white/15 text-blue-100', iconBg: 'bg-blue-500/20 text-sky-200 border border-blue-400/30', bullet: 'text-sky-300', btn: 'bg-white text-blue-950 hover:bg-blue-50' },
+  rose: { shell: 'border-rose-200 bg-gradient-to-br from-rose-50 via-white to-amber-50/70 text-slate-900', badge: 'bg-rose-100 text-rose-800', iconBg: 'bg-rose-600 text-white', bullet: 'text-rose-600', btn: 'bg-rose-700 text-white hover:bg-rose-800' },
+  emerald: { shell: 'border-emerald-200 bg-gradient-to-br from-emerald-50/90 via-white to-teal-50/70 text-slate-900', badge: 'bg-emerald-100 text-emerald-900', iconBg: 'bg-emerald-700 text-white', bullet: 'text-emerald-600', btn: 'bg-emerald-700 text-white hover:bg-emerald-800' },
+  sky: { shell: 'border-sky-200 bg-gradient-to-br from-sky-50/90 via-white to-blue-50/70 text-slate-900', badge: 'bg-sky-100 text-sky-900', iconBg: 'bg-sky-700 text-white', bullet: 'text-sky-600', btn: 'bg-blue-900 text-white hover:bg-blue-800' },
+  indigo: { shell: 'border-indigo-200 bg-gradient-to-br from-indigo-50/90 via-white to-slate-50 text-slate-900', badge: 'bg-indigo-100 text-indigo-900', iconBg: 'bg-indigo-700 text-white', bullet: 'text-indigo-600', btn: 'bg-indigo-800 text-white hover:bg-indigo-900' },
+  amber: { shell: 'border-amber-200 bg-gradient-to-br from-amber-50/90 via-white to-orange-50/60 text-slate-900', badge: 'bg-amber-100 text-amber-900', iconBg: 'bg-amber-600 text-white', bullet: 'text-amber-600', btn: 'bg-slate-900 text-white hover:bg-slate-800' },
 };
 
 const SOCIAL_PROOF_BADGE_COPY: Record<string, { title: string; subtitle: string }> = {
@@ -143,6 +108,7 @@ export const ArticleDynamicEmbedRenderer: React.FC<ArticleDynamicEmbedRendererPr
   siteConfig,
   onSelectCourse,
   onOpenDiagnosticQuiz,
+  onClaimMiniExamRoadmap,
 }) => {
   const [lightbox, setLightbox] = useState<{
     images: ActivityPresetImage[];
@@ -554,6 +520,36 @@ export const ArticleDynamicEmbedRenderer: React.FC<ArticleDynamicEmbedRendererPr
               </a>
             </div>
           </aside>
+        );
+      }
+
+      case 'mini_exam': {
+        const examId = String(seg.attrs.exam || seg.attrs.id || '').trim();
+        if (!examId) return null;
+        const limitVal = parseInt(String(seg.attrs.limit || '5'), 10) || 5;
+        return (
+          <Suspense
+            key={`embed-mini-exam-${idx}`}
+            fallback={
+              <div className="my-5 rounded-2xl border border-blue-200 bg-slate-50 p-4 text-xs text-slate-500">
+                Đang tải bài chẩn đoán nhanh...
+              </div>
+            }
+          >
+            <MiniExamEmbedWidget
+              examId={examId}
+              limit={limitVal}
+              label={seg.attrs.label}
+              slug={safeSlug}
+              onClaimRoadmap={(payload) => {
+                if (onClaimMiniExamRoadmap) {
+                  onClaimMiniExamRoadmap(payload);
+                } else {
+                  onSelectCourse?.(undefined, payload.summaryText);
+                }
+              }}
+            />
+          </Suspense>
         );
       }
 

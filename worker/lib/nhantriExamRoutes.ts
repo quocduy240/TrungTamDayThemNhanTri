@@ -25,6 +25,10 @@ import {
   sanitizePositiveInt,
   selectAttemptsForGradebookSync,
 } from './nhantriExamOperationsCore.ts';
+import {
+  fetchTksLibraryViaBindingOrHttp,
+  handleNhanTriAdaptiveExamRoutes,
+} from './nhantriAdaptiveExamRoutes.ts';
 import type { WorkerEnv } from './types.ts';
 
 export * from './nhantriExamCore.ts';
@@ -58,6 +62,9 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
   if (!ready || !env.DB) {
     return json({ error: 'CSDL Kho Đề Nhân Trí chưa sẵn sàng.' }, 503);
   }
+
+  const adaptiveResponse = await handleNhanTriAdaptiveExamRoutes(ctx);
+  if (adaptiveResponse) return adaptiveResponse;
 
   // 1. Teacher / Admin: GET /api/nhantri/exams
   if (method === 'GET' && pathname === '/api/nhantri/exams') {
@@ -117,17 +124,18 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
     if (denied) return denied;
 
     const body = await readJson(ctx.request);
-    const baseUrl = sanitizeText(body.baseUrl, 200) || TKS_DEFAULT_BASE_URL;
+    let baseUrl = sanitizeText(body.baseUrl, 200) || TKS_DEFAULT_BASE_URL;
+    let transport: 'SERVICE_BINDING' | 'HTTP' | 'MANUAL_JSON' = 'MANUAL_JSON';
     let rawList: unknown[] = [];
 
     if (Array.isArray(body.exams)) {
       rawList = body.exams;
     } else {
       try {
-        const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/cf/library/export`, {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-        });
+        const fetched = await fetchTksLibraryViaBindingOrHttp(env, baseUrl);
+        transport = fetched.transport;
+        baseUrl = fetched.resolvedBaseUrl;
+        const res = fetched.response;
         if (!res.ok) {
           return json(
             {
@@ -169,7 +177,7 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
       if (didInsert) inserted += 1;
       else skipped += 1;
     }
-    return json({ ok: true, inserted, skipped, processed: inserted + skipped });
+    return json({ ok: true, inserted, skipped, processed: inserted + skipped, transport });
   }
 
   // 3. Student / Public: GET /api/nhantri/student/practice-exams

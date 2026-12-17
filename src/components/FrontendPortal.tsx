@@ -877,6 +877,16 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
               siteConfig={siteConfig}
               initialArticleSlug={initialArticleSlug}
               onOpenDiagnosticQuiz={() => setDiagnosticQuizOpen(true)}
+              onClaimMiniExamRoadmap={(payload) => {
+                openUnifiedSheet({
+                  source: payload.articleSlug ? `ARTICLE_MINI_EXAM_${payload.articleSlug}` : 'ARTICLE_MINI_EXAM',
+                  grade: payload.grade,
+                  level: payload.grade <= 5 ? 'CAP_1' : payload.grade <= 9 ? 'CAP_2' : 'CAP_3',
+                  selectedSubjects: [payload.subjectLabel],
+                  diagnosticSummary: payload.summaryText,
+                  note: `${payload.summaryText} · ${payload.recommendedAction}`,
+                });
+              }}
               onJumpToTarget={(courseId, linkedModule) => {
                 const modLower = String(linkedModule || '').toLowerCase();
                 if (

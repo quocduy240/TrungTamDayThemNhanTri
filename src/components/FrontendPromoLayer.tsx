@@ -24,6 +24,7 @@ import type {
   EducationLevelVisibilityConfig,
   SiteConfig,
 } from '../types';
+import type { MiniExamRoadmapClaimPayload } from './MiniExamEmbedWidget';
 export { FrontendBannerSlot, type FrontendBannerSlotProps } from './FrontendBannerSlot';
 
 const Gdpt2018FrontendTranscriptLookup = lazy(() =>
@@ -64,6 +65,7 @@ export interface FrontendEditorialFeedProps {
   initialArticleSlug?: string | null;
   onJumpToTarget?: (courseId?: string, linkedModule?: string) => void;
   onOpenDiagnosticQuiz?: () => void;
+  onClaimMiniExamRoadmap?: (payload: MiniExamRoadmapClaimPayload) => void;
 }
 
 export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
@@ -77,6 +79,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
   initialArticleSlug,
   onJumpToTarget,
   onOpenDiagnosticQuiz,
+  onClaimMiniExamRoadmap,
 }) => {
   const [activeArticle, setActiveArticle] = useState<EditorialArticle | null>(null);
   const [loadingArticleDetail, setLoadingArticleDetail] = useState(false);
@@ -541,6 +544,14 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                         onJumpToTarget?.(activeArticle.linkedCourseId, 'Chẩn đoán năng lực 5 phút');
                       }
                     };
+                    const handleEmbedMiniExamClaim = (payload: MiniExamRoadmapClaimPayload) => {
+                      closeArticleModal();
+                      if (onClaimMiniExamRoadmap) {
+                        onClaimMiniExamRoadmap(payload);
+                      } else {
+                        onJumpToTarget?.(activeArticle.linkedCourseId, payload.summaryText);
+                      }
+                    };
                     return (
                       <div className="mt-6">
                         <Suspense
@@ -561,6 +572,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                             siteConfig={siteConfig}
                             onSelectCourse={handleEmbedCourseSelect}
                             onOpenDiagnosticQuiz={handleEmbedDiagnosticOpen}
+                            onClaimMiniExamRoadmap={handleEmbedMiniExamClaim}
                           />
                         </Suspense>
                         <BrandedArticleImage
@@ -598,6 +610,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                               siteConfig={siteConfig}
                               onSelectCourse={handleEmbedCourseSelect}
                               onOpenDiagnosticQuiz={handleEmbedDiagnosticOpen}
+                              onClaimMiniExamRoadmap={handleEmbedMiniExamClaim}
                             />
                           </Suspense>
                         )}

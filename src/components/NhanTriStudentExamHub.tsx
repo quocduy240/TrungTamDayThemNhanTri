@@ -12,11 +12,16 @@ import {
   Play,
   Search,
   Sparkles,
+  Target,
+  Zap,
 } from 'lucide-react';
 import {
   fetchStudentPracticeExams,
+  fetchStudentRemedialSuggestions,
   fetchStudentTestExams,
+  generateRemedialExam,
   type NhanTriCuratedExam,
+  type StudentRemedialSuggestionsResponse,
 } from '../services/nhantriExamApi';
 import { formatTksSubjectLabel, isTrustedTksEmbedUrl, type TksNormalizedExam } from '../services/tksExamNormalizer';
 import { NhanTriExamRunnerModal } from './NhanTriExamRunnerModal';
@@ -71,10 +76,50 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
 
   const [runningExam, setRunningExam] = useState<NhanTriCuratedExam | null>(null);
   const [cbtExam, setCbtExam] = useState<TksNormalizedExam | null>(null);
+  const [remedial, setRemedial] = useState<StudentRemedialSuggestionsResponse | null>(null);
+  const [generatingRemedial, setGeneratingRemedial] = useState(false);
 
   useEffect(() => {
     if (studentClass) setClassInput(studentClass);
   }, [studentClass]);
+
+  const loadRemedialSuggestions = useCallback(async () => {
+    try {
+      const res = await fetchStudentRemedialSuggestions(studentId);
+      setRemedial(res);
+    } catch {
+      setRemedial(null);
+    }
+  }, [studentId]);
+
+  useEffect(() => {
+    void loadRemedialSuggestions();
+  }, [loadRemedialSuggestions]);
+
+  async function handleLaunchRemedial15m(attemptId?: string) {
+    const targetAttemptId = attemptId || remedial?.latestAttemptId;
+    if (!targetAttemptId || generatingRemedial) return;
+    setGeneratingRemedial(true);
+    setErrorMsg('');
+    try {
+      const res = await generateRemedialExam({
+        attemptId: targetAttemptId,
+        studentId,
+        targetCount: 10,
+      });
+      if (res.exam) {
+        setRunningExam(res.exam);
+      }
+      setActiveTab('practice');
+      await loadCurrentTab();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Chưa thể ghép đề ôn bù 15 phút lúc này.',
+      );
+    } finally {
+      setGeneratingRemedial(false);
+    }
+  }
 
   const loadCurrentTab = useCallback(async () => {
     setLoading(true);
@@ -160,6 +205,42 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Phase 14 Adaptive Zero-LLM Remedial Suggestion Banner */}
+      {remedial && remedial.weakTopics.length > 0 && remedial.latestAttemptId && (
+        <div className="rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50 via-white to-emerald-50/70 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="space-y-1.5 min-w-0">
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
+              <Target className="w-3.5 h-3.5 text-amber-700" />
+              <span>Gợi ý bù lỗ hổng kiến thức tự động (Top 3 chuyên đề yếu)</span>
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {remedial.weakTopics.map((item) => (
+                <span
+                  key={item.topic}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-xs font-bold text-slate-800"
+                >
+                  {item.topic}{' '}
+                  <span className="font-mono-num text-rose-700">({item.wrongCount} lỗi)</span>
+                </span>
+              ))}
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={generatingRemedial}
+            onClick={() => void handleLaunchRemedial15m(remedial.latestAttemptId)}
+            className="min-h-[42px] px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60"
+          >
+            {generatingRemedial ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Zap className="w-4 h-4" />
+            )}
+            <span>Luyện ngay 15 phút</span>
+          </button>
+        </div>
+      )}
 
       {/* Filters */}
       {activeTab === 'practice' ? (
@@ -387,8 +468,11 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
         studentId={studentId}
         studentName={studentName}
         className={classInput || studentClass}
+        generatingRemedial={generatingRemedial}
+        onGenerateRemedial={(attemptId) => void handleLaunchRemedial15m(attemptId)}
         onClose={() => {
           setRunningExam(null);
+          void loadRemedialSuggestions();
           if (activeTab === 'test') {
             void loadCurrentTab();
           }

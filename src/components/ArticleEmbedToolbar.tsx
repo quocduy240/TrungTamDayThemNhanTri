@@ -9,6 +9,7 @@ import {
   PlaySquare,
   Scale,
   Sparkles,
+  Target,
   Wand2,
   X,
 } from 'lucide-react';
@@ -46,7 +47,8 @@ type EmbedTabId =
   | 'innovation'
   | 'comparison'
   | 'social_proof'
-  | 'cta';
+  | 'cta'
+  | 'mini_exam';
 
 const EMBED_TABS: Array<{
   id: EmbedTabId;
@@ -54,6 +56,7 @@ const EMBED_TABS: Array<{
   icon: React.FC<{ className?: string }>;
 }> = [
   { id: 'course', label: 'Khóa học live', icon: BookOpen },
+  { id: 'mini_exam', label: 'Mini-Exam SEO', icon: Target },
   { id: 'innovation', label: '6 Phát minh', icon: Compass },
   { id: 'video', label: 'Video', icon: PlaySquare },
   { id: 'gallery', label: 'Thư viện ảnh', icon: Images },
@@ -81,6 +84,9 @@ export const ArticleEmbedToolbar: React.FC<ArticleEmbedToolbarProps> = ({
   const [ctaTarget, setCtaTarget] = useState<'DIAGNOSTIC_TEST' | 'REGISTER_TRIAL' | 'ZALO_CONSULT'>(
     'DIAGNOSTIC_TEST',
   );
+  const [miniExamId, setMiniExamId] = useState('nt_starter_toan12_practice');
+  const [miniExamLimit, setMiniExamLimit] = useState(5);
+  const [miniExamLabel, setMiniExamLabel] = useState('Chẩn đoán nhanh 5 phút');
 
   const courseOptions = useMemo(
     () =>
@@ -452,6 +458,57 @@ export const ArticleEmbedToolbar: React.FC<ArticleEmbedToolbarProps> = ({
             >
               <Sparkles className="h-3.5 w-3.5" />
               Chèn Hộp CTA
+            </button>
+          </div>
+        )}
+
+        {activeTab === 'mini_exam' && (
+          <div className="space-y-2.5">
+            <p className="font-bold text-slate-700">
+              Chèn bài Chẩn đoán nhanh Mini-Exam ngay giữa bài viết SEO (chấm Zero-LLM + tự điền form đăng ký):
+            </p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+              <input
+                type="text"
+                value={miniExamId}
+                onChange={(e) => setMiniExamId(e.target.value)}
+                placeholder="Mã đề (vd: nt_starter_toan12_practice)"
+                className="sm:col-span-5 min-h-[38px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-mono"
+              />
+              <input
+                type="text"
+                value={miniExamLabel}
+                onChange={(e) => setMiniExamLabel(e.target.value)}
+                placeholder="Nhãn hiển thị (vd: Chẩn đoán nhanh 5 phút)"
+                className="sm:col-span-5 min-h-[38px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+              />
+              <select
+                value={miniExamLimit}
+                onChange={(e) => setMiniExamLimit(Number(e.target.value) || 5)}
+                className="sm:col-span-2 min-h-[38px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold"
+              >
+                {[3, 5, 8, 10].map((n) => (
+                  <option key={n} value={n}>
+                    {n} câu
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const safeId = miniExamId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+                if (!safeId) return;
+                const safeLabel = miniExamLabel.trim().replace(/[|\]\n<>]/g, ' ').slice(0, 100);
+                const shortcode = safeLabel
+                  ? `[[embed:mini_exam:${safeId}|limit=${miniExamLimit}|label=${safeLabel}]]`
+                  : `[[embed:mini_exam:${safeId}|limit=${miniExamLimit}]]`;
+                onInsertShortcode(shortcode, `Đã chèn Mini-Exam "${safeId}" (${miniExamLimit} câu).`);
+              }}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-blue-900 px-4 py-1.5 font-bold text-white hover:bg-blue-800 cursor-pointer"
+            >
+              <Target className="h-3.5 w-3.5" />
+              Chèn Mini-Exam vào bài viết
             </button>
           </div>
         )}

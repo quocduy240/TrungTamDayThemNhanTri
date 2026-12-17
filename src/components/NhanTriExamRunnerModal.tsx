@@ -10,6 +10,7 @@ import {
   ShieldAlert,
   X,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import {
   submitNhanTriExam,
@@ -24,6 +25,8 @@ interface NhanTriExamRunnerModalProps {
   studentId?: string;
   studentName?: string;
   className?: string;
+  generatingRemedial?: boolean;
+  onGenerateRemedial?: (attemptId: string) => void;
   onClose: () => void;
   onOpenHybridCbt?: (exam: NhanTriCuratedExam) => void;
 }
@@ -33,6 +36,8 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
   studentId,
   studentName,
   className,
+  generatingRemedial = false,
+  onGenerateRemedial,
   onClose,
   onOpenHybridCbt,
 }) => {
@@ -233,7 +238,7 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
                 )}
               </div>
               {result.weakTopics && result.weakTopics.length > 0 && (
-                <div className="pt-2 border-t border-white/15 space-y-1.5">
+                <div className="pt-2 border-t border-white/15 space-y-2">
                   <p className="text-[11px] font-bold text-amber-200 uppercase tracking-wider">
                     Chuyên đề cần ôn bổ sung ngay:
                   </p>
@@ -247,6 +252,21 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
                       </span>
                     ))}
                   </div>
+                  {result.mode === 'practice' && onGenerateRemedial && (
+                    <button
+                      type="button"
+                      disabled={generatingRemedial}
+                      onClick={() => onGenerateRemedial(result.attemptId)}
+                      className="min-h-[40px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    >
+                      {generatingRemedial ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Zap className="w-3.5 h-3.5" />
+                      )}
+                      <span>Ghép đề ôn bù 15 phút ngay</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>

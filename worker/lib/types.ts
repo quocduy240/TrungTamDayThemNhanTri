@@ -92,8 +92,13 @@ export interface WorkerExecutionContext {
   waitUntil(promise: Promise<unknown>): void;
 }
 
+export interface ServiceFetcherLike {
+  fetch(input: Request | string, init?: RequestInit): Promise<Response>;
+}
+
 export interface WorkerEnv {
   ASSETS?: AssetsFetcher;
+  TKS_WORKER?: ServiceFetcherLike;
   DB?: D1Database;
   NHANTRI_KV?: KVNamespace;
   KV_CACHE?: KVNamespace;

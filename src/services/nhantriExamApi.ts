@@ -258,3 +258,112 @@ export async function submitNhanTriExam(
     },
   );
 }
+
+export interface GenerateRemedialExamResponse {
+  ok: boolean;
+  exam_id: string;
+  title: string;
+  weak_topics: NhanTriWeakTopic[];
+  total_questions: number;
+  duration_minutes: number;
+  exam?: NhanTriCuratedExam;
+}
+
+export interface StudentRemedialSuggestionItem {
+  topic: string;
+  wrongCount: number;
+  latestAttemptId: string;
+  latestExamId: string;
+}
+
+export interface StudentRemedialSuggestionsResponse {
+  ok: boolean;
+  studentId: string;
+  totalAttemptsAnalyzed: number;
+  latestAttemptId: string;
+  latestExamId: string;
+  weakTopics: StudentRemedialSuggestionItem[];
+}
+
+export interface PublicMiniExamQuestion {
+  id: string;
+  index: number;
+  stem: string;
+  topic?: string;
+  options: Array<{ key: string; text: string }>;
+  mediaUrls: string[];
+}
+
+export interface PublicMiniExamPayload {
+  ok?: boolean;
+  examId: string;
+  title: string;
+  subject: string;
+  grade: number;
+  total: number;
+  questions: PublicMiniExamQuestion[];
+}
+
+export interface PublicMiniExamCheckResult {
+  ok?: boolean;
+  examId: string;
+  title: string;
+  subject: string;
+  grade: number;
+  score: number;
+  total: number;
+  scoreScale10: number;
+  levelLabel: string;
+  weakTopics: string[];
+  recommendedAction: string;
+}
+
+export async function generateRemedialExam(payload: {
+  attemptId: string;
+  studentId?: string;
+  targetCount?: number;
+}): Promise<GenerateRemedialExamResponse> {
+  return apiRequest<GenerateRemedialExamResponse>('/api/nhantri/exams/generate-remedial', {
+    method: 'POST',
+    body: JSON.stringify({
+      attempt_id: payload.attemptId,
+      student_id: payload.studentId,
+      target_count: payload.targetCount ?? 10,
+    }),
+  });
+}
+
+export async function fetchStudentRemedialSuggestions(
+  studentId?: string,
+): Promise<StudentRemedialSuggestionsResponse> {
+  const qs = new URLSearchParams();
+  if (studentId?.trim()) qs.set('student_id', studentId.trim());
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<StudentRemedialSuggestionsResponse>(
+    `/api/nhantri/student/remedial-suggestions${suffix}`,
+  );
+}
+
+export async function fetchPublicMiniExam(
+  examId: string,
+  limit = 5,
+): Promise<PublicMiniExamPayload> {
+  const qs = new URLSearchParams({ limit: String(limit) });
+  return apiRequest<PublicMiniExamPayload>(
+    `/api/nhantri/public/mini-exam/${encodeURIComponent(examId)}?${qs.toString()}`,
+  );
+}
+
+export async function checkPublicMiniExam(
+  examId: string,
+  answers: Record<string, string>,
+  limit = 5,
+): Promise<PublicMiniExamCheckResult> {
+  return apiRequest<PublicMiniExamCheckResult>(
+    `/api/nhantri/public/mini-exam/${encodeURIComponent(examId)}/check`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ answers, limit }),
+    },
+  );
+}
