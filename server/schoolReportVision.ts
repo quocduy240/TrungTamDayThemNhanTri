@@ -1,4 +1,3 @@
-import { GoogleGenAI, Type } from '@google/genai';
 import {
   normalizeQualitativeMark,
   normalizeSubjectCode,
@@ -22,57 +21,59 @@ Hãy đọc chính xác tên học sinh, lớp trường, học kỳ và từng 
    - Chỉ trả về "Đ" hoặc "CĐ" (hoặc null nếu ô trống).
 3. Không bịa thêm điểm số nếu ô trống hoặc ảnh bị mờ; đặt confidence_overall thấp (< 0.80) nếu ảnh mờ, cắt xén hoặc khó đọc số.`;
 
-const SCHOOL_REPORT_RESPONSE_SCHEMA = {
-  type: Type.OBJECT,
-  properties: {
-    detected_student_name: {
-      type: Type.STRING,
-      description: 'Họ và tên học sinh đọc được trên ảnh (hoặc chuỗi rỗng nếu không thấy).',
-    },
-    detected_class: {
-      type: Type.STRING,
-      description: 'Lớp học tại trường, ví dụ 6A10, 9A5 (hoặc chuỗi rỗng).',
-    },
-    detected_semester: {
-      type: Type.STRING,
-      description: 'HK1 hoặc HK2.',
-    },
-    confidence_overall: {
-      type: Type.NUMBER,
-      description: 'Độ tin cậy tổng thể từ 0.0 đến 1.0 khi đọc ảnh.',
-    },
-    numeric_subjects: {
-      type: Type.ARRAY,
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          subject_code: { type: Type.STRING },
-          dgtx: { type: Type.ARRAY, items: { type: Type.NUMBER } },
-          gk: { type: Type.NUMBER, nullable: true },
-          ck: { type: Type.NUMBER, nullable: true },
-          tbm: { type: Type.NUMBER, nullable: true },
-          confidence: { type: Type.NUMBER },
+function buildSchoolReportResponseSchema(TypeEnum: typeof import('@google/genai').Type) {
+  return {
+    type: TypeEnum.OBJECT,
+    properties: {
+      detected_student_name: {
+        type: TypeEnum.STRING,
+        description: 'Họ và tên học sinh đọc được trên ảnh (hoặc chuỗi rỗng nếu không thấy).',
+      },
+      detected_class: {
+        type: TypeEnum.STRING,
+        description: 'Lớp học tại trường, ví dụ 6A10, 9A5 (hoặc chuỗi rỗng).',
+      },
+      detected_semester: {
+        type: TypeEnum.STRING,
+        description: 'HK1 hoặc HK2.',
+      },
+      confidence_overall: {
+        type: TypeEnum.NUMBER,
+        description: 'Độ tin cậy tổng thể từ 0.0 đến 1.0 khi đọc ảnh.',
+      },
+      numeric_subjects: {
+        type: TypeEnum.ARRAY,
+        items: {
+          type: TypeEnum.OBJECT,
+          properties: {
+            subject_code: { type: TypeEnum.STRING },
+            dgtx: { type: TypeEnum.ARRAY, items: { type: TypeEnum.NUMBER } },
+            gk: { type: TypeEnum.NUMBER, nullable: true },
+            ck: { type: TypeEnum.NUMBER, nullable: true },
+            tbm: { type: TypeEnum.NUMBER, nullable: true },
+            confidence: { type: TypeEnum.NUMBER },
+          },
+          required: ['subject_code', 'dgtx'],
         },
-        required: ['subject_code', 'dgtx'],
+      },
+      qualitative_subjects: {
+        type: TypeEnum.ARRAY,
+        items: {
+          type: TypeEnum.OBJECT,
+          properties: {
+            subject_code: { type: TypeEnum.STRING },
+            dgtx: { type: TypeEnum.ARRAY, items: { type: TypeEnum.STRING } },
+            gk: { type: TypeEnum.STRING, nullable: true },
+            ck: { type: TypeEnum.STRING, nullable: true },
+            tbm: { type: TypeEnum.STRING, nullable: true },
+          },
+          required: ['subject_code', 'dgtx'],
+        },
       },
     },
-    qualitative_subjects: {
-      type: Type.ARRAY,
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          subject_code: { type: Type.STRING },
-          dgtx: { type: Type.ARRAY, items: { type: Type.STRING } },
-          gk: { type: Type.STRING, nullable: true },
-          ck: { type: Type.STRING, nullable: true },
-          tbm: { type: Type.STRING, nullable: true },
-        },
-        required: ['subject_code', 'dgtx'],
-      },
-    },
-  },
-  required: ['confidence_overall', 'numeric_subjects', 'qualitative_subjects'],
-};
+    required: ['confidence_overall', 'numeric_subjects', 'qualitative_subjects'],
+  };
+}
 
 export interface VisionExtractResult {
   ok: true;
@@ -224,6 +225,19 @@ export async function extractSchoolReportWithGeminiVision(params: {
   }
 
   try {
+    let genaiModule: typeof import('@google/genai');
+    try {
+      genaiModule = await import('@google/genai');
+    } catch {
+      return {
+        ok: false,
+        reason: 'VISION_UNAVAILABLE',
+        error:
+          'SDK đọc ảnh bảng điểm (@google/genai) chưa khả dụng trong môi trường hiện tại. Ảnh đã được đưa vào hàng đợi để Giáo viên đối soát thủ công.',
+      };
+    }
+
+    const { GoogleGenAI, Type } = genaiModule;
     const ai = new GoogleGenAI({
       apiKey: resolvedApiKey,
       httpOptions: {
@@ -251,7 +265,7 @@ export async function extractSchoolReportWithGeminiVision(params: {
       config: {
         systemInstruction: SCHOOL_REPORT_SYSTEM_INSTRUCTION,
         responseMimeType: 'application/json',
-        responseSchema: SCHOOL_REPORT_RESPONSE_SCHEMA,
+        responseSchema: buildSchoolReportResponseSchema(Type),
       },
     });
 

@@ -14,6 +14,7 @@ import {
 } from './lib/socialPublisherRoutes.ts';
 import { handleNotebookLabelRoutes } from './lib/notebookLabelRoutes.ts';
 import { handleProgressCardRoutes } from './lib/progressCardRoutes.ts';
+import { handleLearningRadarRoutes } from './lib/learningRadarRoutes.ts';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
   FANPAGE_POSTS_FEED,
@@ -6971,6 +6972,11 @@ export async function handleApiRequest(
     request, method, pathname, url, env, user, requireRole, readJson, json, loadState,
   });
   if (progressCardResp) return progressCardResp;
+
+  const learningRadarResp = await handleLearningRadarRoutes({
+    request, method, pathname, url, env, user, requireRole, readJson, json, loadState,
+  });
+  if (learningRadarResp) return learningRadarResp;
 
   const publicReceiptMatch = pathname.match(/^\/api\/v1\/public\/receipt\/([^/]+)$/);
   if (method === 'GET' && publicReceiptMatch) {

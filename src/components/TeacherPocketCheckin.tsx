@@ -8,11 +8,21 @@ import {
   Loader2,
   RefreshCw,
   Share2,
+  Sparkles,
   XCircle,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { BRIGHT_TAG_OPTIONS } from '../lib/learningRadarCatalog';
 
 type RecitationStatus = 'GOOD' | 'NEED_HELP' | 'MISSING_HW';
+
+interface OpenInterventionHint {
+  count: number;
+  weakTopic: string;
+  status: string;
+  slaDueAt: string;
+  overdue: boolean;
+}
 
 interface PocketStudent {
   id: string;
@@ -69,6 +79,9 @@ export const TeacherPocketCheckin: React.FC = () => {
   const [copiedStudentId, setCopiedStudentId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string>('');
   const [error, setError] = useState<string>('');
+  const [openInterventionsByStudent, setOpenInterventionsByStudent] = useState<
+    Record<string, OpenInterventionHint>
+  >({});
 
   const loadData = useCallback(
     async (cls?: string, dateStr?: string) => {
@@ -107,6 +120,16 @@ export const TeacherPocketCheckin: React.FC = () => {
   useEffect(() => {
     void loadData(selectedClass || undefined, sessionDate);
   }, [selectedClass, sessionDate, loadData]);
+
+  useEffect(() => {
+    apiRequest<{ openByStudent?: Record<string, OpenInterventionHint> }>(
+      '/api/v1/learning-radar/summary-badges',
+    )
+      .then((res) => setOpenInterventionsByStudent(res.openByStudent || {}))
+      .catch(() => {
+        // non-blocking
+      });
+  }, []);
 
   const summary = useMemo(() => {
     let good = 0;
@@ -157,7 +180,7 @@ export const TeacherPocketCheckin: React.FC = () => {
     const currentTags = existing?.tags || [];
     const nextTags = currentTags.includes(tag)
       ? currentTags.filter((t) => t !== tag)
-      : [...currentTags, tag].slice(0, 4);
+      : [...currentTags, tag].slice(0, 6);
     void saveRecitation(student, currentStatus, nextTags);
   }
 
@@ -291,11 +314,30 @@ export const TeacherPocketCheckin: React.FC = () => {
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-sm font-extrabold text-slate-950 truncate">{st.fullName}</p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-sm font-extrabold text-slate-950 truncate">{st.fullName}</p>
+                      {openInterventionsByStudent[st.id] && (
+                        <span
+                          title={openInterventionsByStudent[st.id].weakTopic}
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
+                            openInterventionsByStudent[st.id].overdue
+                              ? 'bg-rose-600 text-white'
+                              : 'bg-amber-200 text-amber-950'
+                          }`}
+                        >
+                          Cần kèm ({openInterventionsByStudent[st.id].count})
+                        </span>
+                      )}
+                    </div>
                     <p className="text-[11px] text-slate-500 truncate">
                       <span className="font-mono-num font-bold text-slate-700">{st.code}</span> ·{' '}
                       {st.centerClass} · {st.school}
                     </p>
+                    {openInterventionsByStudent[st.id]?.weakTopic && (
+                      <p className="text-[11px] font-semibold text-rose-800 truncate mt-0.5">
+                        Gỡ nút thắt: {openInterventionsByStudent[st.id].weakTopic}
+                      </p>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -357,6 +399,36 @@ export const TeacherPocketCheckin: React.FC = () => {
                     <XCircle className="w-3.5 h-3.5 shrink-0" />
                     <span>Chưa BT</span>
                   </button>
+                </div>
+
+                {/* 2-Second BRIGHT:* Recognition Chips (stored in tags_json) */}
+                <div className="space-y-1">
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-amber-800 flex items-center gap-1">
+                    <Sparkles className="w-3 h-3" />
+                    <span>Điểm sáng (tùy chọn · 1 chạm)</span>
+                  </p>
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    {BRIGHT_TAG_OPTIONS.map((opt) => {
+                      const active = (log?.tags || []).includes(opt.code);
+                      return (
+                        <button
+                          key={opt.code}
+                          type="button"
+                          disabled={isSaving}
+                          title={opt.description}
+                          onClick={() => handleToggleTag(st, opt.code)}
+                          className={`min-h-[34px] px-2.5 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-amber-500 border-amber-600 text-slate-950 shadow-2xs'
+                              : 'bg-amber-50/70 border-amber-200 text-amber-950 hover:bg-amber-100'
+                          }`}
+                        >
+                          {active ? '★ ' : '+ '}
+                          {opt.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Quick Preset Tags */}

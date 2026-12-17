@@ -1,5 +1,6 @@
-import React from 'react';
-import { Calendar, GraduationCap, PhoneCall, Wallet } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertTriangle, Calendar, GraduationCap, PhoneCall, Wallet } from 'lucide-react';
+import { apiRequest } from '../lib/api';
 
 export interface CmsDailyQuickActionsBarProps {
   newLeadsCount: number;
@@ -22,6 +23,46 @@ export const CmsDailyQuickActionsBar: React.FC<CmsDailyQuickActionsBarProps> = (
   canSeeFinance,
   onNavigate,
 }) => {
+  const [radarBadge, setRadarBadge] = useState<{
+    under5Count: number;
+    openInterventionsCount: number;
+    overdueSlaCount: number;
+  }>({ under5Count: 0, openInterventionsCount: 0, overdueSlaCount: 0 });
+
+  useEffect(() => {
+    let mounted = true;
+    apiRequest<{
+      under5Count?: number;
+      openInterventionsCount?: number;
+      overdueSlaCount?: number;
+    }>('/api/v1/learning-radar/summary-badges')
+      .then((res) => {
+        if (!mounted) return;
+        setRadarBadge({
+          under5Count: Number(res.under5Count || 0),
+          openInterventionsCount: Number(res.openInterventionsCount || 0),
+          overdueSlaCount: Number(res.overdueSlaCount || 0),
+        });
+      })
+      .catch(() => {
+        // non-blocking badge
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  function openRadarTab() {
+    try {
+      sessionStorage.setItem('nhantri_scores_tab', 'RADAR');
+    } catch {
+      // ignore storage error
+    }
+    onNavigate('scores');
+  }
+
+  const alertTotal = radarBadge.under5Count + radarBadge.openInterventionsCount;
+
   return (
     <section
       aria-label="Việc cần làm hôm nay"
@@ -36,7 +77,7 @@ export const CmsDailyQuickActionsBar: React.FC<CmsDailyQuickActionsBarProps> = (
         </span>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-2.5">
         <button
           type="button"
           onClick={() => onNavigate('leads')}
@@ -108,6 +149,28 @@ export const CmsDailyQuickActionsBar: React.FC<CmsDailyQuickActionsBarProps> = (
             }`}
           >
             {activeMakeupsCount}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={openRadarTab}
+          className="col-span-2 lg:col-span-1 min-h-[44px] px-3 py-2.5 rounded-xl border border-rose-200 hover:border-rose-400 bg-gradient-to-r from-rose-50 to-amber-50 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" />
+            <span className="text-xs font-bold text-slate-900 truncate">HS dưới 5.0 / SLA</span>
+          </span>
+          <span
+            className={`font-mono-num text-xs font-extrabold px-2 py-0.5 rounded-full shrink-0 ${
+              radarBadge.overdueSlaCount > 0 || radarBadge.under5Count > 0
+                ? 'bg-rose-600 text-white'
+                : alertTotal > 0
+                  ? 'bg-amber-200 text-amber-950'
+                  : 'bg-emerald-100 text-emerald-800'
+            }`}
+          >
+            {radarBadge.under5Count}/{radarBadge.openInterventionsCount}
           </span>
         </button>
       </div>

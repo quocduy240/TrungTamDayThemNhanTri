@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   Camera,
   Check,
@@ -7,6 +7,7 @@ import {
   FileSpreadsheet,
   Pencil,
   Printer,
+  Radar,
   Sparkles,
   Upload,
   X,
@@ -30,6 +31,10 @@ import { SchoolScoresBackendHub } from './SchoolScoresBackendHub';
 import { formatExamTypeLabel, SCORE_EXAM_TYPE_OPTIONS } from '../lib/scoreSmartEngine';
 import type { QuickDrawerTarget } from './EntityQuickDrawer';
 import type { ScoreExamType } from '../types';
+
+const LearningRadarDashboard = lazy(() =>
+  import('./LearningRadarDashboard').then((m) => ({ default: m.LearningRadarDashboard })),
+);
 
 interface ScoresAiModuleProps {
   workspace: WorkspacePayload;
@@ -68,6 +73,18 @@ export const ScoresAiModule: React.FC<ScoresAiModuleProps> = ({
   const [selectedStudentId, setSelectedStudentId] = useState<string>(
     initialStudentId || workspace.students[0]?.id || '',
   );
+  const [scoresViewTab, setScoresViewTab] = useState<'GRADEBOOK' | 'RADAR'>(() => {
+    try {
+      const target = sessionStorage.getItem('nhantri_scores_tab');
+      if (target === 'RADAR') {
+        sessionStorage.removeItem('nhantri_scores_tab');
+        return 'RADAR';
+      }
+    } catch {
+      // ignore storage error
+    }
+    return 'GRADEBOOK';
+  });
   const [printReportOpen, setPrintReportOpen] = useState(false);
   const [smartImportOpen, setSmartImportOpen] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
@@ -286,6 +303,50 @@ export const ScoresAiModule: React.FC<ScoresAiModuleProps> = ({
         </div>
       )}
 
+      {canBulkImport && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+          <button
+            type="button"
+            onClick={() => setScoresViewTab('GRADEBOOK')}
+            className={`min-h-[42px] px-4 rounded-xl text-xs font-extrabold border cursor-pointer transition-colors ${
+              scoresViewTab === 'GRADEBOOK'
+                ? 'bg-blue-950 text-white border-blue-950'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            Học bạ GDPT 2018 &amp; Nhập điểm
+          </button>
+          <button
+            type="button"
+            onClick={() => setScoresViewTab('RADAR')}
+            className={`min-h-[42px] px-4 rounded-xl text-xs font-extrabold border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              scoresViewTab === 'RADAR'
+                ? 'bg-amber-500 text-slate-950 border-amber-500'
+                : 'bg-amber-50/70 text-amber-950 border-amber-200 hover:bg-amber-100'
+            }`}
+          >
+            <Radar className="w-4 h-4" />
+            <span>Radar &amp; Khen thưởng (Thước Đôi)</span>
+          </button>
+        </div>
+      )}
+
+      {canBulkImport && scoresViewTab === 'RADAR' ? (
+        <Suspense
+          fallback={
+            <div className="p-10 text-center text-xs text-slate-500 bg-white border border-slate-200 rounded-2xl">
+              Đang tải Radar Học Tập Toàn Diện &amp; Xưởng In Giấy Khen...
+            </div>
+          }
+        >
+          <LearningRadarDashboard
+            students={workspace.students}
+            viewerRole={workspace.user.role}
+            viewerName={workspace.user.name}
+          />
+        </Suspense>
+      ) : (
+        <>
       {/* Circular 22 School Gradebook Sync, 3-Column Reconciliation, Excel Class Grid & 1-Touch .xlsx Import */}
       {canBulkImport && (
         <SchoolScoresBackendHub
@@ -695,6 +756,8 @@ export const ScoresAiModule: React.FC<ScoresAiModuleProps> = ({
           setSuccessMsg(msg);
         }}
       />
+        </>
+      )}
     </div>
   );
 };
