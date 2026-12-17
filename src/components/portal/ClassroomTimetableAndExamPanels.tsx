@@ -18,6 +18,9 @@ const StudentPracticeArena = lazy(() =>
 const ExamSmartWorkbench = lazy(() =>
   import('../ExamSmartWorkbench').then((m) => ({ default: m.ExamSmartWorkbench })),
 );
+const NhanTriStudentExamHub = lazy(() =>
+  import('../NhanTriStudentExamHub').then((m) => ({ default: m.NhanTriStudentExamHub })),
+);
 
 const DAYS: DayOfWeek[] = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 const DAY_LABELS: Record<DayOfWeek, string> = {
@@ -319,6 +322,20 @@ export const ClassroomExamLibrarySection: React.FC<ClassroomExamLibrarySectionPr
             currentUser={currentUser}
             student={student}
             liveExams={liveExams}
+          />
+        </Suspense>
+
+        <Suspense
+          fallback={
+            <div className="p-5 bg-white border border-slate-200 rounded-2xl text-xs text-slate-500">
+              Đang tải Kho Thực hành &amp; Bài Kiểm thử theo lớp Nhân Trí...
+            </div>
+          }
+        >
+          <NhanTriStudentExamHub
+            studentId={student?.id || currentUser?.linkedStudentId || currentUser?.id}
+            studentName={student?.fullName || currentUser?.name}
+            studentClass={student?.centerClass || ''}
           />
         </Suspense>
 

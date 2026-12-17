@@ -8,6 +8,7 @@ import { registerSocialPublisherExpressRoutes } from './server/socialPublisherEx
 import { registerNotebookLabelExpressRoutes } from './server/notebookLabelExpressRoutes.ts';
 import { registerProgressCardExpressRoutes } from './server/progressCardExpressRoutes.ts';
 import { registerLearningRadarExpressRoutes } from './server/learningRadarExpressRoutes.ts';
+import { registerNhanTriExamExpressRoutes } from './server/nhantriExamExpressRoutes.ts';
 import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
@@ -11700,6 +11701,7 @@ async function startServer() {
   registerNotebookLabelExpressRoutes({ app, requireAuth });
   registerProgressCardExpressRoutes({ app, loadDb, requireAuth });
   registerLearningRadarExpressRoutes({ app, loadDb, requireAuth });
+  registerNhanTriExamExpressRoutes({ app, requireAuth });
   registerSeoExpressRoutes(app, loadDb);
 
   if (!isProd) {

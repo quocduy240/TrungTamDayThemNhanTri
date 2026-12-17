@@ -1,5 +1,5 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { BookOpen, CheckCircle2, Clock, Eye, EyeOff, Globe, Printer, RotateCcw, XCircle } from 'lucide-react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { BookOpen, CheckCircle2, ClipboardCheck, Clock, Eye, EyeOff, Globe, Printer, RotateCcw, Sparkles, XCircle } from 'lucide-react';
 import type { NationalExam, SiteConfig } from '../types';
 import { apiRequest, type WorkspacePayload } from '../lib/api';
 import { isGradePublished, sanitizeLevelVisibility } from '../lib/gradeLevelConfig';
@@ -12,6 +12,12 @@ import { ModuleQuickGuideBar } from './ModuleQuickGuideBar';
 
 const TksExamBankPanel = lazy(() =>
   import('./TksExamBankPanel').then((m) => ({ default: m.TksExamBankPanel })),
+);
+const NhanTriExamCuratorPanel = lazy(() =>
+  import('./NhanTriExamCuratorPanel').then((m) => ({ default: m.NhanTriExamCuratorPanel })),
+);
+const NhanTriStudentExamHub = lazy(() =>
+  import('./NhanTriStudentExamHub').then((m) => ({ default: m.NhanTriStudentExamHub })),
 );
 
 interface ExamLibraryModuleProps {
@@ -38,7 +44,22 @@ export const ExamLibraryModule: React.FC<ExamLibraryModuleProps> = ({
   siteConfig,
   onRefresh,
 }) => {
-  const [librarySubTab, setLibrarySubTab] = useState<'EXAMS' | 'TKS_BANK' | 'LESSON_PREPS'>('EXAMS');
+  const [librarySubTab, setLibrarySubTab] = useState<'EXAMS' | 'CURATOR' | 'STUDENT_HUB' | 'TKS_BANK' | 'LESSON_PREPS'>('EXAMS');
+  const isStaffCurator = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(workspace.user.role);
+  const availableClasses = useMemo(() => {
+    const set = new Set<string>();
+    (workspace.students || []).forEach((s) => {
+      if (s.centerClass) set.add(s.centerClass);
+    });
+    (workspace.timetable || []).forEach((t) => {
+      if (t.centerClass) set.add(t.centerClass);
+    });
+    return Array.from(set);
+  }, [workspace.students, workspace.timetable]);
+  const linkedStudent = useMemo(
+    () => (workspace.students || []).find((s) => s.id === workspace.user.linkedStudentId) || null,
+    [workspace.students, workspace.user.linkedStudentId],
+  );
   const [levelFilter, setLevelFilter] = useState<'ALL' | 'CAP_1' | 'CAP_2' | 'CAP_3'>('ALL');
   const [showHiddenLevels, setShowHiddenLevels] = useState(false);
   const [activeExam, setActiveExam] = useState<NationalExam | null>(null);
@@ -377,6 +398,32 @@ export const ExamLibraryModule: React.FC<ExamLibraryModuleProps> = ({
           <BookOpen className="w-4 h-4" />
           <span>Kho Đề thi chuẩn Quốc gia ({visibleExams.length})</span>
         </button>
+        {isStaffCurator && (
+          <button
+            type="button"
+            onClick={() => setLibrarySubTab('CURATOR')}
+            className={`min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+              librarySubTab === 'CURATOR'
+                ? 'bg-amber-500 text-slate-950 shadow-xs'
+                : 'bg-amber-50 border border-amber-200 text-amber-950 hover:bg-amber-100'
+            }`}
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>Duyệt &amp; Cá nhân hóa Đề</span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setLibrarySubTab('STUDENT_HUB')}
+          className={`min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+            librarySubTab === 'STUDENT_HUB'
+              ? 'bg-emerald-700 text-white shadow-xs'
+              : 'bg-emerald-50 border border-emerald-200 text-emerald-950 hover:bg-emerald-100'
+          }`}
+        >
+          <ClipboardCheck className="w-4 h-4" />
+          <span>Thực hành &amp; Kiểm thử</span>
+        </button>
         <button
           type="button"
           onClick={() => setLibrarySubTab('TKS_BANK')}
@@ -403,7 +450,31 @@ export const ExamLibraryModule: React.FC<ExamLibraryModuleProps> = ({
         </button>
       </div>
 
-      {librarySubTab === 'TKS_BANK' ? (
+      {librarySubTab === 'CURATOR' && isStaffCurator ? (
+        <Suspense
+          fallback={
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
+              Đang tải Trình Duyệt &amp; Cá nhân hóa Kho Đề Nhân Trí...
+            </div>
+          }
+        >
+          <NhanTriExamCuratorPanel availableClasses={availableClasses} />
+        </Suspense>
+      ) : librarySubTab === 'STUDENT_HUB' ? (
+        <Suspense
+          fallback={
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
+              Đang tải Kho Thực hành &amp; Bài Kiểm thử Nhân Trí...
+            </div>
+          }
+        >
+          <NhanTriStudentExamHub
+            studentId={linkedStudent?.id || workspace.user.linkedStudentId || workspace.user.id}
+            studentName={linkedStudent?.fullName || workspace.user.name}
+            studentClass={linkedStudent?.centerClass || ''}
+          />
+        </Suspense>
+      ) : librarySubTab === 'TKS_BANK' ? (
         <Suspense
           fallback={
             <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">

@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
+  ClipboardCheck,
   Download,
   FileText,
   Globe,
@@ -19,6 +20,9 @@ import { LibraryLeadGateModal, type LibraryGateItem } from './LibraryLeadGateMod
 const TksExamBankPanel = lazy(() =>
   import('./TksExamBankPanel').then((m) => ({ default: m.TksExamBankPanel })),
 );
+const NhanTriStudentExamHub = lazy(() =>
+  import('./NhanTriStudentExamHub').then((m) => ({ default: m.NhanTriStudentExamHub })),
+);
 
 const SOFT_UNLOCK_SESSION_KEY = 'nhantri_lib_soft_unlock_v1';
 
@@ -27,7 +31,7 @@ interface PublicLibraryPreviewSectionProps {
   lessonPreps: LessonPrepRecord[];
   currentUser: AuthUser | null;
   seasonTheme: SeasonVisualTheme;
-  initialTab?: 'EXAMS' | 'TKS_BANK' | 'PREPS';
+  initialTab?: 'EXAMS' | 'NHANTRI_HUB' | 'TKS_BANK' | 'PREPS';
   onRequireLogin: () => void;
   onStartExam: (exam: NationalExam) => void;
   onOpenTrialForItem?: (item: LibraryGateItem) => void;
@@ -53,7 +57,7 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
   onStartExam,
   onOpenTrialForItem,
 }) => {
-  const [activeTab, setActiveTab] = useState<'EXAMS' | 'TKS_BANK' | 'PREPS'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'EXAMS' | 'NHANTRI_HUB' | 'TKS_BANK' | 'PREPS'>(initialTab);
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
@@ -194,6 +198,18 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('NHANTRI_HUB')}
+              className={`min-h-[42px] px-4 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer inline-flex items-center gap-2 ${
+                activeTab === 'NHANTRI_HUB'
+                  ? 'bg-emerald-700 text-white shadow-sm'
+                  : 'bg-emerald-50 border border-emerald-200 text-emerald-950 hover:bg-emerald-100'
+              }`}
+            >
+              <ClipboardCheck className="w-4 h-4" />
+              <span>Thực hành &amp; Kiểm thử</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('TKS_BANK')}
               className={`min-h-[42px] px-4 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer inline-flex items-center gap-2 ${
                 activeTab === 'TKS_BANK'
@@ -219,8 +235,21 @@ export const PublicLibraryPreviewSection: React.FC<PublicLibraryPreviewSectionPr
           </div>
         </div>
 
-        {/* TKS CBT Exam Bank Tab (Lazy-loaded) */}
-        {activeTab === 'TKS_BANK' ? (
+        {/* Curated Practice & Test Hub OR TKS CBT Exam Bank Tab (Lazy-loaded) */}
+        {activeTab === 'NHANTRI_HUB' ? (
+          <Suspense
+            fallback={
+              <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
+                Đang tải Kho Thực hành &amp; Bài Kiểm thử Nhân Trí...
+              </div>
+            }
+          >
+            <NhanTriStudentExamHub
+              studentId={currentUser?.linkedStudentId || currentUser?.id}
+              studentName={currentUser?.name}
+            />
+          </Suspense>
+        ) : activeTab === 'TKS_BANK' ? (
           <Suspense
             fallback={
               <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
