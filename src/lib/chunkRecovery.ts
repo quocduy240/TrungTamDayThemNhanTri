@@ -153,6 +153,23 @@ export function installGlobalChunkErrorRecovery(): void {
       .catch(() => undefined);
   };
 
+  if ('serviceWorker' in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloadInFlight) return;
+      const now = Date.now();
+      try {
+        const last = Number(window.sessionStorage.getItem(CHUNK_RELOAD_STORAGE_KEY) || 0);
+        if (Number.isFinite(last) && last > 0 && now - last < CHUNK_RELOAD_COOLDOWN_MS) return;
+        window.sessionStorage.setItem(CHUNK_RELOAD_STORAGE_KEY, String(now));
+      } catch {
+        return;
+      }
+      reloadInFlight = true;
+      window.location.reload();
+    });
+  }
+
   checkForSwUpdate();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
