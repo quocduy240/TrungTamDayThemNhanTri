@@ -144,7 +144,7 @@ export default defineConfig(() => {
         resolveDependencies: (_filename, deps) =>
           deps.filter(
             (dep) =>
-              !/vendor-(katex-mafs-three|recharts|xlsx|mammoth|firebase)/.test(dep),
+              !/vendor-(katex|mafs|three|recharts|xlsx|mammoth|firebase)/.test(dep),
           ),
       },
       rolldownOptions: {
@@ -182,8 +182,18 @@ export default defineConfig(() => {
                 priority: 24,
               },
               {
-                name: 'vendor-katex-mafs-three',
-                test: /node_modules[\\/](?:katex|mafs|three)/,
+                name: 'vendor-katex',
+                test: /node_modules[\\/]katex/,
+                priority: 24,
+              },
+              {
+                name: 'vendor-mafs',
+                test: /node_modules[\\/]mafs/,
+                priority: 24,
+              },
+              {
+                name: 'vendor-three',
+                test: /node_modules[\\/]three/,
                 priority: 24,
               },
               {

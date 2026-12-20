@@ -189,7 +189,10 @@ export async function handleNhanTriAdaptiveExamRoutes(
     }
     const exam = mapExamRow(row);
     const payload = buildPublicMiniExamPayload(exam, limit);
-    return json({ ok: true, ...payload });
+    const res = json({ ok: true, ...payload });
+    const cachedHeaders = new Headers(res.headers);
+    cachedHeaders.set('Cache-Control', 'public, max-age=180, s-maxage=600, stale-while-revalidate=900');
+    return new Response(res.body, { status: res.status, headers: cachedHeaders });
   }
 
   // 4. Public SEO Mini-Exam Check: POST /api/nhantri/public/mini-exam/:examId/check

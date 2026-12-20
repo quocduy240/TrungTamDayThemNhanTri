@@ -65,6 +65,7 @@ export function registerNhanTriTksBankExpressRoutes(deps: {
   app.get('/api/nhantri/tks-bank/stats', (_req, res) => {
     const published = readExams().filter((e) => e.visibility === 'published' && e.usageMode === 'practice');
     const totalQuestions = published.reduce((acc, ex) => acc + Math.max(ex.totalQuestions, countStructuredQuestions(ex)), 0);
+    res.setHeader('Cache-Control', 'public, max-age=60');
     res.json({
       ok: true,
       totalExams: published.length,
@@ -101,7 +102,8 @@ export function registerNhanTriTksBankExpressRoutes(deps: {
         return b.updatedAt.localeCompare(a.updatedAt);
       });
 
-    const slice = filtered.slice(offset, offset + limit).map(formatExamForTksBankResponse);
+    const slice = filtered.slice(offset, offset + limit).map((ex) => formatExamForTksBankResponse(ex, false));
+    res.setHeader('Cache-Control', 'public, max-age=60');
     res.json({
       ok: true,
       source: 'nhantri_local_bank',

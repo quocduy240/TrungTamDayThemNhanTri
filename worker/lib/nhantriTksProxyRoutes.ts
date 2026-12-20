@@ -7,6 +7,7 @@ import {
 import { mapExamRow } from './nhantriExamD1Store.ts';
 import { sanitizePositiveInt } from './nhantriExamOperationsCore.ts';
 import type { NhanTriExamRouteContext } from './nhantriExamRoutes.ts';
+import { SECURITY_HEADERS } from './security.ts';
 import type { WorkerEnv } from './types.ts';
 
 const SUBJECT_LABELS: Record<string, string> = {
@@ -23,6 +24,17 @@ const SUBJECT_LABELS: Record<string, string> = {
 };
 
 const KV_PREFIX = 'nhantri_tks_bank_v3:';
+
+function cachedPublicJson(data: unknown, maxAge = 120, sMaxAge = 300): Response {
+  return new Response(JSON.stringify(data), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': `public, max-age=${maxAge}, s-maxage=${sMaxAge}, stale-while-revalidate=600`,
+      ...SECURITY_HEADERS,
+    },
+  });
+}
 
 async function fetchUpstreamTksPath(env: WorkerEnv, path: string): Promise<Response | null> {
   if (env.TKS_WORKER && typeof env.TKS_WORKER.fetch === 'function') {
@@ -74,14 +86,41 @@ function hasInteractiveQuestions(exam: NhanTriCuratedExam): boolean {
     ...exam.sections.part3_short_answer,
     ...exam.sections.other,
   ];
-  if (all.length === 0) return false;
-  return all.some((q) => !q.id.startsWith('bp_'));
+  return all.length > 0 && all.some((q) => !q.id.startsWith('bp_'));
 }
 
-export function formatExamForTksBankResponse(exam: NhanTriCuratedExam): Record<string, unknown> {
+export function formatExamSummaryForBankList(row: Record<string, unknown>): Record<string, unknown> {
+  const subject = String(row.subject || 'toan').toLowerCase();
+  const embedRoomUrl = String(row.embed_room_url || '');
+  const teacherNote = String(row.teacher_note || '');
+  const isInteractive = Number(row.is_interactive || 0) === 1;
+  return {
+    id: String(row.id || ''),
+    source: 'nhantri',
+    sourceSystem: String(row.source_system || 'thuvientks_migrated'),
+    sourceExamId: String(row.source_exam_id || row.id || ''),
+    accessCode: String(row.access_code || ''),
+    contentHash: String(row.content_hash || ''),
+    title: String(row.custom_title || row.title || ''),
+    subject,
+    subjectLabel: SUBJECT_LABELS[subject] || subject.toUpperCase(),
+    grade: Number(row.grade || 12),
+    difficulty: teacherNote.includes('Nâng cao') ? 'Nâng cao' : 'Chuẩn BGD 2025',
+    teacherNote,
+    durationMinutes: Number(row.duration_minutes || 90),
+    totalQuestions: Number(row.total_questions || 0),
+    hasAiSolutions: Number(row.show_ai_solution ?? 1) !== 0,
+    isNativeInteractive: isInteractive,
+    pdfUrl: isPdfOrExternalUrl(embedRoomUrl) ? embedRoomUrl : '',
+    embedRoomUrl,
+    syncedAt: String(row.synced_at || row.updated_at || ''),
+  };
+}
+
+export function formatExamForTksBankResponse(exam: NhanTriCuratedExam, includeSections = true): Record<string, unknown> {
   const interactive = hasInteractiveQuestions(exam);
   const pdfUrl = isPdfOrExternalUrl(exam.embedRoomUrl) ? exam.embedRoomUrl : '';
-  return {
+  const base: Record<string, unknown> = {
     id: exam.id,
     source: 'nhantri',
     sourceSystem: exam.sourceSystem,
@@ -100,16 +139,19 @@ export function formatExamForTksBankResponse(exam: NhanTriCuratedExam): Record<s
     isNativeInteractive: interactive,
     pdfUrl,
     embedRoomUrl: exam.embedRoomUrl,
-    sections: interactive
+    syncedAt: exam.syncedAt,
+  };
+  if (includeSections) {
+    base.sections = interactive
       ? {
           part1_mcq: exam.sections.part1_mcq.map((q) => ({ ...q, correctAnswer: undefined, explanation: undefined })),
           part2_true_false: exam.sections.part2_true_false.map((q) => ({ ...q, correctAnswer: undefined, explanation: undefined })),
           part3_short_answer: exam.sections.part3_short_answer.map((q) => ({ ...q, correctAnswer: undefined, explanation: undefined })),
           other: exam.sections.other.map((q) => ({ ...q, correctAnswer: undefined, explanation: undefined })),
         }
-      : exam.sections,
-    syncedAt: exam.syncedAt,
-  };
+      : exam.sections;
+  }
+  return base;
 }
 
 async function fetchUpstreamFallbackExams(env: WorkerEnv, limit: number): Promise<{ exams: NhanTriCuratedExam[]; total: number }> {
@@ -117,14 +159,11 @@ async function fetchUpstreamFallbackExams(env: WorkerEnv, limit: number): Promis
   if (env.NHANTRI_KV) {
     try {
       const cached = await env.NHANTRI_KV.get(cacheKey);
-      if (cached) {
-        return JSON.parse(cached) as { exams: NhanTriCuratedExam[]; total: number };
-      }
+      if (cached) return JSON.parse(cached) as { exams: NhanTriCuratedExam[]; total: number };
     } catch {
       // ignore KV parse errors
     }
   }
-
   const res = await fetchUpstreamTksPath(env, `/api/exams?limit=${Math.min(50, limit)}&page=1`);
   if (!res) return { exams: [], total: 0 };
   try {
@@ -157,9 +196,7 @@ async function fetchUpstreamExamBlueprints(env: WorkerEnv, sourceExamId: string)
   const res = await fetchUpstreamTksPath(env, `/api/exams/${encodeURIComponent(sourceExamId)}`);
   if (!res) return null;
   try {
-    const payload = (await res.json()) as {
-      data?: { exam?: Record<string, unknown>; blueprints?: Record<string, unknown>[] };
-    };
+    const payload = (await res.json()) as { data?: { exam?: Record<string, unknown>; blueprints?: Record<string, unknown>[] } };
     const examRaw = payload?.data?.exam;
     if (!examRaw) return null;
     const norm = normalizeImportedTksExam({
@@ -182,7 +219,7 @@ export async function handleNhanTriTksBankRoutes(ctx: NhanTriExamRouteContext): 
   if (!pathname.startsWith('/api/nhantri/tks-bank/')) return null;
   if (!env.DB) return json({ error: 'CSDL Kho đề chưa sẵn sàng.' }, 503);
 
-  // 1. GET /api/nhantri/tks-bank/stats
+  // 1. GET /api/nhantri/tks-bank/stats (Edge cached 5m)
   if (method === 'GET' && pathname === '/api/nhantri/tks-bank/stats') {
     const row = await env.DB.prepare(
       "SELECT COUNT(*) AS cnt, COALESCE(SUM(total_questions), 0) AS q_sum FROM nhantri_exams WHERE visibility = 'published' AND usage_mode = 'practice'",
@@ -200,17 +237,14 @@ export async function handleNhanTriTksBankRoutes(ctx: NhanTriExamRouteContext): 
       }
     }
 
-    return json({
-      ok: true,
-      totalExams,
-      totalQuestions,
-      totalAiSolutions: totalExams,
-      source,
-      updatedAt: new Date().toISOString(),
-    });
+    return cachedPublicJson(
+      { ok: true, totalExams, totalQuestions, totalAiSolutions: totalExams, source, updatedAt: new Date().toISOString() },
+      120,
+      300,
+    );
   }
 
-  // 2. GET /api/nhantri/tks-bank/exams
+  // 2. GET /api/nhantri/tks-bank/exams (Slim column projection + Edge cached 5m)
   if (method === 'GET' && pathname === '/api/nhantri/tks-bank/exams') {
     const q = sanitizeText(url.searchParams.get('q'), 120).toLowerCase();
     const subject = sanitizeText(url.searchParams.get('subject'), 40).toLowerCase();
@@ -230,7 +264,7 @@ export async function handleNhanTriTksBankRoutes(ctx: NhanTriExamRouteContext): 
       params.push(Math.round(grade));
     }
     if (q) {
-      clauses.push('(LOWER(title) LIKE ? OR LOWER(COALESCE(custom_title, \'\')) LIKE ? OR LOWER(COALESCE(access_code, \'\')) LIKE ?)');
+      clauses.push("(LOWER(title) LIKE ? OR LOWER(COALESCE(custom_title, '')) LIKE ? OR LOWER(COALESCE(access_code, '')) LIKE ?)");
       const like = `%${q}%`;
       params.push(like, like, like);
     }
@@ -242,39 +276,32 @@ export async function handleNhanTriTksBankRoutes(ctx: NhanTriExamRouteContext): 
     const dbTotal = Number(countRow?.cnt || 0);
 
     const rows = await env.DB.prepare(
-      `SELECT * FROM nhantri_exams WHERE ${whereSql} ORDER BY CASE WHEN source_system = 'thuvientks_migrated' THEN 1 ELSE 0 END ASC, updated_at DESC LIMIT ? OFFSET ?`,
+      `SELECT id, source_system, source_exam_id, content_hash, access_code, title, custom_title, subject, grade, duration_minutes, total_questions, teacher_note, show_ai_solution, embed_room_url, synced_at, updated_at, CASE WHEN COALESCE(sections_json, '') LIKE '%"stem"%' AND COALESCE(sections_json, '') NOT LIKE '%"id":"bp_%' THEN 1 ELSE 0 END AS is_interactive FROM nhantri_exams WHERE ${whereSql} ORDER BY CASE WHEN source_system = 'thuvientks_migrated' THEN 1 ELSE 0 END ASC, updated_at DESC LIMIT ? OFFSET ?`,
     )
       .bind(...params, limit, offset)
       .all<Record<string, unknown>>();
 
-    let exams = (rows.results || []).map((r) => mapExamRow(r));
+    const formatted = (rows.results || []).map(formatExamSummaryForBankList);
     let total = dbTotal;
     let source = 'nhantri_d1';
 
     if (dbTotal < 10 && page === 1) {
       const upstream = await fetchUpstreamFallbackExams(env, limit);
-      const seen = new Set(exams.map((e) => e.sourceExamId || e.id));
+      const seen = new Set(formatted.map((e) => String(e.sourceExamId || e.id)));
       for (const ex of upstream.exams) {
         if (subject && subject !== 'all' && ex.subject.toLowerCase() !== subject) continue;
         if (Number.isFinite(grade) && grade >= 1 && grade <= 12 && ex.grade !== Math.round(grade)) continue;
         if (q && !`${ex.title} ${ex.accessCode}`.toLowerCase().includes(q)) continue;
         if (!seen.has(ex.sourceExamId)) {
           seen.add(ex.sourceExamId);
-          exams.push(ex);
+          formatted.push(formatExamForTksBankResponse(ex, false));
         }
       }
-      total = Math.max(dbTotal, upstream.total, exams.length);
+      total = Math.max(dbTotal, upstream.total, formatted.length);
       source = 'nhantri_edge_bridge';
     }
 
-    return json({
-      ok: true,
-      source,
-      total,
-      page,
-      limit,
-      exams: exams.slice(0, limit).map(formatExamForTksBankResponse),
-    });
+    return cachedPublicJson({ ok: true, source, total, page, limit, exams: formatted.slice(0, limit) }, 120, 300);
   }
 
   // 3. GET /api/nhantri/tks-bank/exams/:id
@@ -289,18 +316,14 @@ export async function handleNhanTriTksBankRoutes(ctx: NhanTriExamRouteContext): 
 
     let exam = row ? mapExamRow(row) : null;
     const numericId = exam?.sourceExamId && /^\d+$/.test(exam.sourceExamId) ? exam.sourceExamId : /^\d+$/.test(rawId) ? rawId : '';
-
     if ((!exam || countStructuredQuestions(exam) === 0) && numericId) {
       const enriched = await fetchUpstreamExamBlueprints(env, numericId);
       if (enriched) {
-        exam = exam
-          ? { ...exam, sections: enriched.sections, totalQuestions: Math.max(exam.totalQuestions, enriched.totalQuestions) }
-          : enriched;
+        exam = exam ? { ...exam, sections: enriched.sections, totalQuestions: Math.max(exam.totalQuestions, enriched.totalQuestions) } : enriched;
       }
     }
-
     if (!exam) return json({ error: 'Không tìm thấy đề thi tương ứng.' }, 404);
-    return json({ ok: true, exam: formatExamForTksBankResponse(exam) });
+    return cachedPublicJson({ ok: true, exam: formatExamForTksBankResponse(exam, true) }, 300, 900);
   }
 
   // 4. GET /api/nhantri/tks-bank/solutions/:id
@@ -317,14 +340,9 @@ export async function handleNhanTriTksBankRoutes(ctx: NhanTriExamRouteContext): 
     const numericId = exam?.sourceExamId && /^\d+$/.test(exam.sourceExamId) ? exam.sourceExamId : /^\d+$/.test(rawId) ? rawId : '';
     if ((!exam || countStructuredQuestions(exam) === 0) && numericId) {
       const enriched = await fetchUpstreamExamBlueprints(env, numericId);
-      if (enriched) {
-        exam = exam ? { ...exam, sections: enriched.sections } : enriched;
-      }
+      if (enriched) exam = exam ? { ...exam, sections: enriched.sections } : enriched;
     }
-
-    if (!exam || !exam.showAiSolution) {
-      return json({ ok: true, solutions: [] });
-    }
+    if (!exam || !exam.showAiSolution) return cachedPublicJson({ ok: true, solutions: [] }, 120, 300);
 
     const allQuestions = [
       ...exam.sections.part1_mcq,
@@ -334,14 +352,8 @@ export async function handleNhanTriTksBankRoutes(ctx: NhanTriExamRouteContext): 
     ];
     const solutions = allQuestions
       .filter((q) => Boolean(q.explanation || q.correctAnswer))
-      .map((q) => ({
-        questionId: q.id,
-        questionIndex: q.index,
-        answer: q.correctAnswer,
-        explanation: q.explanation || '',
-      }));
-
-    return json({ ok: true, solutions });
+      .map((q) => ({ questionId: q.id, questionIndex: q.index, answer: q.correctAnswer, explanation: q.explanation || '' }));
+    return cachedPublicJson({ ok: true, solutions }, 300, 900);
   }
 
   // 5. POST /api/nhantri/tks-bank/track-attempt
