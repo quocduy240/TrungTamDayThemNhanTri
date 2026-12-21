@@ -40,7 +40,7 @@ export const ACTIVITY_TOPIC_FILTERS: Array<{ id: ActivityImageTopic; label: stri
 export const ACTIVITY_PRESET_GALLERY: ActivityPresetImage[] = [
   {
     id: 'preset-classroom-review',
-    url: '/assets/activities/classroom_review.jpg',
+    url: '/assets/activities/classroom_review.webp',
     label: 'Giờ kèm sát & trả bài nhóm nhỏ',
     category: 'Trả bài & Phụ đạo',
     topic: 'REVIEW_GROUP',
@@ -48,7 +48,7 @@ export const ACTIVITY_PRESET_GALLERY: ActivityPresetImage[] = [
   },
   {
     id: 'preset-math-geometry',
-    url: '/assets/activities/math_geometry.jpg',
+    url: '/assets/activities/math_geometry.webp',
     label: 'Chuyên đề Toán học & Tư duy hình học',
     category: 'Chuyên đề bộ môn',
     topic: 'MATH_SCIENCE',
@@ -56,7 +56,7 @@ export const ACTIVITY_PRESET_GALLERY: ActivityPresetImage[] = [
   },
   {
     id: 'preset-english-speaking',
-    url: '/assets/activities/english_speaking.jpg',
+    url: '/assets/activities/english_speaking.webp',
     label: 'Lớp Tiếng Anh giao tiếp & Từ vựng thực hành',
     category: 'Chuyên đề bộ môn',
     topic: 'ENGLISH',
@@ -64,7 +64,7 @@ export const ACTIVITY_PRESET_GALLERY: ActivityPresetImage[] = [
   },
   {
     id: 'preset-literature-reading',
-    url: '/assets/activities/literature_reading.jpg',
+    url: '/assets/activities/literature_reading.webp',
     label: 'Bồi dưỡng Ngữ Văn, đọc hiểu & nghị luận',
     category: 'Chuyên đề bộ môn',
     topic: 'LITERATURE',
@@ -72,7 +72,7 @@ export const ACTIVITY_PRESET_GALLERY: ActivityPresetImage[] = [
   },
   {
     id: 'preset-primary-tutoring',
-    url: '/assets/activities/primary_tutoring.jpg',
+    url: '/assets/activities/primary_tutoring.webp',
     label: 'Kèm sát Tiểu học — Rèn chữ & Soạn bài hằng ngày',
     category: 'Tiểu học & Rèn nền tảng',
     topic: 'PRIMARY',
@@ -80,7 +80,7 @@ export const ACTIVITY_PRESET_GALLERY: ActivityPresetImage[] = [
   },
   {
     id: 'preset-exam-prep',
-    url: '/assets/activities/exam_prep.jpg',
+    url: '/assets/activities/exam_prep.webp',
     label: 'Luyện đề Tuyển sinh 10 & Kiểm tra định kỳ',
     category: 'Luyện thi & Kiểm tra',
     topic: 'EXAM_PREP',
@@ -88,7 +88,7 @@ export const ACTIVITY_PRESET_GALLERY: ActivityPresetImage[] = [
   },
   {
     id: 'preset-award-ceremony',
-    url: '/assets/activities/award_ceremony.jpg',
+    url: '/assets/activities/award_ceremony.webp',
     label: 'Tuyên dương học sinh xuất sắc & tiến bộ vượt bậc',
     category: 'Tuyên dương',
     topic: 'AWARDS',
@@ -96,7 +96,7 @@ export const ACTIVITY_PRESET_GALLERY: ActivityPresetImage[] = [
   },
   {
     id: 'preset-science-workshop',
-    url: '/assets/activities/science_workshop.jpg',
+    url: '/assets/activities/science_workshop.webp',
     label: 'Chuyên đề Khoa học Tự nhiên — Lý, Hóa, Sinh trực quan',
     category: 'Chuyên đề bộ môn',
     topic: 'MATH_SCIENCE',
@@ -104,7 +104,7 @@ export const ACTIVITY_PRESET_GALLERY: ActivityPresetImage[] = [
   },
   {
     id: 'preset-parent-connection',
-    url: '/assets/activities/parent_connection.jpg',
+    url: '/assets/activities/parent_connection.webp',
     label: 'Kết nối phụ huynh — Trao đổi lộ trình học tập',
     category: 'Phụ huynh & Tư vấn',
     topic: 'PARENT_COMMUNITY',
@@ -112,7 +112,7 @@ export const ACTIVITY_PRESET_GALLERY: ActivityPresetImage[] = [
   },
   {
     id: 'preset-summer-camp-joy',
-    url: '/assets/activities/summer_camp_joy.jpg',
+    url: '/assets/activities/summer_camp_joy.webp',
     label: 'Khóa học Hè vui vẻ & Hoạt động gắn kết thầy trò',
     category: 'Hoạt động ngoại khóa',
     topic: 'PARENT_COMMUNITY',
@@ -436,7 +436,7 @@ const BROKEN_LEGACY_ACTIVITY_THUMB_MAP: Record<string, string> = {
   '/assets/aistudio/IMG_9562_7b00729f.webp': '/assets/aistudio/IMG_9551_61755866.webp',
   '/assets/aistudio/IMG_9563_947260de.webp': '/assets/aistudio/IMG_9542_4ffccfa4.webp',
   '/assets/aistudio/IMG_9565_0c342f59.webp': '/assets/aistudio/IMG_9568_3d65bd83.webp',
-  '/assets/aistudio/IMG_9562_82e248a8.webp': '/assets/activities/award_ceremony.jpg',
+  '/assets/aistudio/IMG_9562_82e248a8.webp': '/assets/activities/award_ceremony.webp',
 };
 
 export function normalizeActivityThumbUrl(url?: string | null): string {

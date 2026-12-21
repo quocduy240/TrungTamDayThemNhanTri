@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenter,
   AlignLeft,
@@ -77,7 +77,17 @@ import {
 } from '../types/platformGovernance';
 import { fetchPlatformGovernanceConfig } from '../services/platformGovernanceService';
 import { getAuthToken } from '../../lib/api';
-import { MathFormula } from './MathFormula';
+import { MoetCalculatorWidget } from './MoetCalculatorWidget';
+import type { IllustrationToolTab } from './ExamIllustrationStudioModal';
+
+const MathFormula = lazy(() =>
+  import('./MathFormula').then((m) => ({ default: m.MathFormula })),
+);
+const ExamIllustrationStudioModal = lazy(() =>
+  import('./ExamIllustrationStudioModal').then((m) => ({
+    default: m.ExamIllustrationStudioModal,
+  })),
+);
 
 function examStudioAuthHeaders(withJson = false): Record<string, string> {
   const headers: Record<string, string> = {};
@@ -86,11 +96,6 @@ function examStudioAuthHeaders(withJson = false): Record<string, string> {
   if (token) headers.Authorization = `Bearer ${token}`;
   return headers;
 }
-import { MoetCalculatorWidget } from './MoetCalculatorWidget';
-import {
-  ExamIllustrationStudioModal,
-  type IllustrationToolTab,
-} from './ExamIllustrationStudioModal';
 import { SocialShareKitModal, type SocialSharePayload } from './SocialShareKitModal';
 import {
   connectPersonalGoogleDrive,
@@ -1238,7 +1243,9 @@ export const MathExamAuthoringStudio: React.FC<MathExamAuthoringStudioProps> = (
                 className="lg:col-span-5 h-9 px-3 rounded-lg border border-slate-300 bg-white font-mono text-xs text-[#0F2D52]"
               />
               <div className="lg:col-span-4 min-h-9 px-3 py-1.5 rounded-lg border border-slate-200 bg-white flex items-center overflow-x-auto">
-                <MathFormula latex={formulaInput || 'x^2 + y^2 = R^2'} />
+                <Suspense fallback={<span className="font-mono text-xs text-slate-500">{formulaInput || 'x^2 + y^2 = R^2'}</span>}>
+                  <MathFormula latex={formulaInput || 'x^2 + y^2 = R^2'} />
+                </Suspense>
               </div>
               <div className="lg:col-span-3 flex items-center gap-2 justify-end">
                 <button
@@ -2558,7 +2565,9 @@ export const MathExamAuthoringStudio: React.FC<MathExamAuthoringStudioProps> = (
                                       key={idx}
                                       className="px-2 py-0.5 bg-white rounded border border-slate-200"
                                     >
-                                      <MathFormula latex={lx} />
+                                      <Suspense fallback={<span className="font-mono text-xs text-slate-500">{lx}</span>}>
+                                        <MathFormula latex={lx} />
+                                      </Suspense>
                                     </div>
                                   ))}
                                 </div>
@@ -2805,17 +2814,21 @@ export const MathExamAuthoringStudio: React.FC<MathExamAuthoringStudioProps> = (
       </form>
 
       {/* 4-TOOL ADVANCED MATH ILLUSTRATION STUDIO (3D, 2D MAFS, BBT/SKETCH/ESSAY, MEET QR) */}
-      <ExamIllustrationStudioModal
-        isOpen={illustrationOpen}
-        initialTab={illustrationInitialTab}
-        examTitle={formTitle || 'Đề Thi Trung Tâm Nhân Trí'}
-        defaultMeetRoomId={meetRoomIdForQr}
-        teacherTier={teacherTier}
-        featurePolicy={featurePolicy}
-        onClose={() => setIllustrationOpen(false)}
-        onInsertFigure={handleInsertFigure}
-        onRequestUpgrade={() => setUpgradeModalOpen(true)}
-      />
+      {illustrationOpen && (
+        <Suspense fallback={null}>
+          <ExamIllustrationStudioModal
+            isOpen={illustrationOpen}
+            initialTab={illustrationInitialTab}
+            examTitle={formTitle || 'Đề Thi Trung Tâm Nhân Trí'}
+            defaultMeetRoomId={meetRoomIdForQr}
+            teacherTier={teacherTier}
+            featurePolicy={featurePolicy}
+            onClose={() => setIllustrationOpen(false)}
+            onInsertFigure={handleInsertFigure}
+            onRequestUpgrade={() => setUpgradeModalOpen(true)}
+          />
+        </Suspense>
+      )}
 
       {/* MULTI-PLATFORM SOCIAL SHARE KIT (ZALO, FACEBOOK, LINK, QR) */}
       <SocialShareKitModal

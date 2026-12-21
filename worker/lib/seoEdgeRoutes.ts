@@ -16,8 +16,11 @@ import {
   buildExamGeoGraph,
   buildExamGeoLandingHtml,
   buildGeoRobotsTxt,
+  buildKhoDeDirectoryGraph,
+  buildKhoDeDirectoryHtml,
   buildLlmsTxt,
   findPublishedPracticeExamByIdFromD1,
+  isPublicGeoQualityExam,
   listPublishedPracticeExamsFromD1,
 } from './geoSeoBuilder.ts';
 import { SECURITY_HEADERS } from './security.ts';
@@ -323,10 +326,11 @@ export async function handleSeoEdgeRoutes(
 
   // 1b. Dynamic /llms.txt (GEO entity & published practice exam index from D1)
   if (pathname === '/llms.txt') {
-    const [exams, articles] = await Promise.all([
-      listPublishedPracticeExamsFromD1(env, 50),
+    const [rawExams, articles] = await Promise.all([
+      listPublishedPracticeExamsFromD1(env, 150),
       listPublishedSlugs(env, loadState),
     ]);
+    const exams = rawExams.filter(isPublicGeoQualityExam).slice(0, 50);
     const body = buildLlmsTxt({
       exams,
       articleSlugs: articles.map((a) => ({ slug: a.slug, title: a.title })),
@@ -341,16 +345,18 @@ export async function handleSeoEdgeRoutes(
     });
   }
 
-  // 2. Dynamic /sitemap.xml from D1 `articles` + published `practice` exams
+  // 2. Dynamic /sitemap.xml from D1 `articles` + quality-gated published `practice` exams
   if (pathname === '/sitemap.xml') {
-    const [articles, exams] = await Promise.all([
+    const [articles, rawExams] = await Promise.all([
       listPublishedSlugs(env, loadState),
       listPublishedPracticeExamsFromD1(env, 600),
     ]);
+    const exams = rawExams.filter(isPublicGeoQualityExam);
     const today = new Date().toISOString().slice(0, 10);
     const urls: Array<{ loc: string; lastmod: string; changefreq: string; priority: string }> = [
       { loc: `${SITE_ORIGIN}/`, lastmod: today, changefreq: 'daily', priority: '1.0' },
       { loc: `${SITE_ORIGIN}/khoa-hoc`, lastmod: today, changefreq: 'weekly', priority: '0.9' },
+      { loc: `${SITE_ORIGIN}/kho-de`, lastmod: today, changefreq: 'daily', priority: '0.9' },
       ...articles.map((a) => ({
         loc: `${SITE_ORIGIN}/bai-viet/${encodeURIComponent(a.slug)}`,
         lastmod: a.publishedAt,
@@ -471,6 +477,25 @@ export async function handleSeoEdgeRoutes(
           ],
         },
       ],
+    });
+  }
+
+  // 4b. GEO Edge SSR Directory for /kho-de and /kho-de/
+  if ((pathname === '/kho-de' || pathname === '/kho-de/') && env.ASSETS) {
+    const [shellRes, rawExams] = await Promise.all([
+      env.ASSETS.fetch(new Request(new URL('/', request.url))),
+      listPublishedPracticeExamsFromD1(env, 120),
+    ]);
+    const qualityExams = rawExams.filter(isPublicGeoQualityExam).slice(0, 30);
+    return applySeoRewrite(shellRes, {
+      title: 'Kho Đề Thi & Luyện Tập Chuẩn BGD 2025 (GDPT 2018) | Trung Tâm Nhân Trí',
+      description:
+        'Kho đề thi và luyện tập trực tuyến miễn phí chuẩn cấu trúc 3 phần BGD 2025 (Trắc nghiệm MCQ, Đúng/Sai lũy tiến, Trả lời ngắn) tại Long Xuyên, An Giang.',
+      canonicalUrl: `${SITE_ORIGIN}/kho-de`,
+      ogImage: DEFAULT_OG_IMAGE,
+      ogType: 'website',
+      jsonLdGraph: buildKhoDeDirectoryGraph(qualityExams),
+      rootInnerHtml: buildKhoDeDirectoryHtml(qualityExams),
     });
   }
 
