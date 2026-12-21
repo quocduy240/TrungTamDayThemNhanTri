@@ -280,6 +280,9 @@ export async function apiRequest<T>(
     }
     return parsed;
   }
+  if (path.startsWith('/api/') && contentType.includes('text/html')) {
+    throw new Error('Máy chủ API chưa sẵn sàng (nhận phản hồi HTML thay vì JSON).');
+  }
   return (await res.text()) as unknown as T;
 }
 
@@ -429,6 +432,126 @@ export interface BootstrapPayload {
   communityPosts?: CommunityPost[];
   teacherResources?: TeacherResourceContribution[];
   productionMode?: boolean;
+  stateVersion?: number;
+}
+
+const BOOTSTRAP_LOCAL_CACHE_KEY = 'nhantri:bootstrap:fallback:v1';
+
+export function persistBootstrapCache(payload: BootstrapPayload): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(BOOTSTRAP_LOCAL_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // Quota or private-browsing storage unavailable
+  }
+}
+
+export function normalizeBootstrapPayload(raw: unknown): BootstrapPayload | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Partial<BootstrapPayload>;
+  if (!candidate.center || typeof candidate.center !== 'object' || !Array.isArray(candidate.courses)) {
+    return null;
+  }
+  return {
+    ...candidate,
+    center: candidate.center,
+    courses: candidate.courses,
+    teachers: Array.isArray(candidate.teachers) ? candidate.teachers : [],
+    exams: Array.isArray(candidate.exams) ? candidate.exams : [],
+    gallery: Array.isArray(candidate.gallery) ? candidate.gallery : [],
+    fanpagePosts: Array.isArray(candidate.fanpagePosts) ? candidate.fanpagePosts : [],
+    socialChannels: Array.isArray(candidate.socialChannels) ? candidate.socialChannels : [],
+    socialPosts: Array.isArray(candidate.socialPosts) ? candidate.socialPosts : [],
+    editorialArticles: Array.isArray(candidate.editorialArticles) ? candidate.editorialArticles : [],
+    editorialArticlesTotal:
+      typeof candidate.editorialArticlesTotal === 'number' ? candidate.editorialArticlesTotal : 0,
+    promoBanners: Array.isArray(candidate.promoBanners) ? candidate.promoBanners : [],
+    examsSummary: Array.isArray(candidate.examsSummary) ? candidate.examsSummary : [],
+    stats: candidate.stats || {
+      activeStudents: 0,
+      teachersCount: Array.isArray(candidate.teachers) ? candidate.teachers.length : 0,
+      examsCount: Array.isArray(candidate.exams) ? candidate.exams.length : 0,
+      lessonPrepsCount: Array.isArray(candidate.lessonPreps) ? candidate.lessonPreps.length : 0,
+      editorialArticlesTotal:
+        typeof candidate.editorialArticlesTotal === 'number' ? candidate.editorialArticlesTotal : 0,
+      campusesCount: 2,
+    },
+    lessonPreps: Array.isArray(candidate.lessonPreps) ? candidate.lessonPreps : [],
+    security: {
+      adminPasscodeConfigured: Boolean(candidate.security?.adminPasscodeConfigured ?? true),
+    },
+    productionMode: candidate.productionMode ?? true,
+  };
+}
+
+export function readInitialBootstrapFromWindow(): BootstrapPayload | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as { __INITIAL_BOOTSTRAP__?: unknown };
+  const normalized = normalizeBootstrapPayload(win.__INITIAL_BOOTSTRAP__);
+  if (normalized) {
+    if (typeof normalized.stateVersion === 'number' && normalized.stateVersion >= 1) {
+      setLatestStateVersion(normalized.stateVersion);
+    }
+    persistBootstrapCache(normalized);
+    return normalized;
+  }
+  return null;
+}
+
+export function readCachedBootstrapFallback(): BootstrapPayload {
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(BOOTSTRAP_LOCAL_CACHE_KEY);
+      if (raw) {
+        const normalized = normalizeBootstrapPayload(JSON.parse(raw));
+        if (normalized) {
+          return normalized;
+        }
+      }
+    } catch {
+      // Ignore malformed cache
+    }
+  }
+  return {
+    center: {
+      name: 'TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ',
+      shortName: 'Nhân Trí',
+      slogan: 'Trao tri thức – Gửi yêu thương',
+      philosophy:
+        'Soạn bài, trả bài, làm bài tập theo thời khóa biểu trong lớp · Tận tâm, tận lực, tận tình',
+      campuses: [
+        'Cơ sở 1: 35 Lý Thường Kiệt, P. Long Xuyên, An Giang',
+        'Cơ sở 2: 80B Lê Lợi, P. Long Xuyên, An Giang',
+      ],
+      hotlineZalo: '0383.88.45.75 (Cô Mẫn)',
+      email: 'trungtamnhantri.lxag@gmail.com',
+      domain: 'daythemnhantri.com',
+    },
+    courses: [],
+    teachers: [],
+    exams: [],
+    gallery: [],
+    fanpagePosts: [],
+    socialChannels: [],
+    socialPosts: [],
+    editorialArticles: [],
+    editorialArticlesTotal: 0,
+    promoBanners: [],
+    examsSummary: [],
+    stats: {
+      activeStudents: 0,
+      teachersCount: 0,
+      examsCount: 0,
+      lessonPrepsCount: 0,
+      editorialArticlesTotal: 0,
+      campusesCount: 2,
+    },
+    lessonPreps: [],
+    security: {
+      adminPasscodeConfigured: true,
+    },
+    productionMode: true,
+  };
 }
 
 export interface WorkspacePayload {

@@ -8,7 +8,7 @@ import {
   parseExamCsvDeterministic,
   parseSchoolTimetableCsvDeterministic,
   parseScorePaperDeterministic,
-} from '../src/lib/deterministicCore.ts';
+} from '../../src/lib/deterministicCore.ts';
 
 const ALLOWED_AI_MIME_TYPES = new Set([
   'image/jpeg',

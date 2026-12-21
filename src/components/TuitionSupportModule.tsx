@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import type { BillingCycle, FamilyProfile, FeedbackTicket, SiteConfig, Student, TuitionRecord } from '../types';
 import { apiRequest, formatVnd, type WorkspacePayload } from '../lib/api';
-import { DEFAULT_SITE_CONFIG } from '../lib/firestoreStore';
+import { DEFAULT_SITE_CONFIG } from '../lib/siteConfigStore';
 import type { MonthlyBillingResult, TeacherPayrollSummary } from '../lib/operationsEngine';
 import { getStudentsInFamily } from '../lib/tuitionCalculator';
 import { buildTuitionTransferMemo, buildVietQrUrl } from '../lib/vietqr';

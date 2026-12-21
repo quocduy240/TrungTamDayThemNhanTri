@@ -63,7 +63,7 @@ import {
   updateUserActiveStatus,
   updateUserProfileRole,
   upsertRoleInvite,
-} from '../lib/firestoreStore';
+} from '../lib/siteConfigStore';
 import {
   apiRequest,
   formatVnd,

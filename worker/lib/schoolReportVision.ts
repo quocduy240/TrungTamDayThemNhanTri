@@ -4,8 +4,8 @@ import {
   parseVnScore,
   SCHOOL_SUBJECT_CATALOG,
   type ExtractedSchoolReportPayload,
-} from '../src/lib/schoolGradebookEngine.ts';
-import { parseGeminiJsonSafely, validateAiMediaPayload } from './gemini.ts';
+} from '../../src/lib/schoolGradebookEngine.ts';
+import { parseGeminiJsonSafely, validateAiMediaPayload } from './deterministicExtractors.ts';
 
 const SCHOOL_REPORT_SYSTEM_INSTRUCTION = `Bạn là chuyên gia trích xuất dữ liệu Học bạ / Bảng điểm học sinh Việt Nam chuẩn Thông tư 22/2021/TT-BGDĐT từ ảnh chụp màn hình ứng dụng điểm trường (vnEdu, SMAS, eNetViet, LMS trường học).
 Hãy đọc chính xác tên học sinh, lớp trường, năm học, học kỳ và từng môn học theo 2 bảng:

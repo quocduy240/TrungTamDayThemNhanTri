@@ -19,8 +19,7 @@ import type {
 
 /**
  * Cloudflare-First SiteConfig, Course Catalog & Gmail RBAC API Store.
- * Zero Cloud Firestore SDK dependency — every read/write targets `/api/v1/*`
- * backed by Cloudflare D1 + KV (and local JSON store in Express dev mode).
+ * Every read/write targets `/api/v1/*` backed exclusively by Cloudflare D1 + KV.
  */
 
 export const DEFAULT_SITE_CONFIG: SiteConfig = {
@@ -241,7 +240,7 @@ export async function saveSiteConfigPatch(
   return nextConfig;
 }
 
-export async function saveCourseToFirestore(course: CoursePackage): Promise<void> {
+export async function saveCoursePackage(course: CoursePackage): Promise<void> {
   const safeCourse: CoursePackage = {
     id: clampStr(course.id, 128),
     ...(course.courseKey ? { courseKey: course.courseKey } : {}),

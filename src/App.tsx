@@ -32,9 +32,9 @@ import type { WorkspaceIndexes } from './lib/workspaceIntegrity';
 import {
   DEFAULT_SITE_CONFIG,
   sanitizeSiteConfig,
-  saveCourseToFirestore,
+  saveCoursePackage,
   saveSiteConfigPatch,
-} from './lib/firestoreStore';
+} from './lib/siteConfigStore';
 import { DEFAULT_AUTH_POLICY } from './lib/identityPolicy';
 import {
   apiRequest,
@@ -44,6 +44,8 @@ import {
   isSuperAdminRole,
   isTimetableManager,
   logoutSession,
+  readCachedBootstrapFallback,
+  readInitialBootstrapFromWindow,
   registerSilentSessionRefresher,
   roleLabel,
   setAuthToken,
@@ -255,7 +257,7 @@ function parseCmsTabParam(raw: string | null): CmsTab {
 }
 
 export default function App() {
-  const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
+  const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(() => readInitialBootstrapFromWindow());
   const [bootstrapError, setBootstrapError] = useState('');
   const [workspace, setWorkspace] = useState<WorkspacePayload | null>(null);
   const [siteConfig, setSiteConfig] = useState<SiteConfig>(DEFAULT_SITE_CONFIG);
@@ -611,10 +613,11 @@ export default function App() {
     try {
       await fetchBootstrapCoalesced();
     } catch (err: unknown) {
+      setBootstrap((prev) => prev ?? readCachedBootstrapFallback());
       setBootstrapError(
         err instanceof Error
           ? err.message
-          : 'Không thể kết nối máy chủ Trung Tâm Nhân Trí. Vui lòng thử lại.',
+          : 'Mạng đang chậm hoặc máy chủ tạm gián đoạn. Đang hiển thị bản dữ liệu dự phòng.',
       );
     }
   }, [fetchBootstrapCoalesced]);
@@ -1221,7 +1224,7 @@ export default function App() {
 
   async function handleQuickSaveCourse(updatedCourse: CoursePackage) {
     if (!currentUser || !isAdminOrSuper(currentUser.role)) return;
-    await saveCourseToFirestore(updatedCourse);
+    await saveCoursePackage(updatedCourse);
     await loadBootstrap();
     showToast(`Đã lưu khóa học "${updatedCourse.title}" thành công.`);
   }
@@ -1298,31 +1301,7 @@ export default function App() {
   }
 
   if (!bootstrap) {
-    if (!bootstrapError) {
-      return <PortalBootstrapSkeleton />;
-    }
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center space-y-3.5 max-w-md w-full shadow-sm">
-          <div className="flex justify-center">
-            <BrandLogo size="lg" />
-          </div>
-          <p className="text-base font-bold text-slate-950">
-            Chưa thể kết nối Trung Tâm Nhân Trí
-          </p>
-          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{bootstrapError}</p>
-          <button
-            type="button"
-            onClick={() => {
-              void loadBootstrap();
-            }}
-            className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-xl cursor-pointer transition-colors"
-          >
-            Thử kết nối lại ngay
-          </button>
-        </div>
-      </div>
-    );
+    return <PortalBootstrapSkeleton />;
   }
 
   const unreadCount = workspace?.notifications.filter((n) => !n.read).length ?? 0;
@@ -1463,6 +1442,25 @@ export default function App() {
 
   return (
     <>
+      {bootstrapError && (
+        <div
+          role="status"
+          className="sticky top-0 z-50 bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-950 flex flex-wrap items-center justify-center gap-3"
+        >
+          <span>
+            Đang hiển thị bản dữ liệu dự phòng do kết nối mạng chậm ({bootstrapError}).
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              void loadBootstrap();
+            }}
+            className="px-3 py-1 rounded-lg bg-amber-900 text-white font-semibold hover:bg-amber-800 cursor-pointer transition-colors"
+          >
+            Thử đồng bộ lại
+          </button>
+        </div>
+      )}
       {viewShell === 'FRONTEND' ? (
         <FrontendPortal
           bootstrap={bootstrap}
@@ -1904,12 +1902,12 @@ export default function App() {
                 </div>
 
                 {/* Secondary Admin Passcode Fallback (Collapsed by default for clean public UX) */}
-                {(!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup || showAdminPasscodeForm) ? (
+                {(!bootstrap.security?.adminPasscodeConfigured || needsAdminClaimSetup || showAdminPasscodeForm) ? (
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
                       if (!adminLoginPasscode.trim()) return;
-                      if (!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup) {
+                      if (!bootstrap.security?.adminPasscodeConfigured || needsAdminClaimSetup) {
                         void handleClaimFirstAdminPasscode(adminLoginPasscode.trim());
                       } else {
                         void handleAdminPasscodeLogin(adminLoginPasscode.trim());
@@ -1919,11 +1917,11 @@ export default function App() {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-xs font-bold text-slate-900">
-                        {!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup
+                        {!bootstrap.security?.adminPasscodeConfigured || needsAdminClaimSetup
                           ? 'Thiết lập mật khẩu quản trị lần đầu'
                           : 'Đăng nhập quản trị dự phòng'}
                       </p>
-                      {bootstrap.security.adminPasscodeConfigured && !needsAdminClaimSetup && (
+                      {bootstrap.security?.adminPasscodeConfigured && !needsAdminClaimSetup && (
                         <button
                           type="button"
                           onClick={() => setShowAdminPasscodeForm(false)}
@@ -1939,7 +1937,7 @@ export default function App() {
                         value={adminLoginPasscode}
                         onChange={(e) => setAdminLoginPasscode(e.target.value)}
                         placeholder={
-                          !bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup
+                          !bootstrap.security?.adminPasscodeConfigured || needsAdminClaimSetup
                             ? 'Tạo mật khẩu quản trị (≥ 6 ký tự)'
                             : 'Nhập mật khẩu quản trị...'
                         }
@@ -1950,7 +1948,7 @@ export default function App() {
                         disabled={authBusy || adminLoginPasscode.trim().length < 6}
                         className="min-h-[44px] px-4 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
                       >
-                        {!bootstrap.security.adminPasscodeConfigured || needsAdminClaimSetup
+                        {!bootstrap.security?.adminPasscodeConfigured || needsAdminClaimSetup
                           ? 'Thiết lập & Vào'
                           : 'Đăng nhập'}
                       </button>

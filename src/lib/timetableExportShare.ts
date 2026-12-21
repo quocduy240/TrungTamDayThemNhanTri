@@ -8,7 +8,7 @@ import type {
   Teacher,
   TimetableSlot,
 } from '../types';
-import { DEFAULT_SITE_CONFIG } from './firestoreStore';
+import { DEFAULT_SITE_CONFIG } from './siteConfigStore';
 import {
   buildNtHeaderLogoHtml,
   buildNtWatermarkLayerHtml,

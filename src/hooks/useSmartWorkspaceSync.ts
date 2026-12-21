@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   apiRequest,
   isApiConflictError,
+  normalizeBootstrapPayload,
+  persistBootstrapCache,
   type BootstrapPayload,
   type WorkspacePayload,
 } from '../lib/api';
@@ -72,9 +74,14 @@ export function useSmartWorkspaceSync(options: {
     if (inFlightBootstrapRef.current) {
       return inFlightBootstrapRef.current;
     }
-    const promise = apiRequest<BootstrapPayload>('/api/v1/bootstrap')
-      .then((data) => {
+    const promise = apiRequest<unknown>('/api/v1/bootstrap')
+      .then((raw) => {
+        const data = normalizeBootstrapPayload(raw);
+        if (!data) {
+          throw new Error('Dữ liệu khởi tạo từ máy chủ chưa hợp lệ.');
+        }
         setBootstrap(data);
+        persistBootstrapCache(data);
         const now = Date.now();
         lastSyncedRef.current = now;
         setLastSyncedAt(now);

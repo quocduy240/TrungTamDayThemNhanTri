@@ -1,5 +1,5 @@
 import type { DatabaseState } from '../../src/types.ts';
-import { INITIAL_DB } from '../../server/seedData.ts';
+import { INITIAL_DB } from './seedData.ts';
 import {
   ALL_SHIFT_KEYS,
   resolveCampusFromRoom,
@@ -40,7 +40,7 @@ import {
 import type { DynamicTokensPayload } from '../../src/types.ts';
 
 const KV_STATE_KEY = 'nhantri:state';
-const KV_BOOTSTRAP_CACHE_KEY = 'nhantri:bootstrap:public:v2';
+const KV_BOOTSTRAP_CACHE_KEY = 'bootstrap:public:v1';
 export const KV_DYNAMIC_TOKENS_KEY = 'config:dynamic_tokens';
 
 export async function rebuildDynamicTokensKV(
@@ -821,7 +821,7 @@ export async function setKvBootstrapCache(
     await env.NHANTRI_KV.put(
       KV_BOOTSTRAP_CACHE_KEY,
       JSON.stringify({ version, payload }),
-      { expirationTtl: 300 },
+      { expirationTtl: 60 },
     );
   } catch {
     // Non-blocking KV cache write
