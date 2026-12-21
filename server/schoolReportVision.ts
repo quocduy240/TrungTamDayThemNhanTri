@@ -8,18 +8,20 @@ import {
 import { parseGeminiJsonSafely, validateAiMediaPayload } from './gemini.ts';
 
 const SCHOOL_REPORT_SYSTEM_INSTRUCTION = `Bạn là chuyên gia trích xuất dữ liệu Học bạ / Bảng điểm học sinh Việt Nam chuẩn Thông tư 22/2021/TT-BGDĐT từ ảnh chụp màn hình ứng dụng điểm trường (vnEdu, SMAS, eNetViet, LMS trường học).
-Hãy đọc chính xác tên học sinh, lớp trường, học kỳ và từng môn học theo 2 bảng:
+Hãy đọc chính xác tên học sinh, lớp trường, năm học, học kỳ và từng môn học theo 2 bảng:
 1. Bảng 1 (numeric_subjects — 8 môn điểm số):
    TOAN (Toán học), VAN (Ngữ văn), ANH (Ngoại ngữ / Tiếng Anh), KHTN (Khoa học tự nhiên), SU_DIA (Lịch sử và Địa lí), TIN (Tin học), CONG_NGHE (Công nghệ), GDCD (GDCD).
-   - Mọi điểm dùng số thập phân dấu chấm (0.0 đến 10.0), chuyển dấu phẩy thành dấu chấm.
-   - ĐGTX là mảng điểm thường xuyên từ trái sang phải.
-   - GK là điểm Giữa kỳ (null nếu trống).
-   - CK là điểm Cuối kỳ (null nếu trống).
+   - Mọi điểm dùng số thập phân dấu chấm (0.0 đến 10.0), chuyển dấu phẩy thành dấu chấm. Chú ý đọc chính xác cả các điểm chữ màu đỏ dưới 5.0 (ví dụ 4.5).
+   - ĐGTX là mảng điểm thường xuyên từ trái sang phải (trả về mảng rỗng [] nếu ô ĐGTX trống dù cột GK có điểm — tuyệt đối không đẩy điểm cột GK sang ĐGTX!).
+   - GK là điểm Giữa kỳ (null nếu ô GK trống).
+   - CK là điểm Cuối kỳ (null nếu ô CK trống).
    - TBM là Trung bình môn nếu có trên ảnh (null nếu trống).
+   - QUAN TRỌNG: Nếu bảng có cột thứ 6 là "ĐMT" hoặc "Điểm MT" (Điểm mục tiêu màu xanh dương ở mép phải), TUYỆT ĐỐI BỎ QUA cột ĐMT đó — không bao giờ gán giá trị ĐMT vào GK, CK hay TBM!
+   - Bỏ qua hộp "TỔNG KẾT" (Kết quả học tập / Kết quả rèn luyện) và thanh menu dưới cùng (Trang chủ / KQ học tập / Cá nhân).
 2. Bảng 2 (qualitative_subjects — 4 môn đánh giá bằng nhận xét):
    GDTC (Giáo dục thể chất), NGHE_THUAT (Nghệ thuật), DIA_PHUONG (Nội dung giáo dục của địa phương), TRAI_NGHIEM (Hoạt động trải nghiệm, hướng nghiệp).
-   - Chỉ trả về "Đ" hoặc "CĐ" (hoặc null nếu ô trống).
-3. Không bịa thêm điểm số nếu ô trống hoặc ảnh bị mờ; đặt confidence_overall thấp (< 0.80) nếu ảnh mờ, cắt xén hoặc khó đọc số.`;
+   - Giữ đúng từng cột dgtx (mảng "Đ"/"CĐ"), gk ("Đ"/"CĐ"/null), ck ("Đ"/"CĐ"/null), tbm ("Đ"/"CĐ"/null).
+3. Nếu ảnh bị cuộn/cắt một phần, CHỈ trả về các môn thực sự nhìn thấy có điểm trên ảnh; không bịa thêm điểm số nếu ô trống hoặc bị che khuất; đặt confidence_overall thấp (< 0.80) nếu ảnh mờ hoặc khó đọc số.`;
 
 function buildSchoolReportResponseSchema() {
   return {
@@ -27,11 +29,15 @@ function buildSchoolReportResponseSchema() {
     properties: {
       detected_student_name: {
         type: 'STRING',
-        description: 'Họ và tên học sinh đọc được trên ảnh (hoặc chuỗi rỗng nếu không thấy).',
+        description: 'Họ và tên học sinh đọc được trên thẻ xanh đầu trang (hoặc chuỗi rỗng nếu bị cuộn khuất).',
       },
       detected_class: {
         type: 'STRING',
-        description: 'Lớp học tại trường, ví dụ 6A10, 9A5 (hoặc chuỗi rỗng).',
+        description: 'Lớp học tại trường, ví dụ 6A9, 7A2, 9A5, 9A13 (hoặc chuỗi rỗng).',
+      },
+      detected_academic_year: {
+        type: 'STRING',
+        description: 'Năm học đọc được trên ảnh, ví dụ 2026-2027 (hoặc chuỗi rỗng).',
       },
       detected_semester: {
         type: 'STRING',
@@ -230,7 +236,7 @@ export async function extractSchoolReportWithGeminiVision(params: {
     let apiRes: Response;
     try {
       apiRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key=${encodeURIComponent(resolvedApiKey)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(resolvedApiKey)}`,
         {
           method: 'POST',
           headers: {
@@ -251,7 +257,7 @@ export async function extractSchoolReportWithGeminiVision(params: {
                     },
                   },
                   {
-                    text: 'Trích xuất toàn bộ bảng điểm học sinh từ ảnh chụp app kết quả học tập này thành JSON đúng schema (8 môn điểm số + 4 môn Đ/CĐ).',
+                    text: 'Trích xuất toàn bộ bảng điểm học sinh từ ảnh chụp app kết quả học tập này thành JSON đúng schema (8 môn điểm số + 4 môn Đ/CĐ). Bỏ qua cột ĐMT/Điểm MT nếu có và bỏ qua ô TỔNG KẾT.',
                   },
                 ],
               },
@@ -272,7 +278,7 @@ export async function extractSchoolReportWithGeminiVision(params: {
       return {
         ok: false,
         reason: 'UPSTREAM_ERROR',
-        error: `Dịch vụ đọc ảnh trả về mã lỗi HTTP ${apiRes.status}. Ảnh đã được lưu an toàn để Giáo viên đối soát.`,
+        error: `Dịch vụ đọc ảnh trả về mã lỗi HTTP ${apiRes.status}. Hệ thống sẽ tự động chuyển sang bộ OCR tích hợp trên trình duyệt.`,
       };
     }
 
@@ -286,7 +292,7 @@ export async function extractSchoolReportWithGeminiVision(params: {
         ok: false,
         reason: 'UPSTREAM_ERROR',
         error:
-          'Không đọc được cấu trúc bảng điểm từ ảnh. Ảnh đã được đưa vào hàng đợi để Giáo viên đối soát trực tiếp.',
+          'Không đọc được cấu trúc bảng điểm từ ảnh. Hệ thống sẽ chuyển sang bộ OCR tích hợp trên trình duyệt.',
       };
     }
 
@@ -295,11 +301,12 @@ export async function extractSchoolReportWithGeminiVision(params: {
       extracted: {
         detected_student_name: parsed.detected_student_name ?? null,
         detected_class: parsed.detected_class ?? null,
+        detected_academic_year: parsed.detected_academic_year ?? null,
         detected_semester: parsed.detected_semester ?? null,
         confidence_overall:
           typeof parsed.confidence_overall === 'number' && Number.isFinite(parsed.confidence_overall)
             ? Math.max(0, Math.min(1, parsed.confidence_overall))
-            : 0.75,
+            : 0.85,
         numeric_subjects: Array.isArray(parsed.numeric_subjects) ? parsed.numeric_subjects : [],
         qualitative_subjects: Array.isArray(parsed.qualitative_subjects)
           ? parsed.qualitative_subjects
@@ -312,7 +319,7 @@ export async function extractSchoolReportWithGeminiVision(params: {
     return {
       ok: false,
       reason: 'UPSTREAM_ERROR',
-      error: `Chưa thể tự động đọc ảnh bảng điểm (${msg.slice(0, 140)}). Ảnh đã được lưu an toàn để Giáo viên đối soát.`,
+      error: `Chưa thể tự động đọc ảnh bảng điểm (${msg.slice(0, 140)}). Hệ thống sẽ chuyển sang bộ OCR tích hợp trên trình duyệt.`,
     };
   }
 }

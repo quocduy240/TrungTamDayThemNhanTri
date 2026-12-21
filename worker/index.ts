@@ -89,12 +89,14 @@ import {
 import { canUserAccessStudent } from '../src/lib/unifiedSyncEngine.ts';
 import {
   DEFAULT_ACADEMIC_YEAR,
+  commitGradebookUploadSessionInState,
   ensureInitialSchoolScoresForStudent,
   importExcelGradebookSheetsInState,
   buildAdminScoresGridResponse,
   buildStudentCircular22GradebookResponse,
   previewExcelGradebookSheets,
   reconcileSchoolReportInState,
+  resolveGradebookUploadSessionInState,
   resolveSchoolScoreConflictInState,
   updateInterventionAlertInState,
   upsertManualSchoolScoreInState,
@@ -1916,6 +1918,11 @@ export async function handleApiRequest(
         : (db.schoolScoreAuditLogs || [])
             .filter((l) => allowedIds.has(l.studentId))
             .slice(0, 60),
+      gradebookUploadSessions: isStaff
+        ? (db.gradebookUploadSessions || []).slice(0, 150)
+        : (db.gradebookUploadSessions || [])
+            .filter((s) => allowedIds.has(s.studentId))
+            .slice(0, 40),
       interventionAlerts: isStaff
         ? (db.interventionAlerts || []).slice(0, 200)
         : (db.interventionAlerts || [])
@@ -9736,6 +9743,10 @@ export async function handleApiRequest(
         gk_score: null as number | null,
         ck_score: null as number | null,
         tbm_score: null as number | null,
+        dgtx_marks: Array.isArray(s.dgtx) ? s.dgtx.map((m) => String(m || '')).filter(Boolean) : [],
+        gk_mark: s.gk ? String(s.gk) : null,
+        ck_mark: s.ck ? String(s.ck) : null,
+        tbm_mark: s.tbm ? String(s.tbm) : null,
         comment_rating: s.tbm || s.ck || s.gk || s.dgtx?.[0] || null,
         confidence: extracted.confidence_overall,
       })),
@@ -9746,13 +9757,227 @@ export async function handleApiRequest(
       provider: visionRes.provider,
       student_name: extracted.detected_student_name || targetStudent?.fullName || '',
       school_class: extracted.detected_class || targetStudent?.schoolClass || '',
-      school_year: academicYear,
+      school_year: extracted.detected_academic_year || academicYear,
       semester: extracted.detected_semester === 'HK2' ? 'HK2' : semester,
       confidence_overall: extracted.confidence_overall,
       subjects,
       evidenceImageUrl,
       evidenceR2Key,
     });
+  }
+
+  // CROSS-SESSION GRADEBOOK UPLOAD COMMIT & DISCREPANCY TRACKING
+  if (method === 'POST' && pathname === '/api/scores/upload-session') {
+    const denied = requireRole();
+    if (denied) return denied;
+    const db = await loadState(env);
+    const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user!.role);
+    const body = await readJson<{
+      studentId?: string;
+      academicYear?: string;
+      schoolYear?: string;
+      semester?: 'HK1' | 'HK2' | 1 | 2;
+      ocrProvider?: 'GEMINI_VISION' | 'CLIENT_TESSERACT' | 'STRUCTURED_TEXT' | 'MANUAL_EDIT';
+      confidenceOverall?: number;
+      evidenceImageUrls?: string[];
+      evidenceR2Keys?: string[];
+      detectedStudentName?: string | null;
+      detectedClass?: string | null;
+      detectedAcademicYear?: string | null;
+      applyDiscrepanciesImmediately?: boolean;
+      entries?: Array<{
+        subjectCode: string;
+        dgtx?: Array<string | number | null>;
+        gkVal?: string | number | null;
+        ckVal?: string | number | null;
+        teacherNote?: string;
+      }>;
+    }>();
+
+    const requestedStudentKey = String(body.studentId || user!.linkedStudentId || '').trim();
+    const targetStudent = db.students.find(
+      (s) => s.id === requestedStudentKey || s.code === requestedStudentKey,
+    );
+    if (!targetStudent) return json({ error: 'Không tìm thấy hồ sơ học sinh.' }, 404);
+    if (!isStaff && !canUserAccessStudent(user!, targetStudent.id)) {
+      return json({ error: 'Bạn không có quyền tải bảng điểm cho học sinh này.' }, 403);
+    }
+
+    const academicYear = String(body.academicYear || body.schoolYear || DEFAULT_ACADEMIC_YEAR)
+      .trim()
+      .slice(0, 20);
+    const sem =
+      String(body.semester || 'HK1').toUpperCase() === 'HK2' || Number(body.semester) === 2
+        ? 'HK2'
+        : 'HK1';
+
+    const rawEntries = Array.isArray(body.entries) ? body.entries.slice(0, 20) : [];
+    const normalizedEntries = rawEntries
+      .map((item) => {
+        const appCode = toAppSubjectCode(String(item.subjectCode || ''));
+        if (!appCode) return null;
+        return {
+          subjectCode: appCode,
+          dgtx: Array.isArray(item.dgtx) ? item.dgtx : [],
+          gkVal: item.gkVal ?? null,
+          ckVal: item.ckVal ?? null,
+          teacherNote: item.teacherNote,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    if (normalizedEntries.length === 0) {
+      return json({ error: 'Chưa có môn học nào có dữ liệu điểm để lưu.' }, 400);
+    }
+
+    const safeUrls = (Array.isArray(body.evidenceImageUrls) ? body.evidenceImageUrls : [])
+      .map((u) => sanitizeSafeUrl(String(u || ''), true))
+      .filter((u): u is string => Boolean(u))
+      .slice(0, 6);
+    const safeKeys = (Array.isArray(body.evidenceR2Keys) ? body.evidenceR2Keys : [])
+      .map((k) => String(k || '').trim().slice(0, 220))
+      .filter(Boolean)
+      .slice(0, 6);
+
+    const provider =
+      body.ocrProvider === 'GEMINI_VISION' ||
+      body.ocrProvider === 'CLIENT_TESSERACT' ||
+      body.ocrProvider === 'STRUCTURED_TEXT' ||
+      body.ocrProvider === 'MANUAL_EDIT'
+        ? body.ocrProvider
+        : 'CLIENT_TESSERACT';
+
+    const outcome = commitGradebookUploadSessionInState(db, {
+      student: targetStudent,
+      academicYear,
+      semester: sem,
+      entries: normalizedEntries,
+      actorName: user!.name,
+      actorRole: user!.role,
+      ocrProvider: provider,
+      confidenceOverall:
+        typeof body.confidenceOverall === 'number' && Number.isFinite(body.confidenceOverall)
+          ? Math.max(0, Math.min(1, body.confidenceOverall))
+          : 0.9,
+      evidenceImageUrls: safeUrls,
+      evidenceR2Keys: safeKeys,
+      detectedStudentName: body.detectedStudentName ?? null,
+      detectedClass: body.detectedClass ?? null,
+      detectedAcademicYear: body.detectedAcademicYear ?? null,
+      applyDiscrepanciesImmediately: isStaff ? Boolean(body.applyDiscrepanciesImmediately ?? true) : false,
+    });
+
+    await saveState(env, db);
+
+    // Relational D1 persistence for fast SQL reporting & cross-session auditing
+    if (env.DB) {
+      try {
+        const s = outcome.session;
+        await env.DB.prepare(
+          `INSERT OR REPLACE INTO gradebook_upload_sessions (
+            id, session_number, student_id, student_code, student_name, center_class,
+            academic_year, semester, uploaded_by, uploader_role, ocr_provider, confidence_overall,
+            evidence_image_urls_json, evidence_r2_keys_json, detected_student_name, detected_class,
+            detected_academic_year, identity_matched, identity_warning, subjects_submitted,
+            added_count, progressive_count, modified_count, removed_count, unchanged_count,
+            discrepancy_count, status, subject_diffs_json, resolved_by, resolved_at, resolution_note, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+          .bind(
+            s.id,
+            s.sessionNumber,
+            s.studentId,
+            s.studentCode,
+            s.studentName,
+            s.centerClass,
+            s.academicYear,
+            s.semester,
+            s.uploadedBy,
+            s.uploaderRole,
+            s.ocrProvider,
+            s.confidenceOverall,
+            JSON.stringify(s.evidenceImageUrls),
+            JSON.stringify(s.evidenceR2Keys),
+            s.detectedStudentName || null,
+            s.detectedClass || null,
+            s.detectedAcademicYear || null,
+            s.identityMatched ? 1 : 0,
+            s.identityWarning || null,
+            s.subjectsSubmitted,
+            s.addedCount,
+            s.progressiveCount,
+            s.modifiedCount,
+            s.removedCount,
+            s.unchangedCount,
+            s.discrepancyCount,
+            s.status,
+            JSON.stringify(s.subjectDiffs),
+            s.resolvedBy || null,
+            s.resolvedAt || null,
+            s.resolutionNote || null,
+            s.createdAt,
+          )
+          .run();
+      } catch {
+        // Non-blocking: app_state already persisted safely
+      }
+    }
+
+    const gradebook = buildStudentCircular22GradebookResponse(db, targetStudent, {
+      schoolYear: academicYear,
+      semester: sem,
+    });
+    return json({
+      savedCount: outcome.savedRecords.length,
+      verificationStatus: outcome.verificationStatus,
+      session: outcome.session,
+      heldDiscrepancySubjects: outcome.heldDiscrepancySubjects,
+      interventionsCreated: outcome.interventionsCreated,
+      records: outcome.savedRecords,
+      summary: gradebook.summary,
+      message: outcome.message,
+    });
+  }
+
+  const resolveSessionMatch = pathname.match(/^\/api\/admin\/scores\/upload-sessions\/([^/]+)\/resolve$/);
+  if (method === 'PATCH' && resolveSessionMatch) {
+    const denied = requireRole(['TEACHER', 'MANAGER']);
+    if (denied) return denied;
+    const db = await loadState(env);
+    const body = await readJson<{
+      action?: 'ACCEPT_NEW_SESSION' | 'KEEP_PREVIOUS_SESSION';
+      resolutionNote?: string;
+    }>();
+    const sessionId = decodeURIComponent(resolveSessionMatch[1]);
+    const action =
+      body.action === 'KEEP_PREVIOUS_SESSION' ? 'KEEP_PREVIOUS_SESSION' : 'ACCEPT_NEW_SESSION';
+    const result = resolveGradebookUploadSessionInState(db, sessionId, {
+      action,
+      actorName: user!.name,
+      resolutionNote: body.resolutionNote,
+    });
+    if (!result.ok) return json({ error: result.error }, 404);
+    await saveState(env, db);
+
+    if (env.DB) {
+      try {
+        await env.DB.prepare(
+          `UPDATE gradebook_upload_sessions SET status = ?, resolved_by = ?, resolved_at = ?, resolution_note = ? WHERE id = ?`,
+        )
+          .bind(
+            result.session.status,
+            result.session.resolvedBy || null,
+            result.session.resolvedAt || null,
+            result.session.resolutionNote || null,
+            result.session.id,
+          )
+          .run();
+      } catch {
+        // Non-blocking
+      }
+    }
+
+    return json(result);
   }
 
   return json({ error: 'Không tìm thấy endpoint API.' }, 404);

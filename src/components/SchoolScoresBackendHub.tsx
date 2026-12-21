@@ -38,6 +38,7 @@ import {
 import {
   importAdminExcelScoresTwoStep,
   reconcileSchoolScoreRecord,
+  resolveGradebookUploadSession,
   saveAdminScoresGrid,
   submitManualScoreEntry,
   updateInterventionAlertStatus,
@@ -84,6 +85,7 @@ export const SchoolScoresBackendHub: React.FC<SchoolScoresBackendHubProps> = ({
 }) => {
   const schoolScores = workspace.schoolScores || [];
   const auditLogs = workspace.schoolScoreAuditLogs || [];
+  const uploadSessions = workspace.gradebookUploadSessions || [];
   const interventionAlerts = workspace.interventionAlerts || [];
   const pendingUploads = (workspace.pendingGradebookUploads || []).filter(
     (p) => p.status === 'NEEDS_MANUAL_REVIEW',
@@ -134,11 +136,17 @@ export const SchoolScoresBackendHub: React.FC<SchoolScoresBackendHubProps> = ({
   const [overrideCk, setOverrideCk] = useState<string>('');
   const [assignToTraBai, setAssignToTraBai] = useState(false);
   const [reconciling, setReconciling] = useState(false);
+  const [resolvingSessionId, setResolvingSessionId] = useState<string | null>(null);
   const [updatingAlertId, setUpdatingAlertId] = useState<string | null>(null);
 
   const conflictRecords = useMemo(
     () => schoolScores.filter((s) => s.hasConflict),
     [schoolScores],
+  );
+
+  const discrepancySessions = useMemo(
+    () => uploadSessions.filter((s) => s.status === 'HAS_DISCREPANCIES'),
+    [uploadSessions],
   );
 
   const pendingVerifyRecords = useMemo(
@@ -590,6 +598,27 @@ export const SchoolScoresBackendHub: React.FC<SchoolScoresBackendHubProps> = ({
     }
   }
 
+  async function handleResolveUploadSession(
+    sessionId: string,
+    action: 'ACCEPT_NEW_SESSION' | 'KEEP_PREVIOUS_SESSION',
+  ) {
+    setResolvingSessionId(sessionId);
+    setErrorMsg('');
+    try {
+      const res = await resolveGradebookUploadSession(sessionId, { action });
+      await onRefresh();
+      onNotify(
+        action === 'ACCEPT_NEW_SESSION'
+          ? `Đã chấp nhận dữ liệu Phiên #${res.session.sessionNumber} cho ${res.session.studentName} và cập nhật học bạ.`
+          : `Đã giữ nguyên điểm phiên trước cho ${res.session.studentName} và đóng cảnh báo Phiên #${res.session.sessionNumber}.`,
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể xử lý phiên đối soát.');
+    } finally {
+      setResolvingSessionId(null);
+    }
+  }
+
   async function handleUpdateIntervention(
     alertId: string,
     status: 'ASSIGNED_TO_TRA_BAI' | 'COMPLETED',
@@ -654,13 +683,15 @@ export const SchoolScoresBackendHub: React.FC<SchoolScoresBackendHubProps> = ({
             type="button"
             onClick={() => setViewMode('CONFLICTS')}
             className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
-              conflictRecords.length + pendingUploads.length > 0
+              conflictRecords.length + pendingUploads.length + discrepancySessions.length > 0
                 ? 'bg-rose-500/20 text-rose-100 border-rose-300/40 hover:bg-rose-500/30'
                 : 'bg-white/10 text-white border-white/20 hover:bg-white/15'
             }`}
           >
             <ShieldAlert className="w-4 h-4 shrink-0" />
-            <span className="font-mono tabular-nums">{conflictRecords.length + pendingUploads.length}</span>
+            <span className="font-mono tabular-nums">
+              {conflictRecords.length + pendingUploads.length + discrepancySessions.length}
+            </span>
             <span>Sai lệch</span>
           </button>
 
@@ -1183,6 +1214,7 @@ export const SchoolScoresBackendHub: React.FC<SchoolScoresBackendHubProps> = ({
             centerPracticeScores={workspace.centerPracticeScores || []}
             legacyScores={workspace.scores || []}
             auditLogs={auditLogs}
+            uploadSessions={uploadSessions}
             interventionAlerts={interventionAlerts}
             pendingUploads={pendingUploads}
             exams={workspace.exams || []}
@@ -1387,6 +1419,8 @@ export const SchoolScoresBackendHub: React.FC<SchoolScoresBackendHubProps> = ({
         <div className="p-5">
           <SchoolScoreOcrWorkspace
             students={workspace.students}
+            existingScores={schoolScores}
+            previousSessions={uploadSessions}
             defaultAcademicYear={academicYear}
             defaultSemester={semester}
             viewerRole="STAFF"
@@ -1396,19 +1430,151 @@ export const SchoolScoresBackendHub: React.FC<SchoolScoresBackendHubProps> = ({
         </div>
       )}
 
-      {/* VIEW 3: CONFLICTS & PENDING MANUAL REVIEW QUEUE */}
+      {/* VIEW 3: CONFLICTS & CROSS-SESSION DISCREPANCY REVIEW QUEUE */}
       {viewMode === 'CONFLICTS' && (
-        <div className="p-5 space-y-5">
-          {conflictRecords.length === 0 && pendingUploads.length === 0 ? (
+        <div className="p-5 space-y-6">
+          {conflictRecords.length === 0 &&
+          pendingUploads.length === 0 &&
+          discrepancySessions.length === 0 &&
+          uploadSessions.length === 0 ? (
             <div className="p-6 text-center rounded-xl bg-emerald-50/60 border border-emerald-200 text-xs text-emerald-900 space-y-1">
               <CheckCircle2 className="w-6 h-6 mx-auto text-emerald-700" />
               <p className="font-bold">Tuyệt vời! Hiện không có sai lệch điểm trường nào cần đối soát.</p>
               <p className="text-emerald-800">
-                Khi học sinh hoặc phụ huynh tải ảnh bảng điểm trường có điểm khác bản nhập tay cũ, hệ thống sẽ tự động báo tại đây kèm ảnh gốc R2.
+                Khi học sinh hoặc phụ huynh tải ảnh bảng điểm có sửa hoặc thiếu điểm so với phiên trước, hệ thống sẽ tự động báo tại đây kèm bảng so sánh Trước → Sau và ảnh gốc R2.
               </p>
             </div>
           ) : (
             <>
+              {/* Cross-Session Discrepancy Review Queue */}
+              {discrepancySessions.length > 0 && (
+                <div className="space-y-3">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wide text-rose-900 flex items-center gap-1.5">
+                    <ShieldAlert className="w-4 h-4 text-rose-700" />
+                    Phát hiện sai lệch giữa các phiên tải bảng điểm ({discrepancySessions.length} phiên chờ đối soát)
+                  </h3>
+                  <div className="space-y-4">
+                    {discrepancySessions.map((sess) => {
+                      const flaggedDiffs = sess.subjectDiffs.filter(
+                        (d) => d.status === 'VALUE_MODIFIED' || d.status === 'VALUE_REMOVED',
+                      );
+                      return (
+                        <div
+                          key={sess.id}
+                          className="rounded-xl border-2 border-rose-200 bg-white overflow-hidden"
+                        >
+                          <div className="px-4 py-3 bg-rose-50/80 border-b border-rose-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                            <div className="space-y-0.5 text-xs">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-extrabold text-rose-900 font-mono tabular-nums">
+                                  Phiên #{sess.sessionNumber}
+                                </span>
+                                <span className="text-rose-300">·</span>
+                                <span className="font-extrabold text-slate-950">{sess.studentName}</span>
+                                <span className="text-slate-500">({sess.centerClass})</span>
+                                <span className="text-rose-300">·</span>
+                                <span className="font-bold text-[#0F2942]">
+                                  {sess.semester} ({sess.academicYear})
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-600">
+                                Người tải: <strong>{sess.uploadedBy}</strong> · Nguồn: {sess.ocrProvider} · Lúc{' '}
+                                <span className="font-mono tabular-nums">
+                                  {sess.createdAt.slice(0, 16).replace('T', ' ')}
+                                </span>
+                                {sess.identityWarning ? ` · Cảnh báo danh tính: ${sess.identityWarning}` : ''}
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                disabled={resolvingSessionId === sess.id}
+                                onClick={() => void handleResolveUploadSession(sess.id, 'ACCEPT_NEW_SESSION')}
+                                className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-extrabold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-lg cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Chấp nhận phiên mới</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={resolvingSessionId === sess.id}
+                                onClick={() => void handleResolveUploadSession(sess.id, 'KEEP_PREVIOUS_SESSION')}
+                                className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 rounded-lg cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                                <span>Giữ nguyên phiên cũ</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                            {/* Evidence Screenshots */}
+                            {sess.evidenceImageUrls.length > 0 && (
+                              <div className="lg:col-span-4 space-y-2">
+                                <p className="text-[11px] font-bold text-slate-600">
+                                  Ảnh chứng từ Phiên #{sess.sessionNumber} ({sess.evidenceImageUrls.length})
+                                </p>
+                                <div className="grid grid-cols-2 gap-2">
+                                  {sess.evidenceImageUrls.map((imgUrl, idx) => (
+                                    <a
+                                      key={idx}
+                                      href={imgUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="block rounded-lg border border-slate-200 overflow-hidden bg-slate-100 aspect-[3/4]"
+                                    >
+                                      <img
+                                        src={imgUrl}
+                                        alt={`Ảnh bảng điểm phiên ${sess.sessionNumber} - ${idx + 1}`}
+                                        referrerPolicy="no-referrer"
+                                        className="w-full h-full object-contain"
+                                      />
+                                    </a>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Side-by-side Previous vs New Session Diff Table */}
+                            <div className={sess.evidenceImageUrls.length > 0 ? 'lg:col-span-8' : 'lg:col-span-12'}>
+                              <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                                <table className="w-full text-xs border-collapse">
+                                  <thead>
+                                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 text-[11px]">
+                                      <th className="py-2 px-3 text-left font-bold">Môn học</th>
+                                      <th className="py-2 px-3 text-left font-bold">Phiên trước (đang bảo vệ)</th>
+                                      <th className="py-2 px-3 text-left font-bold text-rose-800">Phiên #{sess.sessionNumber} mới tải</th>
+                                      <th className="py-2 px-3 text-left font-bold">Loại sai lệch</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                                    {flaggedDiffs.map((d) => (
+                                      <tr key={d.subjectCode} className="bg-rose-50/40">
+                                        <td className="py-2 px-3 font-sans font-bold text-slate-900">
+                                          {d.subjectName}
+                                        </td>
+                                        <td className="py-2 px-3 text-slate-600">
+                                          ĐGTX [{d.previousSnapshot?.dgtx.join(' ') || '—'}] · GK {d.previousSnapshot?.gkVal || '—'} · CK {d.previousSnapshot?.ckVal || '—'}
+                                        </td>
+                                        <td className="py-2 px-3 font-extrabold text-rose-800">
+                                          ĐGTX [{d.incomingSnapshot.dgtx.join(' ') || '—'}] · GK {d.incomingSnapshot.gkVal || '—'} · CK {d.incomingSnapshot.ckVal || '—'}
+                                        </td>
+                                        <td className="py-2 px-3 font-sans text-[11px] font-bold text-rose-700">
+                                          {d.status === 'VALUE_REMOVED' ? 'Thiếu/Xóa điểm cũ' : 'Sửa đổi điểm cũ'}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               {conflictRecords.length > 0 && (
                 <div className="space-y-2.5">
                   <h3 className="text-xs font-bold uppercase tracking-wide text-red-900">
@@ -1491,6 +1657,62 @@ export const SchoolScoresBackendHub: React.FC<SchoolScoresBackendHubProps> = ({
                         </button>
                       </div>
                     ))}
+                  </div>
+                </div>
+              )}
+
+              {uploadSessions.length > 0 && (
+                <div className="space-y-2.5">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wide text-[#0F2942] flex items-center gap-1.5">
+                    <History className="w-4 h-4 text-blue-700" />
+                    Lịch sử các phiên tải ảnh bảng điểm gần đây ({uploadSessions.length})
+                  </h3>
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 text-[11px]">
+                          <th className="py-2 px-3 text-left font-bold">Phiên</th>
+                          <th className="py-2 px-3 text-left font-bold">Học sinh</th>
+                          <th className="py-2 px-3 text-left font-bold">Kỳ · Năm học</th>
+                          <th className="py-2 px-3 text-left font-bold">Biến động so với phiên trước</th>
+                          <th className="py-2 px-3 text-left font-bold">Trạng thái</th>
+                          <th className="py-2 px-3 text-right font-bold">Thời gian</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {uploadSessions.slice(0, 20).map((sess) => (
+                          <tr key={sess.id} className="hover:bg-slate-50/70">
+                            <td className="py-2 px-3 font-mono tabular-nums font-extrabold text-[#0F2942]">
+                              #{sess.sessionNumber}
+                            </td>
+                            <td className="py-2 px-3 font-bold text-slate-900">
+                              {sess.studentName}{' '}
+                              <span className="text-slate-500 font-normal">({sess.centerClass})</span>
+                            </td>
+                            <td className="py-2 px-3 font-mono tabular-nums text-slate-700">
+                              {sess.semester} · {sess.academicYear}
+                            </td>
+                            <td className="py-2 px-3 text-[11px] text-slate-700 font-mono tabular-nums">
+                              Mới {sess.addedCount} · Bổ sung {sess.progressiveCount} · Sửa {sess.modifiedCount} · Thiếu {sess.removedCount}
+                            </td>
+                            <td className="py-2 px-3 font-bold text-[11px]">
+                              {sess.status === 'HAS_DISCREPANCIES' ? (
+                                <span className="text-rose-700">Chờ đối soát sai lệch</span>
+                              ) : sess.status === 'KEEP_PREVIOUS' ? (
+                                <span className="text-amber-800">Giữ phiên cũ ({sess.resolvedBy})</span>
+                              ) : sess.status === 'RESOLVED' ? (
+                                <span className="text-emerald-700">Đã duyệt phiên mới ({sess.resolvedBy})</span>
+                              ) : (
+                                <span className="text-emerald-700">Khớp hợp lệ</span>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums text-[11px] text-slate-500">
+                              {sess.createdAt.slice(0, 16).replace('T', ' ')}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               )}

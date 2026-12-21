@@ -90,12 +90,14 @@ import {
 } from './src/lib/upgradeWorkflowEngine.ts';
 import {
   DEFAULT_ACADEMIC_YEAR,
+  commitGradebookUploadSessionInState,
   ensureInitialSchoolScoresForStudent,
   importExcelGradebookSheetsInState,
   buildAdminScoresGridResponse,
   buildStudentCircular22GradebookResponse,
   previewExcelGradebookSheets,
   reconcileSchoolReportInState,
+  resolveGradebookUploadSessionInState,
   resolveSchoolScoreConflictInState,
   updateInterventionAlertInState,
   upsertManualSchoolScoreInState,
@@ -1867,6 +1869,11 @@ app.get('/api/v1/workspace', requireAuth(), (req: AuthedRequest, res) => {
       : (db.schoolScoreAuditLogs || [])
           .filter((l) => allowedStudentIds.has(l.studentId))
           .slice(0, 60),
+    gradebookUploadSessions: isStaff
+      ? (db.gradebookUploadSessions || []).slice(0, 150)
+      : (db.gradebookUploadSessions || [])
+          .filter((s) => allowedStudentIds.has(s.studentId))
+          .slice(0, 40),
     interventionAlerts: isStaff
       ? (db.interventionAlerts || []).slice(0, 200)
       : (db.interventionAlerts || [])
@@ -11638,6 +11645,10 @@ app.post('/api/scores/ocr-parse', requireAuth(), async (req: AuthedRequest, res)
       gk_score: null as number | null,
       ck_score: null as number | null,
       tbm_score: null as number | null,
+      dgtx_marks: Array.isArray(s.dgtx) ? s.dgtx.map((m) => String(m || '')).filter(Boolean) : [],
+      gk_mark: s.gk ? String(s.gk) : null,
+      ck_mark: s.ck ? String(s.ck) : null,
+      tbm_mark: s.tbm ? String(s.tbm) : null,
       comment_rating: s.tbm || s.ck || s.gk || s.dgtx?.[0] || null,
       confidence: extracted.confidence_overall,
     })),
@@ -11648,7 +11659,7 @@ app.post('/api/scores/ocr-parse', requireAuth(), async (req: AuthedRequest, res)
     provider: visionRes.provider,
     student_name: extracted.detected_student_name || targetStudent?.fullName || '',
     school_class: extracted.detected_class || targetStudent?.schoolClass || '',
-    school_year: academicYear,
+    school_year: extracted.detected_academic_year || academicYear,
     semester: extracted.detected_semester === 'HK2' ? 'HK2' : semester,
     confidence_overall: extracted.confidence_overall,
     subjects,
@@ -11656,6 +11667,154 @@ app.post('/api/scores/ocr-parse', requireAuth(), async (req: AuthedRequest, res)
     evidenceR2Key,
   });
 });
+
+app.post('/api/scores/upload-session', requireAuth(), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const user = req.user!;
+  const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user.role);
+  const body = (req.body || {}) as {
+    studentId?: string;
+    academicYear?: string;
+    schoolYear?: string;
+    semester?: 'HK1' | 'HK2' | 1 | 2;
+    ocrProvider?: 'GEMINI_VISION' | 'CLIENT_TESSERACT' | 'STRUCTURED_TEXT' | 'MANUAL_EDIT';
+    confidenceOverall?: number;
+    evidenceImageUrls?: string[];
+    evidenceR2Keys?: string[];
+    detectedStudentName?: string | null;
+    detectedClass?: string | null;
+    detectedAcademicYear?: string | null;
+    applyDiscrepanciesImmediately?: boolean;
+    entries?: Array<{
+      subjectCode: string;
+      dgtx?: Array<string | number | null>;
+      gkVal?: string | number | null;
+      ckVal?: string | number | null;
+      teacherNote?: string;
+    }>;
+  };
+
+  const requestedStudentKey = String(body.studentId || user.linkedStudentId || '').trim();
+  const targetStudent = db.students.find(
+    (s) => s.id === requestedStudentKey || s.code === requestedStudentKey,
+  );
+  if (!targetStudent) {
+    res.status(404).json({ error: 'Không tìm thấy hồ sơ học sinh.' });
+    return;
+  }
+  if (!isStaff && !canUserAccessStudent(user, targetStudent.id)) {
+    res.status(403).json({ error: 'Bạn không có quyền tải bảng điểm cho học sinh này.' });
+    return;
+  }
+
+  const academicYear = String(body.academicYear || body.schoolYear || DEFAULT_ACADEMIC_YEAR)
+    .trim()
+    .slice(0, 20);
+  const sem =
+    String(body.semester || 'HK1').toUpperCase() === 'HK2' || Number(body.semester) === 2
+      ? 'HK2'
+      : 'HK1';
+
+  const rawEntries = Array.isArray(body.entries) ? body.entries.slice(0, 20) : [];
+  const normalizedEntries = rawEntries
+    .map((item) => {
+      const appCode = toAppSubjectCode(String(item.subjectCode || ''));
+      if (!appCode) return null;
+      return {
+        subjectCode: appCode,
+        dgtx: Array.isArray(item.dgtx) ? item.dgtx : [],
+        gkVal: item.gkVal ?? null,
+        ckVal: item.ckVal ?? null,
+        teacherNote: item.teacherNote,
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  if (normalizedEntries.length === 0) {
+    res.status(400).json({ error: 'Chưa có môn học nào có dữ liệu điểm để lưu.' });
+    return;
+  }
+
+  const safeUrls = (Array.isArray(body.evidenceImageUrls) ? body.evidenceImageUrls : [])
+    .map((u) => sanitizeSafeUrl(String(u || ''), true))
+    .filter((u): u is string => Boolean(u))
+    .slice(0, 6);
+  const safeKeys = (Array.isArray(body.evidenceR2Keys) ? body.evidenceR2Keys : [])
+    .map((k) => String(k || '').trim().slice(0, 220))
+    .filter(Boolean)
+    .slice(0, 6);
+
+  const provider =
+    body.ocrProvider === 'GEMINI_VISION' ||
+    body.ocrProvider === 'CLIENT_TESSERACT' ||
+    body.ocrProvider === 'STRUCTURED_TEXT' ||
+    body.ocrProvider === 'MANUAL_EDIT'
+      ? body.ocrProvider
+      : 'CLIENT_TESSERACT';
+
+  const outcome = commitGradebookUploadSessionInState(db, {
+    student: targetStudent,
+    academicYear,
+    semester: sem,
+    entries: normalizedEntries,
+    actorName: user.name,
+    actorRole: user.role,
+    ocrProvider: provider,
+    confidenceOverall:
+      typeof body.confidenceOverall === 'number' && Number.isFinite(body.confidenceOverall)
+        ? Math.max(0, Math.min(1, body.confidenceOverall))
+        : 0.9,
+    evidenceImageUrls: safeUrls,
+    evidenceR2Keys: safeKeys,
+    detectedStudentName: body.detectedStudentName ?? null,
+    detectedClass: body.detectedClass ?? null,
+    detectedAcademicYear: body.detectedAcademicYear ?? null,
+    applyDiscrepanciesImmediately: isStaff ? Boolean(body.applyDiscrepanciesImmediately ?? true) : false,
+  });
+
+  saveDb(db);
+  const gradebook = buildStudentCircular22GradebookResponse(db, targetStudent, {
+    schoolYear: academicYear,
+    semester: sem,
+  });
+  res.json({
+    savedCount: outcome.savedRecords.length,
+    verificationStatus: outcome.verificationStatus,
+    session: outcome.session,
+    heldDiscrepancySubjects: outcome.heldDiscrepancySubjects,
+    interventionsCreated: outcome.interventionsCreated,
+    records: outcome.savedRecords,
+    summary: gradebook.summary,
+    message: outcome.message,
+  });
+});
+
+app.patch(
+  '/api/admin/scores/upload-sessions/:id/resolve',
+  requireAuth(['TEACHER', 'MANAGER']),
+  (req: AuthedRequest, res) => {
+    const db = loadDb();
+    const user = req.user!;
+    const body = (req.body || {}) as {
+      action?: 'ACCEPT_NEW_SESSION' | 'KEEP_PREVIOUS_SESSION';
+      resolutionNote?: string;
+    };
+    const sessionId = decodeURIComponent(String(req.params.id || ''));
+    const action =
+      body.action === 'KEEP_PREVIOUS_SESSION' ? 'KEEP_PREVIOUS_SESSION' : 'ACCEPT_NEW_SESSION';
+    const result = resolveGradebookUploadSessionInState(db, sessionId, {
+      action,
+      actorName: user.name,
+      resolutionNote: body.resolutionNote,
+    });
+    if (!result.ok) {
+      res.status(404).json({ error: result.error });
+      return;
+    }
+    saveDb(db);
+    res.json(result);
+  },
+);
 
 // Global JSON body syntax error & unexpected API error handler (never leaks HTML stack traces)
 app.use(

@@ -688,6 +688,7 @@ export const ClassroomPortalView: React.FC<ClassroomPortalViewProps> = ({
                       centerPracticeScores={workspace.centerPracticeScores || []}
                       legacyScores={workspace.scores || []}
                       auditLogs={workspace.schoolScoreAuditLogs || []}
+                      uploadSessions={workspace.gradebookUploadSessions || []}
                       interventionAlerts={workspace.interventionAlerts || []}
                       pendingUploads={workspace.pendingGradebookUploads || []}
                       exams={liveExams}

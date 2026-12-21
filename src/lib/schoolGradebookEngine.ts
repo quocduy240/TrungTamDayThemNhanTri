@@ -2,6 +2,7 @@ import type {
   CenterPracticeScoreRecord,
   DailyStudyChecklistItem,
   DatabaseState,
+  GradebookUploadSessionRecord,
   InterventionAlertRecord,
   PendingGradebookUploadRecord,
   SchoolEvalType,
@@ -21,6 +22,11 @@ import {
   toDbSubjectCode,
   type Circular22TermSummary,
 } from '../utils/gradeCalculator.ts';
+import {
+  analyzeGradebookSessionDiff,
+  getNextSessionNumber,
+  type IncomingSubjectScoreEntry,
+} from './gradebookSessionDiff.ts';
 
 // ============================================================================
 // BƯỚC 1: TỪ ĐIỂN ÁNH XẠ 12 MÔN CHUẨN THÔNG TƯ 22/2021/TT-BGDĐT
@@ -676,6 +682,7 @@ export interface ExtractedSchoolReportSubject {
 export interface ExtractedSchoolReportPayload {
   detected_student_name?: string | null;
   detected_class?: string | null;
+  detected_academic_year?: string | null;
   detected_semester?: string | null;
   confidence_overall: number;
   numeric_subjects: ExtractedSchoolReportSubject[];
@@ -2135,4 +2142,390 @@ export function buildStudentCircular22GradebookResponse(
     summary,
   };
 }
+
+// ============================================================================
+// BƯỚC 4: CROSS-SESSION UPLOAD COMMIT & DISCREPANCY RESOLUTION ENGINE
+// ============================================================================
+
+export function commitGradebookUploadSessionInState(
+  db: DatabaseState,
+  params: {
+    student: Student;
+    academicYear: string;
+    semester: SchoolScoreSemester;
+    entries: IncomingSubjectScoreEntry[];
+    actorName: string;
+    actorRole: UserRole;
+    ocrProvider: 'GEMINI_VISION' | 'CLIENT_TESSERACT' | 'STRUCTURED_TEXT' | 'MANUAL_EDIT';
+    confidenceOverall?: number;
+    evidenceImageUrls?: string[];
+    evidenceR2Keys?: string[];
+    detectedStudentName?: string | null;
+    detectedClass?: string | null;
+    detectedAcademicYear?: string | null;
+    applyDiscrepanciesImmediately?: boolean;
+  },
+): {
+  session: GradebookUploadSessionRecord;
+  savedRecords: SchoolScoreRecord[];
+  heldDiscrepancySubjects: SchoolSubjectCode[];
+  interventionsCreated: InterventionAlertRecord[];
+  verificationStatus: 'VERIFIED' | 'PENDING_VERIFY';
+  message: string;
+} {
+  if (!Array.isArray(db.schoolScores)) db.schoolScores = [];
+  if (!Array.isArray(db.schoolScoreAuditLogs)) db.schoolScoreAuditLogs = [];
+  if (!Array.isArray(db.gradebookUploadSessions)) db.gradebookUploadSessions = [];
+  if (!Array.isArray(db.notifications)) db.notifications = [];
+
+  const isStaff = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(params.actorRole);
+  const verificationStatus: 'VERIFIED' | 'PENDING_VERIFY' = isStaff ? 'VERIFIED' : 'PENDING_VERIFY';
+  const nowIso = new Date().toISOString();
+
+  const analysis = analyzeGradebookSessionDiff({
+    student: params.student,
+    academicYear: params.academicYear,
+    semester: params.semester,
+    existingScores: db.schoolScores,
+    incomingEntries: params.entries,
+    detectedStudentName: params.detectedStudentName,
+    detectedClass: params.detectedClass,
+    detectedAcademicYear: params.detectedAcademicYear,
+  });
+
+  const sessionNumber = getNextSessionNumber(
+    db.gradebookUploadSessions,
+    params.student.code,
+    params.academicYear,
+    params.semester,
+  );
+  const sessionId = `gbus-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const primaryImageUrl = (params.evidenceImageUrls || []).find(Boolean);
+  const primaryR2Key = (params.evidenceR2Keys || []).find(Boolean);
+
+  const savedRecords: SchoolScoreRecord[] = [];
+  const heldDiscrepancySubjects: SchoolSubjectCode[] = [];
+  const interventionsCreated: InterventionAlertRecord[] = [];
+
+  for (const diff of analysis.subjectDiffs) {
+    const spec = SCHOOL_SUBJECT_MAP[diff.subjectCode];
+    if (!spec) continue;
+
+    const existingIdx = db.schoolScores.findIndex(
+      (s) =>
+        (s.studentId === params.student.id || s.studentCode === params.student.code) &&
+        s.academicYear === params.academicYear &&
+        s.semester === params.semester &&
+        s.subjectCode === diff.subjectCode,
+    );
+    const existing = existingIdx >= 0 ? db.schoolScores[existingIdx] : null;
+    const isDiscrepancy = diff.status === 'VALUE_MODIFIED' || diff.status === 'VALUE_REMOVED';
+
+    // Always record audit log whenever anything changes from a previous session
+    if (existing && diff.previousSnapshot && diff.status !== 'UNCHANGED') {
+      db.schoolScoreAuditLogs.unshift({
+        id: `saudit-sess-${Date.now()}-${diff.subjectCode}`,
+        schoolScoreId: existing.id,
+        studentId: params.student.id,
+        studentCode: params.student.code,
+        studentName: params.student.fullName,
+        subjectCode: diff.subjectCode,
+        semester: params.semester,
+        oldSource: existing.sourcePriority,
+        oldPayload: diff.previousSnapshot,
+        newSource: 'SCHOOL_OCR',
+        newPayload: diff.incomingSnapshot,
+        diffFields: diff.cellDiffs.map((c) => `${c.field}:${c.changeType}`),
+        evidenceImageUrl: primaryImageUrl || existing.evidenceImageUrl,
+        resolvedBy: isStaff && !isDiscrepancy ? params.actorName : isStaff && params.applyDiscrepanciesImmediately ? params.actorName : undefined,
+        resolvedAt: isStaff && (!isDiscrepancy || params.applyDiscrepanciesImmediately) ? nowIso : undefined,
+        createdAt: nowIso,
+      });
+    }
+
+    // PROTECTION: If a student/parent submits a modified or removed score compared to an earlier session,
+    // preserve the prior saved scores on the live record while flagging `hasConflict = true` for teacher review!
+    const shouldHoldForTeacherReview =
+      isDiscrepancy && !isStaff && existing !== null && !params.applyDiscrepanciesImmediately;
+
+    if (shouldHoldForTeacherReview && existing) {
+      const flaggedRecord: SchoolScoreRecord = {
+        ...existing,
+        hasConflict: true,
+        conflictSummary: `Phiên #${sessionNumber}: ${diff.summary}`,
+        evidenceR2Key: primaryR2Key || existing.evidenceR2Key,
+        evidenceImageUrl: primaryImageUrl || existing.evidenceImageUrl,
+        updatedAt: nowIso,
+      };
+      db.schoolScores[existingIdx] = flaggedRecord;
+      savedRecords.push(flaggedRecord);
+      heldDiscrepancySubjects.push(diff.subjectCode);
+      continue;
+    }
+
+    // Clean new subject, progressive addition, or staff-approved commit
+    const sanitized = sanitizeRowValues(
+      spec.evalType,
+      diff.incomingSnapshot.dgtx,
+      diff.incomingSnapshot.gkVal,
+      diff.incomingSnapshot.ckVal,
+    );
+    const nextRecord: SchoolScoreRecord = {
+      id: existing?.id || `ss-${params.student.code}-${params.academicYear}-${params.semester}-${diff.subjectCode}`,
+      studentId: params.student.id,
+      studentCode: params.student.code,
+      studentName: params.student.fullName,
+      centerClass: params.student.centerClass,
+      academicYear: params.academicYear,
+      semester: params.semester,
+      schoolClass: params.detectedClass?.trim() || params.student.schoolClass || existing?.schoolClass || '',
+      subjectCode: diff.subjectCode,
+      evalType: spec.evalType,
+      dgtx: sanitized.dgtx,
+      gkVal: sanitized.gkVal,
+      ckVal: sanitized.ckVal,
+      tbmVal: sanitized.tbmVal,
+      provisionalTbm: sanitized.provisionalTbm,
+      tbmIsProvisional: sanitized.tbmIsProvisional,
+      sourcePriority: 'SCHOOL_OCR',
+      verificationStatus,
+      teacherNote: existing?.teacherNote,
+      hasConflict: isDiscrepancy && !isStaff,
+      conflictSummary: isDiscrepancy && !isStaff ? `Phiên #${sessionNumber}: ${diff.summary}` : undefined,
+      evidenceR2Key: primaryR2Key || existing?.evidenceR2Key,
+      evidenceImageUrl: primaryImageUrl || existing?.evidenceImageUrl,
+      ocrConfidence: params.confidenceOverall ?? existing?.ocrConfidence,
+      updatedAt: nowIso,
+      updatedBy: params.actorName,
+    };
+
+    if (existingIdx >= 0) {
+      db.schoolScores[existingIdx] = nextRecord;
+    } else {
+      db.schoolScores.unshift(nextRecord);
+    }
+    savedRecords.push(nextRecord);
+
+    const intervention = triggerClosedLoopInterventionIfNeeded(
+      db,
+      params.student,
+      diff.subjectCode,
+      diff.previousSnapshot,
+      sanitized,
+      params.actorName,
+    );
+    if (intervention) interventionsCreated.push(intervention);
+  }
+
+  const sessionStatus: GradebookUploadSessionRecord['status'] =
+    analysis.hasDiscrepancies
+      ? isStaff && params.applyDiscrepanciesImmediately !== false
+        ? 'RESOLVED'
+        : 'HAS_DISCREPANCIES'
+      : 'CLEAN';
+
+  const session: GradebookUploadSessionRecord = {
+    id: sessionId,
+    sessionNumber,
+    studentId: params.student.id,
+    studentCode: params.student.code,
+    studentName: params.student.fullName,
+    centerClass: params.student.centerClass,
+    academicYear: params.academicYear,
+    semester: params.semester,
+    uploadedBy: params.actorName,
+    uploaderRole: params.actorRole,
+    ocrProvider: params.ocrProvider,
+    confidenceOverall: Number((params.confidenceOverall ?? 0.9).toFixed(2)),
+    evidenceImageUrls: (params.evidenceImageUrls || []).filter(Boolean).slice(0, 6),
+    evidenceR2Keys: (params.evidenceR2Keys || []).filter(Boolean).slice(0, 6),
+    detectedStudentName: params.detectedStudentName || undefined,
+    detectedClass: params.detectedClass || undefined,
+    detectedAcademicYear: params.detectedAcademicYear || undefined,
+    identityMatched: analysis.identityMatched,
+    identityWarning: analysis.identityWarning,
+    subjectsSubmitted: analysis.subjectsSubmitted,
+    addedCount: analysis.addedCount,
+    progressiveCount: analysis.progressiveCount,
+    modifiedCount: analysis.modifiedCount,
+    removedCount: analysis.removedCount,
+    unchangedCount: analysis.unchangedCount,
+    discrepancyCount: analysis.discrepancyCount,
+    hasDiscrepancies: analysis.hasDiscrepancies,
+    status: sessionStatus,
+    subjectDiffs: analysis.subjectDiffs,
+    createdAt: nowIso,
+    resolvedBy: sessionStatus === 'RESOLVED' ? params.actorName : undefined,
+    resolvedAt: sessionStatus === 'RESOLVED' ? nowIso : undefined,
+  };
+
+  db.gradebookUploadSessions.unshift(session);
+  if (db.gradebookUploadSessions.length > 300) {
+    db.gradebookUploadSessions = db.gradebookUploadSessions.slice(0, 300);
+  }
+
+  if (analysis.hasDiscrepancies || !analysis.identityMatched) {
+    const issueSummary = [
+      !analysis.identityMatched ? analysis.identityWarning : null,
+      ...analysis.subjectDiffs
+        .filter((d) => d.status === 'VALUE_MODIFIED' || d.status === 'VALUE_REMOVED')
+        .slice(0, 2)
+        .map((d) => d.summary),
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    db.notifications.unshift({
+      id: `notif-sess-diff-${Date.now()}`,
+      createdAt: nowIso,
+      title: `Phát hiện sai lệch bảng điểm (Phiên #${sessionNumber}): ${params.student.fullName}`,
+      body: issueSummary || analysis.summaryText,
+      channel: 'APP',
+      targetRole: 'MANAGER',
+      read: false,
+    });
+  }
+
+  let message = '';
+  if (heldDiscrepancySubjects.length > 0) {
+    message = `Đã lưu Phiên #${sessionNumber} (${analysis.addedCount + analysis.progressiveCount} môn cập nhật an toàn). Phát hiện ${heldDiscrepancySubjects.length} môn sai lệch so với phiên trước — điểm cũ được giữ nguyên để Giáo viên đối soát.`;
+  } else if (analysis.hasDiscrepancies) {
+    message = `Đã lưu Phiên #${sessionNumber} kèm ghi nhận ${analysis.discrepancyCount} điểm thay đổi so với phiên trước vào nhật ký đối soát.`;
+  } else if (analysis.isDuplicateSession) {
+    message = `Phiên #${sessionNumber}: Bảng điểm khớp hoàn toàn với phiên đã lưu trước đó (không phát hiện sai lệch).`;
+  } else {
+    message =
+      verificationStatus === 'VERIFIED'
+        ? `Đã lưu & xác thực Phiên #${sessionNumber} (${analysis.summaryText}) cho ${params.student.fullName}.`
+        : `Đã gửi Phiên #${sessionNumber} (${analysis.summaryText}) cho ${params.student.fullName} — chờ Giáo viên đối chiếu 1 chạm.`;
+  }
+
+  return {
+    session,
+    savedRecords,
+    heldDiscrepancySubjects,
+    interventionsCreated,
+    verificationStatus,
+    message,
+  };
+}
+
+export function resolveGradebookUploadSessionInState(
+  db: DatabaseState,
+  sessionId: string,
+  params: {
+    action: 'ACCEPT_NEW_SESSION' | 'KEEP_PREVIOUS_SESSION';
+    actorName: string;
+    resolutionNote?: string;
+  },
+): { ok: true; session: GradebookUploadSessionRecord; updatedScores: SchoolScoreRecord[] } | { ok: false; error: string } {
+  if (!Array.isArray(db.gradebookUploadSessions)) db.gradebookUploadSessions = [];
+  if (!Array.isArray(db.schoolScores)) db.schoolScores = [];
+  if (!Array.isArray(db.schoolScoreAuditLogs)) db.schoolScoreAuditLogs = [];
+
+  const idx = db.gradebookUploadSessions.findIndex((s) => s.id === sessionId);
+  if (idx < 0) return { ok: false, error: 'Không tìm thấy phiên tải bảng điểm cần đối soát.' };
+
+  const session = db.gradebookUploadSessions[idx];
+  const student = db.students.find(
+    (s) => s.id === session.studentId || s.code === session.studentCode,
+  );
+  const nowIso = new Date().toISOString();
+  const updatedScores: SchoolScoreRecord[] = [];
+
+  for (const diff of session.subjectDiffs) {
+    const scoreIdx = db.schoolScores.findIndex(
+      (r) =>
+        (r.studentId === session.studentId || r.studentCode === session.studentCode) &&
+        r.academicYear === session.academicYear &&
+        r.semester === session.semester &&
+        r.subjectCode === diff.subjectCode,
+    );
+    const existing = scoreIdx >= 0 ? db.schoolScores[scoreIdx] : null;
+
+    if (params.action === 'ACCEPT_NEW_SESSION') {
+      const spec = SCHOOL_SUBJECT_MAP[diff.subjectCode];
+      if (!spec) continue;
+      const sanitized = sanitizeRowValues(
+        spec.evalType,
+        diff.incomingSnapshot.dgtx,
+        diff.incomingSnapshot.gkVal,
+        diff.incomingSnapshot.ckVal,
+      );
+      const nextRec: SchoolScoreRecord = {
+        id:
+          existing?.id ||
+          `ss-${session.studentCode}-${session.academicYear}-${session.semester}-${diff.subjectCode}`,
+        studentId: session.studentId,
+        studentCode: session.studentCode,
+        studentName: session.studentName,
+        centerClass: session.centerClass || student?.centerClass || '',
+        academicYear: session.academicYear,
+        semester: session.semester,
+        schoolClass: session.detectedClass || student?.schoolClass || existing?.schoolClass || '',
+        subjectCode: diff.subjectCode,
+        evalType: spec.evalType,
+        dgtx: sanitized.dgtx,
+        gkVal: sanitized.gkVal,
+        ckVal: sanitized.ckVal,
+        tbmVal: sanitized.tbmVal,
+        provisionalTbm: sanitized.provisionalTbm,
+        tbmIsProvisional: sanitized.tbmIsProvisional,
+        sourcePriority: 'SCHOOL_OCR',
+        verificationStatus: 'VERIFIED',
+        teacherNote: params.resolutionNote?.trim() || existing?.teacherNote,
+        hasConflict: false,
+        conflictSummary: undefined,
+        evidenceR2Key: session.evidenceR2Keys[0] || existing?.evidenceR2Key,
+        evidenceImageUrl: session.evidenceImageUrls[0] || existing?.evidenceImageUrl,
+        ocrConfidence: session.confidenceOverall,
+        updatedAt: nowIso,
+        updatedBy: params.actorName,
+      };
+      if (scoreIdx >= 0) db.schoolScores[scoreIdx] = nextRec;
+      else db.schoolScores.unshift(nextRec);
+      updatedScores.push(nextRec);
+    } else if (existing) {
+      // KEEP_PREVIOUS_SESSION: Clear conflict flag while preserving previous verified scores
+      const keptRec: SchoolScoreRecord = {
+        ...existing,
+        hasConflict: false,
+        conflictSummary: undefined,
+        verificationStatus: 'VERIFIED',
+        teacherNote: params.resolutionNote?.trim() || existing.teacherNote,
+        updatedAt: nowIso,
+        updatedBy: params.actorName,
+      };
+      db.schoolScores[scoreIdx] = keptRec;
+      updatedScores.push(keptRec);
+    }
+  }
+
+  for (const log of db.schoolScoreAuditLogs) {
+    if (
+      (log.studentId === session.studentId || log.studentCode === session.studentCode) &&
+      log.semester === session.semester &&
+      !log.resolvedAt
+    ) {
+      log.resolvedBy = params.actorName;
+      log.resolvedAt = nowIso;
+    }
+  }
+
+  const resolvedSession: GradebookUploadSessionRecord = {
+    ...session,
+    status: params.action === 'ACCEPT_NEW_SESSION' ? 'RESOLVED' : 'KEEP_PREVIOUS',
+    resolvedBy: params.actorName,
+    resolvedAt: nowIso,
+    resolutionNote:
+      params.resolutionNote?.trim() ||
+      (params.action === 'ACCEPT_NEW_SESSION'
+        ? 'Giáo viên đã đối chiếu ảnh gốc và chấp nhận dữ liệu phiên mới.'
+        : 'Giáo viên đã đối chiếu và giữ nguyên dữ liệu phiên trước.'),
+  };
+  db.gradebookUploadSessions[idx] = resolvedSession;
+
+  return { ok: true, session: resolvedSession, updatedScores };
+}
+
 

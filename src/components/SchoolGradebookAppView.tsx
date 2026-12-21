@@ -1,17 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowDownRight,
-  ArrowUpRight,
   Award,
   BookOpen,
   Camera,
   CheckCircle2,
   Clock,
-  Info,
   LineChart as LineChartIcon,
   MessageCircle,
-  Minus,
   PenLine,
   Play,
   Save,
@@ -31,6 +27,7 @@ import {
 } from 'recharts';
 import type {
   CenterPracticeScoreRecord,
+  GradebookUploadSessionRecord,
   InterventionAlertRecord,
   NationalExam,
   PendingGradebookUploadRecord,
@@ -46,20 +43,18 @@ import {
   buildCenterPracticeComparison,
   DEFAULT_ACADEMIC_YEAR,
   NUMERIC_SUBJECT_SPECS,
-  parseVnScore,
   QUALITATIVE_SUBJECT_SPECS,
   SCHOOL_SUBJECT_MAP,
 } from '../lib/schoolGradebookEngine';
 import {
   calculateTermSubjectTbm,
-  calculateYearSubjectTbm,
   parseDgtxScores,
-  parseVietnameseScore,
   summarizeStudentCircular22,
   type Circular22Rank,
 } from '../utils/gradeCalculator';
 import { submitManualScoreEntry } from '../lib/api';
 import { SchoolScoreOcrWorkspace } from './SchoolScoreOcrWorkspace';
+import { StudentGradebookReportCard } from './StudentGradebookReportCard';
 
 interface SchoolGradebookAppViewProps {
   student: Student;
@@ -67,6 +62,7 @@ interface SchoolGradebookAppViewProps {
   centerPracticeScores: CenterPracticeScoreRecord[];
   legacyScores: ScoreRecord[];
   auditLogs: SchoolScoreAuditLog[];
+  uploadSessions?: GradebookUploadSessionRecord[];
   interventionAlerts: InterventionAlertRecord[];
   pendingUploads?: PendingGradebookUploadRecord[];
   exams?: NationalExam[];
@@ -137,6 +133,7 @@ export const SchoolGradebookAppView: React.FC<SchoolGradebookAppViewProps> = ({
   centerPracticeScores,
   legacyScores,
   auditLogs,
+  uploadSessions = [],
   interventionAlerts,
   pendingUploads = [],
   exams = [],
@@ -156,8 +153,6 @@ export const SchoolGradebookAppView: React.FC<SchoolGradebookAppViewProps> = ({
     tone: 'success' | 'warning' | 'error';
     text: string;
   } | null>(null);
-  const [expandedConflictCode, setExpandedConflictCode] = useState<SchoolSubjectCode | null>(null);
-  const [hoveredProvisionalCode, setHoveredProvisionalCode] = useState<SchoolSubjectCode | null>(null);
 
   // Manual self-entry modal state
   const [manualSemester, setManualSemester] = useState<SchoolScoreSemester>('HK1');
@@ -204,68 +199,6 @@ export const SchoolGradebookAppView: React.FC<SchoolGradebookAppViewProps> = ({
       ),
     [pendingUploads, student.id, student.code],
   );
-
-  // Map by subject for current HK1 / HK2
-  const scoresBySubject = useMemo(() => {
-    const map = new Map<SchoolSubjectCode, SchoolScoreRecord>();
-    if (semesterView === 'CA_NAM') return map;
-    for (const rec of studentSchoolScores) {
-      if (rec.semester === semesterView) {
-        map.set(rec.subjectCode, rec);
-      }
-    }
-    return map;
-  }, [studentSchoolScores, semesterView]);
-
-  // Map by subject for CA_NAM comparison (HK1 vs HK2 -> Year TBM + Trend)
-  const fullYearRows = useMemo(() => {
-    const numeric = NUMERIC_SUBJECT_SPECS.map((spec) => {
-      const hk1 = studentSchoolScores.find((r) => r.subjectCode === spec.code && r.semester === 'HK1');
-      const hk2 = studentSchoolScores.find((r) => r.subjectCode === spec.code && r.semester === 'HK2');
-      const calc1 = hk1 ? calculateTermSubjectTbm(hk1.dgtx, hk1.gkVal, hk1.ckVal) : null;
-      const calc2 = hk2 ? calculateTermSubjectTbm(hk2.dgtx, hk2.gkVal, hk2.ckVal) : null;
-      const hk1Official = calc1?.tbmOfficial ?? parseVietnameseScore(hk1?.tbmVal);
-      const hk2Official = calc2?.tbmOfficial ?? parseVietnameseScore(hk2?.tbmVal);
-      const hk1Display = hk1Official ?? calc1?.tbmProvisional ?? parseVietnameseScore(hk1?.provisionalTbm);
-      const hk2Display = hk2Official ?? calc2?.tbmProvisional ?? parseVietnameseScore(hk2?.provisionalTbm);
-      const yearOfficial = calculateYearSubjectTbm(hk1Official, hk2Official);
-      const delta =
-        hk1Display !== null && hk2Display !== null
-          ? Math.round((hk2Display - hk1Display) * 10) / 10
-          : null;
-      const isPending =
-        hk1?.verificationStatus === 'PENDING_VERIFY' || hk2?.verificationStatus === 'PENDING_VERIFY';
-      return {
-        spec,
-        hk1Official,
-        hk2Official,
-        hk1Provisional: hk1Official === null ? calc1?.tbmProvisional ?? null : null,
-        hk2Provisional: hk2Official === null ? calc2?.tbmProvisional ?? null : null,
-        yearOfficial,
-        delta,
-        isPending,
-      };
-    });
-
-    const qualitative = QUALITATIVE_SUBJECT_SPECS.map((spec) => {
-      const hk1 = studentSchoolScores.find((r) => r.subjectCode === spec.code && r.semester === 'HK1');
-      const hk2 = studentSchoolScores.find((r) => r.subjectCode === spec.code && r.semester === 'HK2');
-      const v1 = hk1?.tbmVal || hk1?.ckVal || hk1?.gkVal || null;
-      const v2 = hk2?.tbmVal || hk2?.ckVal || hk2?.gkVal || null;
-      const yearVal = v2 ? (v2 === 'Đ' ? 'Đ' : 'CĐ') : null;
-      const isPending =
-        hk1?.verificationStatus === 'PENDING_VERIFY' || hk2?.verificationStatus === 'PENDING_VERIFY';
-      return {
-        spec,
-        hk1Val: v1,
-        hk2Val: v2,
-        yearVal,
-        isPending,
-      };
-    });
-
-    return { numeric, qualitative };
-  }, [studentSchoolScores]);
 
   // Deterministic Circular 22 summary
   const circular22Summary = useMemo(
@@ -398,62 +331,25 @@ export const SchoolGradebookAppView: React.FC<SchoolGradebookAppViewProps> = ({
     }
   }
 
-  const renderScoreToken = (raw: string | null | undefined, key: string | number) => {
-    if (!raw) return <span key={key} className="text-slate-300 font-mono">—</span>;
-    const num = parseVnScore(raw);
-    return (
-      <span
-        key={key}
-        className={`font-mono tabular-nums ${getNumericScoreColorClass(num)}`}
-        title={
-          num !== null && num < 5.0
-            ? 'Điểm dưới 5.0 — Nhờ GV Trả bài Nhân Trí kèm bù'
-            : undefined
-        }
-      >
-        {raw}
-      </span>
-    );
-  };
-
-  const renderQualToken = (val: string | null | undefined, key?: string | number) => {
-    if (!val) return <span key={key} className="text-slate-300">—</span>;
-    const isFail = val === 'CĐ';
-    return (
-      <span
-        key={key}
-        className={`font-bold ${isFail ? 'text-red-700' : 'text-emerald-700'}`}
-      >
-        {val}
-      </span>
-    );
-  };
-
-  const studentInitials = student.fullName
-    .split(/\s+/)
-    .slice(-2)
-    .map((w) => w[0]?.toUpperCase() || '')
-    .join('');
-
   const rankStyle = getRankVisualStyle(circular22Summary.academicRank);
 
   return (
     <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-      {/* 1. Navy Student Identity Banner — Chuẩn App Trường & Nhân Trí */}
-      <div className="bg-gradient-to-br from-[#0F2942] to-[#164370] text-white px-4 sm:px-5 pt-4 pb-5 space-y-4">
-        {/* Top bar: Title + Quick Entry CTAs */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/15">
+      {/* 1. Compact Functional Toolbar: Title, Quick Actions & View Switcher */}
+      <div className="px-4 sm:px-5 py-3 bg-slate-50/90 border-b border-slate-200 flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <Award className="w-4 h-4 text-sky-200 shrink-0" />
-            <span className="text-xs sm:text-sm font-bold tracking-wide text-white truncate">
-              Kết quả học tập · Nhân Trí
+            <Award className="w-4 h-4 text-[#0284EB] shrink-0" />
+            <span className="text-xs sm:text-sm font-bold tracking-tight text-slate-900 truncate">
+              Báo cáo điểm học sinh · Nhân Trí
             </span>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => openManualModalForSubject('TOAN')}
-              className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-white/15 hover:bg-white/25 border border-white/25 rounded-lg transition-colors cursor-pointer"
+              className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
             >
               <PenLine className="w-3.5 h-3.5" />
               <span>Tự nhập điểm</span>
@@ -461,7 +357,7 @@ export const SchoolGradebookAppView: React.FC<SchoolGradebookAppViewProps> = ({
             <button
               type="button"
               onClick={() => setShowOcrModal(true)}
-              className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#0F2942] bg-white hover:bg-sky-50 rounded-lg shadow-xs transition-colors cursor-pointer"
+              className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0284EB] hover:bg-[#0070CC] rounded-lg shadow-xs transition-colors cursor-pointer whitespace-nowrap"
             >
               <Camera className="w-3.5 h-3.5" />
               <span>Nhập bằng ảnh</span>
@@ -469,139 +365,67 @@ export const SchoolGradebookAppView: React.FC<SchoolGradebookAppViewProps> = ({
           </div>
         </div>
 
-        {/* Identity Row + 2 Selectors */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5 min-w-0">
-            {student.avatarUrl ? (
-              <img
-                src={student.avatarUrl}
-                alt={student.fullName}
-                referrerPolicy="no-referrer"
-                className="w-13 h-13 rounded-full object-cover border-2 border-white/35 shrink-0"
-              />
-            ) : (
-              <div className="w-13 h-13 rounded-full bg-white/15 border border-white/30 flex items-center justify-center text-sm font-extrabold tracking-wide shrink-0">
-                {studentInitials}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-slate-200/70">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+            {syncSummary.pendingVerifyCount > 0 ? (
+              <div className="flex items-center gap-1.5 font-semibold text-amber-800">
+                <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  Có {syncSummary.pendingVerifyCount} môn đang chờ thầy cô Nhân Trí đối chiếu
+                </span>
               </div>
+            ) : syncSummary.conflictCount > 0 ? (
+              <div className="flex items-center gap-1.5 font-semibold text-amber-800">
+                <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  Vừa cập nhật từ ảnh trường — Chờ GV đối soát ({syncSummary.conflictCount} môn)
+                </span>
+              </div>
+            ) : syncSummary.ocrSyncedCount > 0 ? (
+              <div className="flex items-center gap-1.5 font-semibold text-emerald-800">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>Đã đồng bộ bảng điểm trường ({syncSummary.ocrSyncedCount} môn)</span>
+              </div>
+            ) : studentPendingUploads.length > 0 ? (
+              <div className="flex items-center gap-1.5 font-semibold text-amber-800">
+                <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  Có {studentPendingUploads.length} ảnh bảng điểm đang chờ GV đối soát
+                </span>
+              </div>
+            ) : (
+              <span className="text-slate-600">
+                Chuẩn Thông tư 22/2021/TT-BGDĐT · Tự động tính TBM &amp; xếp loại học tập
+              </span>
             )}
-            <div className="min-w-0">
-              <p className="text-xs text-sky-200 font-medium truncate">
-                Học sinh lớp{' '}
-                <strong className="text-white font-mono tabular-nums">
-                  {student.schoolClass || student.centerClass.replace(/^Lớp\s+/i, '')}
-                </strong>{' '}
-                ({academicYear}) · {student.school || 'TP. Long Xuyên'}
-              </p>
-              <h2 className="text-lg sm:text-xl font-bold tracking-tight truncate mt-0.5">
-                {student.fullName}
-              </h2>
-              <p className="text-xs text-sky-100/90 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <span>
-                  Nhóm Nhân Trí: <strong className="text-white">{student.centerClass}</strong>
-                </span>
-                <span className="opacity-50">·</span>
-                <span>
-                  Vào học: <strong className="text-white">{student.enrollmentTiming || 'Đầu năm'}</strong>
-                </span>
-                <span className="opacity-50">·</span>
-                <span className="font-mono tabular-nums">Mã HS: {student.code}</span>
-              </p>
-            </div>
           </div>
 
-          {/* 2 Dropdowns: Lớp & Năm học + Học kỳ */}
-          <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0">
-            <select
-              aria-label="Chọn lớp và năm học"
-              value={academicYear}
-              onChange={(e) => setAcademicYear(e.target.value)}
-              className="min-h-[40px] px-3 py-1.5 text-xs font-semibold text-[#0F2942] bg-white rounded-lg border border-sky-200 focus:outline-none cursor-pointer"
+          <div className="flex items-center gap-1 p-1 bg-slate-200/75 rounded-lg self-start sm:self-auto shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('GRADEBOOK')}
+              className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                activeSubTab === 'GRADEBOOK'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-950'
+              }`}
             >
-              <option value="2026-2027">
-                {student.schoolClass || `Khối ${student.grade}`} (2026-2027)
-              </option>
-              <option value="2025-2026">
-                {student.schoolClass || `Khối ${student.grade}`} (2025-2026)
-              </option>
-            </select>
-            <select
-              aria-label="Chọn học kỳ"
-              value={semesterView}
-              onChange={(e) => setSemesterView(e.target.value as 'HK1' | 'HK2' | 'CA_NAM')}
-              className="min-h-[40px] px-3 py-1.5 text-xs font-semibold text-[#0F2942] bg-white rounded-lg border border-sky-200 focus:outline-none cursor-pointer"
+              <Table2 className="w-3.5 h-3.5" />
+              <span>Bảng điểm trường</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('PROGRESS')}
+              className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                activeSubTab === 'PROGRESS'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-950'
+              }`}
             >
-              <option value="HK1">Học kỳ 1</option>
-              <option value="HK2">Học kỳ 2</option>
-              <option value="CA_NAM">Cả năm</option>
-            </select>
+              <LineChartIcon className="w-3.5 h-3.5" />
+              <span>Tiến bộ tại Nhân Trí</span>
+            </button>
           </div>
-        </div>
-      </div>
-
-      {/* 2. Clean Sub-Bar: Sync Status & View Switcher */}
-      <div className="px-4 sm:px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-          {syncSummary.pendingVerifyCount > 0 ? (
-            <div className="flex items-center gap-1.5 font-semibold text-amber-800">
-              <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>
-                Có {syncSummary.pendingVerifyCount} môn đang chờ thầy cô Nhân Trí đối chiếu
-              </span>
-            </div>
-          ) : syncSummary.conflictCount > 0 ? (
-            <div className="flex items-center gap-1.5 font-semibold text-amber-800">
-              <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>
-                Vừa cập nhật từ ảnh trường — Chờ GV đối soát ({syncSummary.conflictCount} môn)
-              </span>
-            </div>
-          ) : syncSummary.ocrSyncedCount > 0 ? (
-            <div className="flex items-center gap-1.5 font-semibold text-emerald-800">
-              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-              <span>
-                Đã đồng bộ bảng điểm trường ({syncSummary.ocrSyncedCount} môn)
-              </span>
-            </div>
-          ) : studentPendingUploads.length > 0 ? (
-            <div className="flex items-center gap-1.5 font-semibold text-amber-800">
-              <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>
-                Có {studentPendingUploads.length} ảnh bảng điểm đang chờ GV đối soát
-              </span>
-            </div>
-          ) : (
-            <span className="text-slate-600">
-              Chuẩn Thông tư 22/2021/TT-BGDĐT · Tự động tính TBM &amp; xếp loại học tập
-            </span>
-          )}
-        </div>
-
-        {/* Segmented Sub-Tab Control */}
-        <div className="flex items-center gap-1 p-1 bg-slate-200/75 rounded-lg self-start sm:self-auto shrink-0">
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('GRADEBOOK')}
-            className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-              activeSubTab === 'GRADEBOOK'
-                ? 'bg-white text-[#0F2942] shadow-xs'
-                : 'text-slate-600 hover:text-slate-950'
-            }`}
-          >
-            <Table2 className="w-3.5 h-3.5" />
-            <span>Bảng điểm trường</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('PROGRESS')}
-            className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-              activeSubTab === 'PROGRESS'
-                ? 'bg-white text-[#0F2942] shadow-xs'
-                : 'text-slate-600 hover:text-slate-950'
-            }`}
-          >
-            <LineChartIcon className="w-3.5 h-3.5" />
-            <span>Tiến bộ tại Nhân Trí</span>
-          </button>
         </div>
       </div>
 
@@ -630,349 +454,24 @@ export const SchoolGradebookAppView: React.FC<SchoolGradebookAppViewProps> = ({
       {/* 3. Main Content Area */}
       {activeSubTab === 'GRADEBOOK' ? (
         <div className="p-4 sm:p-5 space-y-6">
-          {/* Bảng 1: 8 Môn Đánh giá bằng Nhận xét kết hợp Điểm số */}
-          <div className="space-y-2.5">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="text-xs font-bold tracking-wide text-[#0F2942] uppercase">
-                1. Đánh giá bằng nhận xét kết hợp điểm số (8 môn)
-              </h3>
-              <p className="text-[11px] sm:text-xs text-slate-500">
-                <span className="text-emerald-700 font-semibold">≥8.0</span> ·{' '}
-                <span className="text-[#0F2942] font-semibold">6.5–7.9</span> ·{' '}
-                <span className="text-amber-700 font-semibold">5.0–6.4</span> ·{' '}
-                <span className="text-red-700 font-bold">&lt;5.0 (cần kèm bù)</span>
-              </p>
-            </div>
-
-            <div className="overflow-x-auto border border-slate-200 rounded-xl">
-              {semesterView === 'CA_NAM' ? (
-                /* Full-Year Table Mode: Môn học | HK1 | HK2 | Cả năm | Xu hướng */
-                <table className="w-full text-left border-collapse text-xs sm:text-sm">
-                  <thead>
-                    <tr className="bg-slate-50 text-slate-600 border-b border-slate-200">
-                      <th className="py-2.5 px-3 font-semibold min-w-[140px]">Môn học</th>
-                      <th className="py-2.5 px-2.5 font-semibold text-center w-16">HK1</th>
-                      <th className="py-2.5 px-2.5 font-semibold text-center w-16">HK2</th>
-                      <th className="py-2.5 px-3 font-semibold text-center w-20">Cả năm</th>
-                      <th className="py-2.5 px-3 font-semibold text-right w-24">Xu hướng</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {fullYearRows.numeric.map((row) => {
-                      const isBelow5 = row.yearOfficial !== null && row.yearOfficial < 5.0;
-                      return (
-                        <tr
-                          key={row.spec.code}
-                          className={`hover:bg-slate-50/80 ${isBelow5 ? 'bg-red-50/35' : ''}`}
-                        >
-                          <td className="py-3 px-3 font-semibold text-slate-900">
-                            <div className="flex flex-col">
-                              <span>{row.spec.displayName}</span>
-                              {row.isPending && (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700 mt-0.5">
-                                  <Clock className="w-3 h-3" /> Chờ thầy cô đối chiếu
-                                </span>
-                              )}
-                              {isBelow5 && (
-                                <span className="text-[11px] font-semibold text-red-700 mt-0.5">
-                                  Nhờ GV Trả bài kèm bù
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="py-3 px-2.5 text-center font-mono tabular-nums">
-                            {row.hk1Official !== null ? (
-                              <span className={getNumericScoreColorClass(row.hk1Official)}>
-                                {row.hk1Official.toFixed(1)}
-                              </span>
-                            ) : row.hk1Provisional !== null ? (
-                              <span
-                                className="text-slate-400 text-xs"
-                                title="Điểm tạm tính HK1 (chưa có CK)"
-                              >
-                                ~{row.hk1Provisional.toFixed(1)}
-                              </span>
-                            ) : (
-                              <span className="text-slate-300">—</span>
-                            )}
-                          </td>
-                          <td className="py-3 px-2.5 text-center font-mono tabular-nums">
-                            {row.hk2Official !== null ? (
-                              <span className={getNumericScoreColorClass(row.hk2Official)}>
-                                {row.hk2Official.toFixed(1)}
-                              </span>
-                            ) : row.hk2Provisional !== null ? (
-                              <span
-                                className="text-slate-400 text-xs"
-                                title="Điểm tạm tính HK2 (chưa có CK)"
-                              >
-                                ~{row.hk2Provisional.toFixed(1)}
-                              </span>
-                            ) : (
-                              <span className="text-slate-300">—</span>
-                            )}
-                          </td>
-                          <td className="py-3 px-3 text-center font-mono tabular-nums">
-                            {row.yearOfficial !== null ? (
-                              <span className={getNumericScoreColorClass(row.yearOfficial, true)}>
-                                {row.yearOfficial.toFixed(1)}
-                              </span>
-                            ) : (
-                              <span className="text-slate-300">—</span>
-                            )}
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums text-xs">
-                            {row.delta === null ? (
-                              <span className="text-slate-300">—</span>
-                            ) : row.delta > 0 ? (
-                              <span className="inline-flex items-center gap-0.5 font-bold text-emerald-700">
-                                <ArrowUpRight className="w-3.5 h-3.5" />+{row.delta.toFixed(1)}
-                              </span>
-                            ) : row.delta < 0 ? (
-                              <span className="inline-flex items-center gap-0.5 font-bold text-red-700">
-                                <ArrowDownRight className="w-3.5 h-3.5" />
-                                {row.delta.toFixed(1)}
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-0.5 font-semibold text-slate-500">
-                                <Minus className="w-3.5 h-3.5" />
-                                0.0
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              ) : (
-                /* Term Table Mode (HK1 / HK2): Môn học | ĐGTX | GK | CK | TBM */
-                <table className="w-full text-left border-collapse text-xs sm:text-sm">
-                  <thead>
-                    <tr className="bg-slate-50 text-slate-600 border-b border-slate-200">
-                      <th className="py-2.5 px-3 font-semibold min-w-[138px]">Môn học</th>
-                      <th className="py-2.5 px-3 font-semibold min-w-[116px]">ĐGTX</th>
-                      <th className="py-2.5 px-2.5 font-semibold text-center w-14">GK</th>
-                      <th className="py-2.5 px-2.5 font-semibold text-center w-14">CK</th>
-                      <th className="py-2.5 px-3 font-semibold text-right w-18">TBM</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {NUMERIC_SUBJECT_SPECS.map((spec) => {
-                      const rec = scoresBySubject.get(spec.code);
-                      const isExpandedConflict = expandedConflictCode === spec.code;
-                      const calc = rec
-                        ? calculateTermSubjectTbm(rec.dgtx, rec.gkVal, rec.ckVal)
-                        : null;
-                      const officialTbmNum = calc?.tbmOfficial ?? parseVietnameseScore(rec?.tbmVal);
-                      const provisionalTbmNum =
-                        calc?.tbmProvisional ?? parseVietnameseScore(rec?.provisionalTbm);
-                      const hasLowScore =
-                        (officialTbmNum !== null && officialTbmNum < 5.0) ||
-                        Boolean(
-                          rec &&
-                            [...rec.dgtx, rec.gkVal, rec.ckVal]
-                              .map(parseVnScore)
-                              .some((n) => n !== null && n < 5.0),
-                        );
-
-                      const latestLogForSubject = auditLogs.find(
-                        (l) =>
-                          (l.studentId === student.id || l.studentCode === student.code) &&
-                          l.subjectCode === spec.code,
-                      );
-
-                      return (
-                        <React.Fragment key={spec.code}>
-                          <tr className={`hover:bg-slate-50/80 ${hasLowScore ? 'bg-red-50/35' : ''}`}>
-                            <td className="py-3 px-3 font-semibold text-slate-900">
-                              <div className="flex flex-col">
-                                <div className="flex items-center gap-1.5">
-                                  <span>{spec.displayName}</span>
-                                  {rec?.hasConflict && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setExpandedConflictCode(
-                                          isExpandedConflict ? null : spec.code,
-                                        )
-                                      }
-                                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-amber-100 text-amber-800 hover:bg-amber-200 cursor-pointer shrink-0"
-                                      title="Bấm xem đối chiếu sai lệch với điểm nhập tay cũ"
-                                      aria-label={`Xem sai lệch môn ${spec.displayName}`}
-                                    >
-                                      <Info className="w-3 h-3" />
-                                    </button>
-                                  )}
-                                </div>
-                                {rec?.verificationStatus === 'PENDING_VERIFY' && (
-                                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700 mt-0.5">
-                                    <Clock className="w-3 h-3" /> Chờ thầy cô đối chiếu
-                                  </span>
-                                )}
-                                {hasLowScore && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setActiveSubTab('PROGRESS')}
-                                    className="text-left text-[11px] font-semibold text-red-700 hover:underline mt-0.5 cursor-pointer"
-                                  >
-                                    Nhờ GV Trả bài kèm bù →
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                            <td className="py-3 px-3">
-                              {rec && rec.dgtx.length > 0 ? (
-                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                                  {rec.dgtx.map((val, idx) => renderScoreToken(val, idx))}
-                                </div>
-                              ) : (
-                                <span className="text-slate-300 font-mono">—</span>
-                              )}
-                            </td>
-                            <td className="py-3 px-2.5 text-center">
-                              {renderScoreToken(rec?.gkVal, 'gk')}
-                            </td>
-                            <td className="py-3 px-2.5 text-center">
-                              {renderScoreToken(rec?.ckVal, 'ck')}
-                            </td>
-                            <td className="py-3 px-3 text-right relative">
-                              {officialTbmNum !== null ? (
-                                <span
-                                  className={`font-mono tabular-nums ${getNumericScoreColorClass(
-                                    officialTbmNum,
-                                    true,
-                                  )}`}
-                                >
-                                  {officialTbmNum.toFixed(1)}
-                                </span>
-                              ) : provisionalTbmNum !== null ? (
-                                <button
-                                  type="button"
-                                  onMouseEnter={() => setHoveredProvisionalCode(spec.code)}
-                                  onMouseLeave={() => setHoveredProvisionalCode(null)}
-                                  onClick={() =>
-                                    setHoveredProvisionalCode(
-                                      hoveredProvisionalCode === spec.code ? null : spec.code,
-                                    )
-                                  }
-                                  className="font-mono tabular-nums text-xs text-slate-400 hover:text-[#0F2942] underline decoration-dotted cursor-pointer"
-                                  title={`Điểm tạm tính (chưa có CK): ${provisionalTbmNum.toFixed(1)}`}
-                                >
-                                  {hoveredProvisionalCode === spec.code
-                                    ? `~${provisionalTbmNum.toFixed(1)}`
-                                    : '—'}
-                                </button>
-                              ) : (
-                                <span className="text-slate-300 font-mono">—</span>
-                              )}
-                            </td>
-                          </tr>
-                          {isExpandedConflict && rec?.hasConflict && (
-                            <tr className="bg-amber-50/70">
-                              <td colSpan={5} className="px-4 py-2.5 text-xs text-amber-950 space-y-1">
-                                <p className="font-bold">
-                                  Điểm vừa cập nhật ưu tiên theo ảnh bảng điểm trường (đang chờ GV đối soát):
-                                </p>
-                                <p>{rec.conflictSummary}</p>
-                                {latestLogForSubject && (
-                                  <p className="text-amber-800 font-mono text-[11px]">
-                                    Bản cũ ({latestLogForSubject.oldSource}): ĐGTX [
-                                    {latestLogForSubject.oldPayload.dgtx.join(' ') || '—'}] · GK{' '}
-                                    {latestLogForSubject.oldPayload.gkVal || '—'} · CK{' '}
-                                    {latestLogForSubject.oldPayload.ckVal || '—'}
-                                  </p>
-                                )}
-                              </td>
-                            </tr>
-                          )}
-                        </React.Fragment>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          </div>
-
-          {/* Bảng 2: 4 Môn Đánh giá bằng Nhận xét (Đ / CĐ) */}
-          <div className="space-y-2.5">
-            <h3 className="text-xs font-bold tracking-wide text-[#0F2942] uppercase">
-              2. Đánh giá bằng nhận xét (4 môn · Đ / CĐ)
-            </h3>
-            <div className="overflow-x-auto border border-slate-200 rounded-xl">
-              {semesterView === 'CA_NAM' ? (
-                <table className="w-full text-left border-collapse text-xs sm:text-sm">
-                  <thead>
-                    <tr className="bg-slate-50 text-slate-600 border-b border-slate-200">
-                      <th className="py-2.5 px-3 font-semibold min-w-[160px]">Môn học</th>
-                      <th className="py-2.5 px-3 font-semibold text-center w-20">HK1</th>
-                      <th className="py-2.5 px-3 font-semibold text-center w-20">HK2</th>
-                      <th className="py-2.5 px-3 font-semibold text-right w-24">Cả năm</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {fullYearRows.qualitative.map((row) => (
-                      <tr key={row.spec.code} className="hover:bg-slate-50/80">
-                        <td className="py-3 px-3 font-semibold text-slate-900">
-                          <div>{row.spec.displayName}</div>
-                          {row.isPending && (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700 mt-0.5">
-                              <Clock className="w-3 h-3" /> Chờ thầy cô đối chiếu
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-3 text-center">{renderQualToken(row.hk1Val)}</td>
-                        <td className="py-3 px-3 text-center">{renderQualToken(row.hk2Val)}</td>
-                        <td className="py-3 px-3 text-right">{renderQualToken(row.yearVal)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              ) : (
-                <table className="w-full text-left border-collapse text-xs sm:text-sm">
-                  <thead>
-                    <tr className="bg-slate-50 text-slate-600 border-b border-slate-200">
-                      <th className="py-2.5 px-3 font-semibold min-w-[160px]">Môn học</th>
-                      <th className="py-2.5 px-3 font-semibold min-w-[96px]">ĐGTX</th>
-                      <th className="py-2.5 px-2.5 font-semibold text-center w-14">GK</th>
-                      <th className="py-2.5 px-2.5 font-semibold text-center w-14">CK</th>
-                      <th className="py-2.5 px-3 font-semibold text-right w-18">TBM</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {QUALITATIVE_SUBJECT_SPECS.map((spec) => {
-                      const rec = scoresBySubject.get(spec.code);
-                      return (
-                        <tr key={spec.code} className="hover:bg-slate-50/80">
-                          <td className="py-3 px-3 font-semibold text-slate-900">
-                            <div>{spec.displayName}</div>
-                            {rec?.verificationStatus === 'PENDING_VERIFY' && (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700 mt-0.5">
-                                <Clock className="w-3 h-3" /> Chờ thầy cô đối chiếu
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-3">
-                            {rec && rec.dgtx.length > 0 ? (
-                              <div className="flex flex-wrap items-center gap-x-2.5">
-                                {rec.dgtx.map((v, i) => renderQualToken(v, i))}
-                              </div>
-                            ) : (
-                              <span className="text-slate-300">—</span>
-                            )}
-                          </td>
-                          <td className="py-3 px-2.5 text-center">{renderQualToken(rec?.gkVal)}</td>
-                          <td className="py-3 px-2.5 text-center">{renderQualToken(rec?.ckVal)}</td>
-                          <td className="py-3 px-3 text-right">{renderQualToken(rec?.tbmVal)}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          </div>
+          <StudentGradebookReportCard
+            student={student}
+            academicYear={academicYear}
+            onChangeAcademicYear={setAcademicYear}
+            semesterView={semesterView}
+            onChangeSemesterView={setSemesterView}
+            studentSchoolScores={studentSchoolScores}
+            auditLogs={auditLogs}
+            academicRank={circular22Summary.academicRank}
+            gpaText={
+              circular22Summary.gpaOfficial !== null
+                ? circular22Summary.gpaOfficial.toFixed(1)
+                : circular22Summary.gpaProvisional !== null
+                  ? `~${circular22Summary.gpaProvisional.toFixed(1)}`
+                  : undefined
+            }
+            onRequestRemedial={() => setActiveSubTab('PROGRESS')}
+          />
 
           {/* 4. Khối Tổng kết Thông tư 22 & Chẩn đoán Nhân Trí */}
           <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5 space-y-4">
@@ -1108,6 +607,72 @@ export const SchoolGradebookAppView: React.FC<SchoolGradebookAppViewProps> = ({
               </a>
             </div>
           </div>
+
+          {/* Student Upload Session History & Cross-Session Discrepancy Status */}
+          {(() => {
+            const studentSessions = uploadSessions.filter(
+              (s) =>
+                (s.studentId === student.id || s.studentCode === student.code) &&
+                s.academicYear === academicYear,
+            );
+            if (studentSessions.length === 0) return null;
+            return (
+              <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 text-xs">
+                  <span className="font-extrabold text-[#0F2942]">
+                    Lịch sử phiên tải ảnh bảng điểm ({studentSessions.length} phiên)
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    Tự động phát hiện sai lệch giữa phiên trước và phiên sau
+                  </span>
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {studentSessions.slice(0, 5).map((sess) => (
+                    <div
+                      key={sess.id}
+                      className="px-4 py-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-extrabold text-[#0F2942] font-mono tabular-nums">
+                            Phiên #{sess.sessionNumber}
+                          </span>
+                          <span className="text-slate-300">·</span>
+                          <span className="font-semibold text-slate-700">{sess.semester}</span>
+                          <span className="text-slate-300">·</span>
+                          <span className="text-slate-500 font-mono tabular-nums text-[11px]">
+                            {sess.createdAt.slice(0, 16).replace('T', ' ')}
+                          </span>
+                          <span className="text-slate-300">·</span>
+                          <span
+                            className={`text-[11px] font-bold ${
+                              sess.status === 'HAS_DISCREPANCIES'
+                                ? 'text-rose-700'
+                                : sess.status === 'KEEP_PREVIOUS'
+                                  ? 'text-amber-800'
+                                  : 'text-emerald-700'
+                            }`}
+                          >
+                            {sess.status === 'HAS_DISCREPANCIES'
+                              ? `Phát hiện ${sess.discrepancyCount} sai lệch — chờ Giáo viên đối soát`
+                              : sess.status === 'KEEP_PREVIOUS'
+                                ? 'Giáo viên giữ nguyên điểm phiên trước'
+                                : sess.status === 'RESOLVED'
+                                  ? `Đã đối soát (${sess.resolvedBy || 'Giáo viên'})`
+                                  : 'Khớp hợp lệ'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600">
+                          Gửi {sess.subjectsSubmitted} môn · Mới: {sess.addedCount} · Bổ sung: {sess.progressiveCount} · Sửa: {sess.modifiedCount} · Thiếu: {sess.removedCount}
+                          {sess.identityWarning ? ` · Cảnh báo: ${sess.identityWarning}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Inline Closed-Loop Reminder if any subject < 5.0 */}
           {studentAlerts.length > 0 && (
@@ -1549,6 +1114,8 @@ export const SchoolGradebookAppView: React.FC<SchoolGradebookAppViewProps> = ({
             <div className="p-4 sm:p-5">
               <SchoolScoreOcrWorkspace
                 fixedStudent={student}
+                existingScores={schoolScores}
+                previousSessions={uploadSessions}
                 defaultAcademicYear={academicYear}
                 defaultSemester={semesterView === 'HK2' ? 'HK2' : 'HK1'}
                 viewerRole={viewerRole}

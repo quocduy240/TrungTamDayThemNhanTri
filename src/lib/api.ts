@@ -24,6 +24,7 @@ import type {
   FanpagePost,
   FeedbackTicket,
   GmailAccessBackupSnapshot,
+  GradebookUploadSessionRecord,
   HomeworkAssignment,
   InterventionAlertRecord,
   InterventionAlertStatus,
@@ -487,6 +488,7 @@ export interface WorkspacePayload {
   schoolScores?: SchoolScoreRecord[];
   centerPracticeScores?: CenterPracticeScoreRecord[];
   schoolScoreAuditLogs?: SchoolScoreAuditLog[];
+  gradebookUploadSessions?: GradebookUploadSessionRecord[];
   interventionAlerts?: InterventionAlertRecord[];
   pendingGradebookUploads?: PendingGradebookUploadRecord[];
   courses?: CoursePackage[];
@@ -1741,6 +1743,10 @@ export interface OcrParsedSubjectPreview {
   gk_score: number | null;
   ck_score: number | null;
   tbm_score: number | null;
+  dgtx_marks?: string[];
+  gk_mark?: string | null;
+  ck_mark?: string | null;
+  tbm_mark?: string | null;
   comment_rating: string | null;
   confidence: number;
 }
@@ -1749,7 +1755,7 @@ export interface ScoreOcrParseResponse {
   ok: boolean;
   status?: string;
   error?: string;
-  provider?: 'GEMINI_VISION' | 'STRUCTURED_TEXT';
+  provider?: 'GEMINI_VISION' | 'CLIENT_TESSERACT' | 'STRUCTURED_TEXT';
   student_name?: string;
   school_class?: string;
   school_year?: string;
@@ -1877,6 +1883,57 @@ export async function parseSchoolScoreOcrPreview(payload: {
 }): Promise<ScoreOcrParseResponse> {
   return apiRequest('/api/scores/ocr-parse', {
     method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function commitGradebookUploadSession(payload: {
+  studentId: string;
+  academicYear?: string;
+  semester: 'HK1' | 'HK2';
+  ocrProvider: 'GEMINI_VISION' | 'CLIENT_TESSERACT' | 'STRUCTURED_TEXT' | 'MANUAL_EDIT';
+  confidenceOverall?: number;
+  evidenceImageUrls?: string[];
+  evidenceR2Keys?: string[];
+  detectedStudentName?: string | null;
+  detectedClass?: string | null;
+  detectedAcademicYear?: string | null;
+  applyDiscrepanciesImmediately?: boolean;
+  entries: Array<{
+    subjectCode: string;
+    dgtx?: Array<string | number | null>;
+    gkVal?: string | number | null;
+    ckVal?: string | number | null;
+    teacherNote?: string;
+  }>;
+}): Promise<{
+  savedCount: number;
+  verificationStatus: 'VERIFIED' | 'PENDING_VERIFY';
+  session: GradebookUploadSessionRecord;
+  heldDiscrepancySubjects: SchoolSubjectCode[];
+  interventionsCreated: InterventionAlertRecord[];
+  records: SchoolScoreRecord[];
+  message: string;
+}> {
+  return apiRequest('/api/scores/upload-session', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function resolveGradebookUploadSession(
+  sessionId: string,
+  payload: {
+    action: 'ACCEPT_NEW_SESSION' | 'KEEP_PREVIOUS_SESSION';
+    resolutionNote?: string;
+  },
+): Promise<{
+  ok: boolean;
+  session: GradebookUploadSessionRecord;
+  updatedScores: SchoolScoreRecord[];
+}> {
+  return apiRequest(`/api/admin/scores/upload-sessions/${encodeURIComponent(sessionId)}/resolve`, {
+    method: 'PATCH',
     body: JSON.stringify(payload),
   });
 }

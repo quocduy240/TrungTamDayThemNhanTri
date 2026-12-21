@@ -1599,6 +1599,72 @@ export interface InterventionAlertRecord {
   updatedAt?: string;
 }
 
+export type SessionDiscrepancyType =
+  | 'NEW_SUBJECT'
+  | 'PROGRESSIVE_ADD'
+  | 'VALUE_MODIFIED'
+  | 'VALUE_REMOVED'
+  | 'UNCHANGED';
+
+export interface SessionCellDiscrepancy {
+  subjectCode: SchoolSubjectCode;
+  subjectName: string;
+  field: 'dgtx' | 'gk' | 'ck';
+  changeType: 'PROGRESSIVE_ADD' | 'VALUE_MODIFIED' | 'VALUE_REMOVED';
+  severity: 'INFO' | 'WARNING' | 'CRITICAL';
+  previousValue: string;
+  incomingValue: string;
+  message: string;
+}
+
+export interface SubjectSessionDiff {
+  subjectCode: SchoolSubjectCode;
+  subjectName: string;
+  evalType: SchoolEvalType;
+  status: SessionDiscrepancyType;
+  severity: 'NONE' | 'INFO' | 'WARNING' | 'CRITICAL';
+  previousSnapshot: SchoolScorePayloadSnapshot | null;
+  incomingSnapshot: SchoolScorePayloadSnapshot;
+  cellDiffs: SessionCellDiscrepancy[];
+  summary: string;
+}
+
+export interface GradebookUploadSessionRecord {
+  id: string;
+  sessionNumber: number;
+  studentId: string;
+  studentCode: string;
+  studentName: string;
+  centerClass: string;
+  academicYear: string;
+  semester: SchoolScoreSemester;
+  uploadedBy: string;
+  uploaderRole: UserRole;
+  ocrProvider: 'GEMINI_VISION' | 'CLIENT_TESSERACT' | 'STRUCTURED_TEXT' | 'MANUAL_EDIT';
+  confidenceOverall: number;
+  evidenceImageUrls: string[];
+  evidenceR2Keys: string[];
+  detectedStudentName?: string;
+  detectedClass?: string;
+  detectedAcademicYear?: string;
+  identityMatched: boolean;
+  identityWarning?: string;
+  subjectsSubmitted: number;
+  addedCount: number;
+  progressiveCount: number;
+  modifiedCount: number;
+  removedCount: number;
+  unchangedCount: number;
+  discrepancyCount: number;
+  hasDiscrepancies: boolean;
+  status: 'CLEAN' | 'HAS_DISCREPANCIES' | 'RESOLVED' | 'KEEP_PREVIOUS';
+  subjectDiffs: SubjectSessionDiff[];
+  createdAt: string;
+  resolvedBy?: string;
+  resolvedAt?: string;
+  resolutionNote?: string;
+}
+
 export interface PendingGradebookUploadRecord {
   id: string;
   studentId: string;
@@ -1643,6 +1709,7 @@ export interface DatabaseState {
   schoolScores?: SchoolScoreRecord[];
   centerPracticeScores?: CenterPracticeScoreRecord[];
   schoolScoreAuditLogs?: SchoolScoreAuditLog[];
+  gradebookUploadSessions?: GradebookUploadSessionRecord[];
   interventionAlerts?: InterventionAlertRecord[];
   pendingGradebookUploads?: PendingGradebookUploadRecord[];
   attendance: AttendanceRecord[];
