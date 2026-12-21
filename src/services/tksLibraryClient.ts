@@ -12,7 +12,7 @@ import {
 export * from './tksExamNormalizer';
 
 const SAME_ORIGIN_BANK_BASE = '/api/nhantri/tks-bank';
-const CACHE_PREFIX = 'nhantri_tks_cache_v3:';
+const CACHE_PREFIX = 'nhantri_tks_cache_v4:';
 const DEFAULT_CACHE_TTL_MS = 15 * 60 * 1000;
 
 interface CacheEnvelope<T> {

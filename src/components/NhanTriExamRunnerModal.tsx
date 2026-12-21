@@ -19,7 +19,11 @@ import {
   type NhanTriGradeBreakdownItem,
   type NhanTriSubmitExamResponse,
 } from '../services/nhantriExamApi';
-import { formatTksSubjectLabel, isTrustedTksEmbedUrl } from '../services/tksExamNormalizer';
+import {
+  formatTksSubjectLabel,
+  isTrustedTksEmbedUrl,
+  rewriteLegacyTksUrl,
+} from '../services/tksExamNormalizer';
 import { ExamDraftBanner } from './exam/ExamDraftBanner';
 import { ExamResultInsightPanel } from './exam/ExamResultInsightPanel';
 import { useExamDraftAutoSave, type ExamDraftPayload } from './exam/useExamDraftAutoSave';
@@ -171,7 +175,8 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
   const mins = Math.floor(secondsLeft / 60);
   const secs = secondsLeft % 60;
   const formattedTime = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-  const hasCbtEmbed = isTrustedTksEmbedUrl(exam.embedRoomUrl);
+  const resolvedEmbedUrl = rewriteLegacyTksUrl(exam.embedRoomUrl);
+  const hasCbtEmbed = isTrustedTksEmbedUrl(resolvedEmbedUrl);
   const totalInteractive =
     exam.sections.part1_mcq.length +
     exam.sections.part2_true_false.length +
@@ -337,8 +342,8 @@ export const NhanTriExamRunnerModal: React.FC<NhanTriExamRunnerModalProps> = ({
               <p className="text-sm font-bold text-slate-900">
                 Đề thi này thuộc Kho Đề PDF chuẩn cấu trúc BGD 2025 của Trung Tâm Nhân Trí.
               </p>
-              {exam.embedRoomUrl && /^https?:\/\//i.test(exam.embedRoomUrl) ? (
-                <a href={exam.embedRoomUrl} target="_blank" rel="noopener noreferrer" className="min-h-[44px] px-5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold inline-flex items-center gap-2">
+              {resolvedEmbedUrl && /^https?:\/\//i.test(resolvedEmbedUrl) ? (
+                <a href={resolvedEmbedUrl} target="_blank" rel="noopener noreferrer" className="min-h-[44px] px-5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold inline-flex items-center gap-2">
                   <ExternalLink className="w-4 h-4" /><span>Mở bản PDF đề thi ngay</span>
                 </a>
               ) : hasCbtEmbed && onOpenHybridCbt ? (

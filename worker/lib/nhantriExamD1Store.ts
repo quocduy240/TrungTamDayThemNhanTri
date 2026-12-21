@@ -1,5 +1,6 @@
 import {
   buildStarterCuratedExams,
+  rewriteLegacyTksOrigin,
   sanitizeAssignedClasses,
   sanitizeUsageMode,
   sanitizeVisibility,
@@ -74,7 +75,7 @@ export function mapExamRow(r: Record<string, unknown>, unsyncedAttemptsCount?: n
       part3_short_answer: Array.isArray(sections.part3_short_answer) ? sections.part3_short_answer : [],
       other: Array.isArray(sections.other) ? sections.other : [],
     },
-    embedRoomUrl: String(r.embed_room_url || ''),
+    embedRoomUrl: rewriteLegacyTksOrigin(r.embed_room_url || ''),
     syncedAt: String(r.synced_at || ''),
     updatedAt: String(r.updated_at || ''),
   };

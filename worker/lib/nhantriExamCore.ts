@@ -1,7 +1,15 @@
 import type { UserRole } from '../../src/types.ts';
 
-export const TKS_DEFAULT_BASE_URL = 'https://thuvientks.quocduy240.workers.dev';
+export const TKS_DEFAULT_BASE_URL = 'https://thuvien.toankhaisang.app';
+export const LEGACY_TKS_ORIGIN_REGEX = /https?:\/\/thuvientks\.quocduy240\.workers\.dev/gi;
 export const NHANTRI_EXAM_CURATOR_ROLES: UserRole[] = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'];
+
+export function rewriteLegacyTksOrigin(rawUrl: unknown, baseUrl = TKS_DEFAULT_BASE_URL): string {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed) return '';
+  const cleanBase = baseUrl.replace(/\/+$/, '');
+  return trimmed.replace(LEGACY_TKS_ORIGIN_REGEX, cleanBase);
+}
 
 export type NhanTriExamUsageMode = 'practice' | 'test';
 export type NhanTriExamVisibility = 'draft' | 'published' | 'archived';
@@ -152,9 +160,9 @@ export function sanitizeAssignedClasses(value: unknown): string[] {
 }
 
 export function normalizeTksMediaUrl(rawUrl: unknown, baseUrl = TKS_DEFAULT_BASE_URL): string {
-  const trimmed = String(rawUrl ?? '').trim();
-  if (!trimmed || /^(javascript|vbscript|data):/i.test(trimmed)) return '';
   const cleanBase = baseUrl.replace(/\/+$/, '');
+  const trimmed = rewriteLegacyTksOrigin(rawUrl, cleanBase);
+  if (!trimmed || /^(javascript|vbscript|data):/i.test(trimmed)) return '';
   if (trimmed.startsWith('/api/files/') || trimmed.startsWith('/api/cf/media/')) {
     return `${cleanBase}${trimmed}`;
   }
@@ -168,6 +176,7 @@ export function normalizeTksMediaText(raw: unknown, baseUrl = TKS_DEFAULT_BASE_U
   if (!text) return '';
   const cleanBase = baseUrl.replace(/\/+$/, '');
   return text
+    .replace(LEGACY_TKS_ORIGIN_REGEX, cleanBase)
     .replace(/(["'(\s])(\/api\/(?:files|cf\/media)\/[^"')\s<>]+)/g, `$1${cleanBase}$2`)
     .replace(/^(\/api\/(?:files|cf\/media)\/[^"')\s<>]+)/g, `${cleanBase}$1`);
 }
@@ -412,8 +421,8 @@ export function normalizeImportedTksExam(
     syncedToGradebookAt: sanitizeText(raw.synced_to_gradebook_at ?? raw.syncedToGradebookAt, 40),
     sections,
     embedRoomUrl:
-      sanitizeText(raw.embed_room_url ?? raw.embedRoomUrl, 500) ||
-      pdfOrSourceUrl ||
+      rewriteLegacyTksOrigin(sanitizeText(raw.embed_room_url ?? raw.embedRoomUrl, 500), cleanBase) ||
+      rewriteLegacyTksOrigin(pdfOrSourceUrl, cleanBase) ||
       `${cleanBase}/?exam=${encodeURIComponent(accessCode || sourceExamId || id)}`,
     syncedAt: sanitizeText(raw.synced_at ?? raw.syncedAt, 40) || now,
     updatedAt: sanitizeText(raw.updated_at ?? raw.updatedAt, 40) || now,

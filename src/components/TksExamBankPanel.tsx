@@ -16,6 +16,7 @@ import {
 import {
   getExams,
   getStats,
+  TKS_LIBRARY_BASE_URL,
   type TksLibraryStats,
   type TksNormalizedExam,
 } from '../services/tksLibraryClient';
@@ -214,6 +215,15 @@ export const TksExamBankPanel: React.FC<TksExamBankPanelProps> = ({
               </p>
               <p className="text-[11px] font-semibold text-blue-200">Câu hỏi</p>
             </div>
+            <a
+              href={`${TKS_LIBRARY_BASE_URL}/`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-white/20"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>Mở Thư viện</span>
+            </a>
             <button
               type="button"
               disabled={loading}

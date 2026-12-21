@@ -15,7 +15,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const DEFAULT_BASE_URL = 'https://thuvientks.quocduy240.workers.dev';
+const DEFAULT_BASE_URL = 'https://thuvien.toankhaisang.app';
 const DEFAULT_OUT_DIR = './data/nhantri-import';
 
 function parseArgs(argv) {

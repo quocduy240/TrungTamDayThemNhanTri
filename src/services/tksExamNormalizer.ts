@@ -1,4 +1,6 @@
-const DEFAULT_TKS_BASE_URL = 'https://thuvientks.quocduy240.workers.dev';
+const DEFAULT_TKS_BASE_URL = 'https://thuvien.toankhaisang.app';
+const LEGACY_TKS_ORIGIN = 'https://thuvientks.quocduy240.workers.dev';
+const LEGACY_TKS_ORIGIN_REGEX = /https?:\/\/thuvientks\.quocduy240\.workers\.dev/gi;
 
 function resolveBaseUrl(): string {
   const envUrl =
@@ -8,6 +10,9 @@ function resolveBaseUrl(): string {
   const candidate = String(envUrl || DEFAULT_TKS_BASE_URL).trim().replace(/\/+$/, '');
   try {
     const parsed = new URL(candidate);
+    if (parsed.origin.toLowerCase() === LEGACY_TKS_ORIGIN) {
+      return DEFAULT_TKS_BASE_URL;
+    }
     if (parsed.protocol === 'https:' || parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
       return parsed.origin;
     }
@@ -18,6 +23,12 @@ function resolveBaseUrl(): string {
 }
 
 export const TKS_LIBRARY_BASE_URL = resolveBaseUrl();
+
+export function rewriteLegacyTksUrl(rawUrl?: string | null): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  return trimmed.replace(LEGACY_TKS_ORIGIN_REGEX, TKS_LIBRARY_BASE_URL);
+}
 
 export interface TksHealthStatus {
   ok: boolean;
@@ -147,7 +158,7 @@ export function formatTksSubjectLabel(raw?: string | null): string {
 }
 
 export function normalizeMediaUrl(rawUrl?: string | null): string {
-  const trimmed = String(rawUrl || '').trim();
+  const trimmed = rewriteLegacyTksUrl(rawUrl);
   if (!trimmed || /^(javascript|vbscript|data):/i.test(trimmed)) return '';
   if (trimmed.startsWith('/api/files/') || trimmed.startsWith('/api/cf/media/')) {
     return `${TKS_LIBRARY_BASE_URL}${trimmed}`;
@@ -161,6 +172,7 @@ export function normalizeMediaUrlsInText(raw?: string | null): string {
   const text = String(raw || '');
   if (!text) return '';
   return text
+    .replace(LEGACY_TKS_ORIGIN_REGEX, TKS_LIBRARY_BASE_URL)
     .replace(/(["'(\s])(\/api\/(?:files|cf\/media)\/[^"')\s<>]+)/g, `$1${TKS_LIBRARY_BASE_URL}$2`)
     .replace(/^(\/api\/(?:files|cf\/media)\/[^"')\s<>]+)/g, `${TKS_LIBRARY_BASE_URL}$1`);
 }
@@ -171,11 +183,13 @@ export function buildTksEmbedRoomUrl(accessCodeOrId: string): string {
 }
 
 export function isTrustedTksEmbedUrl(rawUrl?: string | null): boolean {
-  const trimmed = String(rawUrl || '').trim();
+  const trimmed = rewriteLegacyTksUrl(rawUrl);
   if (!trimmed) return false;
   try {
     const parsed = new URL(trimmed);
-    return parsed.origin === TKS_LIBRARY_BASE_URL && parsed.searchParams.has('exam');
+    const trustedOrigin =
+      parsed.origin === TKS_LIBRARY_BASE_URL || parsed.origin === DEFAULT_TKS_BASE_URL;
+    return trustedOrigin && parsed.searchParams.has('exam');
   } catch {
     return false;
   }
@@ -315,10 +329,13 @@ export function normalizeTksExamToNhanTriV1(raw: Record<string, unknown>): TksNo
     raw.contentHash || fnv1aHash(`${sourceExamId}|${accessCode}|${title}|${grade}|${totalQuestions}`),
   );
 
-  const rawPdf = typeof raw.pdfUrl === 'string' && /^https?:\/\//i.test(raw.pdfUrl) ? raw.pdfUrl : '';
+  const rawPdf =
+    typeof raw.pdfUrl === 'string' && /^https?:\/\//i.test(raw.pdfUrl)
+      ? rewriteLegacyTksUrl(raw.pdfUrl)
+      : '';
   const rawEmbed =
     typeof raw.embedRoomUrl === 'string' && /^https?:\/\//i.test(raw.embedRoomUrl)
-      ? raw.embedRoomUrl
+      ? rewriteLegacyTksUrl(raw.embedRoomUrl)
       : rawPdf || buildTksEmbedRoomUrl(accessCode || sourceExamId);
   const nativeExamId = typeof raw.id === 'string' && raw.id.startsWith('nt_') ? raw.id : undefined;
 

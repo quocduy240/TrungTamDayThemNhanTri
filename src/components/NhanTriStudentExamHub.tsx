@@ -23,7 +23,12 @@ import {
   type NhanTriCuratedExam,
   type StudentRemedialSuggestionsResponse,
 } from '../services/nhantriExamApi';
-import { formatTksSubjectLabel, isTrustedTksEmbedUrl, type TksNormalizedExam } from '../services/tksExamNormalizer';
+import {
+  formatTksSubjectLabel,
+  isTrustedTksEmbedUrl,
+  rewriteLegacyTksUrl,
+  type TksNormalizedExam,
+} from '../services/tksExamNormalizer';
 import { NhanTriExamRunnerModal } from './NhanTriExamRunnerModal';
 import { NhanTriStudentSrsCard } from './NhanTriStudentSrsCard';
 import { TksCbtRoomModal } from './TksCbtRoomModal';
@@ -169,7 +174,7 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
       difficulty: exam.usageMode === 'test' ? 'Kiểm thử Nhân Trí' : 'Thực hành Nhân Trí',
       durationMinutes: exam.durationMinutes,
       totalQuestions: exam.totalQuestions,
-      embedRoomUrl: exam.embedRoomUrl,
+      embedRoomUrl: rewriteLegacyTksUrl(exam.embedRoomUrl),
       sections: exam.sections,
       syncedAt: exam.syncedAt,
     });
@@ -345,7 +350,7 @@ export const NhanTriStudentExamHub: React.FC<NhanTriStudentExamHubProps> = ({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {displayedList.map((exam) => {
-            const hasCbt = isTrustedTksEmbedUrl(exam.embedRoomUrl);
+            const hasCbt = isTrustedTksEmbedUrl(rewriteLegacyTksUrl(exam.embedRoomUrl));
             const isTest = exam.usageMode === 'test';
             const accessState = exam.accessState || 'open';
             const maxAttempts = exam.maxAttempts || 1;

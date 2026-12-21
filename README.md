@@ -167,8 +167,8 @@ Hệ thống dùng mô hình **Hybrid D1**:
 - **Learning Radar (Thước Đôi Nhân Trí)**: `GET /api/v1/learning-radar/overview`, `GET/POST/PATCH /api/v1/learning-radar/interventions`, `GET/POST /api/v1/learning-radar/awards`, `GET/POST/PATCH /api/v1/learning-radar/remedial-packs`, `GET /api/v1/learning-radar/summary-badges`.
 
 ### 5.3. Kho Đề Thi Cá Nhân Hóa & Tích hợp `thuvientks`
-- **Nguồn ngoài `thuvientks`** (`https://thuvientks.quocduy240.workers.dev`):
-  - Client `src/services/tksLibraryClient.ts` đọc trực tiếp `/api/health`, `/api/cf/library/stats`, `/api/cf/library/exams`, `/api/cf/ai-library/exam/:id`, `/api/cf/library/track-attempt` (cache `localStorage` 20 phút + stale fallback), nhúng phòng thi CBT qua `<iframe src="https://thuvientks.quocduy240.workers.dev/?exam=<accessCode>" allow="fullscreen; clipboard-write" />`.
+- **Nguồn ngoài `thuvientks`** (`https://thuvien.toankhaisang.app`):
+  - Client `src/services/tksLibraryClient.ts` đọc trực tiếp `/api/health`, `/api/cf/library/stats`, `/api/cf/library/exams`, `/api/cf/ai-library/exam/:id`, `/api/cf/library/track-attempt` (cache `localStorage` 20 phút + stale fallback), nhúng phòng thi CBT qua `<iframe src="https://thuvien.toankhaisang.app/?exam=<accessCode>" allow="fullscreen; clipboard-write" />`.
   - Mọi ảnh tương đối `/api/files/*`, `/api/cf/media/*` được nối prefix tuyệt đối của `thuvientks` (không tải/lưu Base64).
 - **Kho Đề Cá Nhân Hóa lưu tại D1 Nhân Trí (`/api/nhantri/*`)**:
   - `GET /api/nhantri/exams` (`TEACHER+`): Lọc đề theo `visibility` (`draft|published|archived`), `usage_mode` (`practice|test`), `grade`, `subject`, `q`.

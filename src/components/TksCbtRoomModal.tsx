@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Clock,
+  ExternalLink,
   FileText,
   Loader2,
   Maximize2,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   isTrustedTksEmbedUrl,
+  rewriteLegacyTksUrl,
   trackAttempt,
   type TksNormalizedExam,
 } from '../services/tksLibraryClient';
@@ -46,7 +48,8 @@ export const TksCbtRoomModal: React.FC<TksCbtRoomModalProps> = ({ exam, onClose 
 
   if (!exam) return null;
 
-  const isUrlTrusted = isTrustedTksEmbedUrl(exam.embedRoomUrl);
+  const resolvedEmbedUrl = rewriteLegacyTksUrl(exam.embedRoomUrl);
+  const isUrlTrusted = isTrustedTksEmbedUrl(resolvedEmbedUrl);
 
   return (
     <div
@@ -104,6 +107,19 @@ export const TksCbtRoomModal: React.FC<TksCbtRoomModalProps> = ({ exam, onClose 
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {isUrlTrusted && (
+              <a
+                href={resolvedEmbedUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Mở phòng thi trên thuvien.toankhaisang.app"
+                title="Mở phòng thi trong tab mới (thuvien.toankhaisang.app)"
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-white/10 px-3 text-xs font-bold text-white hover:bg-white/20"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Mở tab mới</span>
+              </a>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -169,7 +185,7 @@ export const TksCbtRoomModal: React.FC<TksCbtRoomModalProps> = ({ exam, onClose 
               )}
               <iframe
                 key={iframeKey}
-                src={exam.embedRoomUrl}
+                src={resolvedEmbedUrl}
                 title={`Phòng thi CBT: ${exam.title}`}
                 className="h-full w-full border-0 bg-white"
                 allow="fullscreen; clipboard-write"

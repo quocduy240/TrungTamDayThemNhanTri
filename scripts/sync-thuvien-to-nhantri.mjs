@@ -5,14 +5,14 @@
  *
  * Usage:
  *   node scripts/sync-thuvien-to-nhantri.mjs
- *   node scripts/sync-thuvien-to-nhantri.mjs --base-url https://thuvientks.quocduy240.workers.dev --out ./data/synced-tks/nhantri-exams-normalized.json
+ *   node scripts/sync-thuvien-to-nhantri.mjs --base-url https://thuvien.toankhaisang.app --out ./data/synced-tks/nhantri-exams-normalized.json
  *   node scripts/sync-thuvien-to-nhantri.mjs --input ./sample-export.json --out ./data/synced-tks/nhantri-exams-normalized.json
  */
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const DEFAULT_BASE_URL = 'https://thuvientks.quocduy240.workers.dev';
+const DEFAULT_BASE_URL = 'https://thuvien.toankhaisang.app';
 const DEFAULT_OUT_PATH = './data/synced-tks/nhantri-exams-normalized.json';
 
 function parseArgs(argv) {

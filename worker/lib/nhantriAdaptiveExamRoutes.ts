@@ -20,8 +20,12 @@ function sanitizeTrustedTksBaseUrl(rawBaseUrl?: string): string {
   try {
     const parsed = new URL(candidate);
     const host = parsed.hostname.toLowerCase();
+    if (host === 'thuvientks.quocduy240.workers.dev') {
+      return TKS_DEFAULT_BASE_URL;
+    }
     const isTrustedHost =
-      host === 'thuvientks.quocduy240.workers.dev' ||
+      host === 'thuvien.toankhaisang.app' ||
+      host.endsWith('.toankhaisang.app') ||
       host.endsWith('.thuvientks.vn') ||
       host === 'thuvientks.vn';
     if (parsed.protocol === 'https:' && isTrustedHost) {

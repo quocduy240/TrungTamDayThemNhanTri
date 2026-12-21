@@ -1,5 +1,6 @@
 import {
   normalizeImportedTksExam,
+  rewriteLegacyTksOrigin,
   sanitizeText,
   TKS_DEFAULT_BASE_URL,
   type NhanTriCuratedExam,
@@ -23,7 +24,7 @@ const SUBJECT_LABELS: Record<string, string> = {
   dgnl: 'Đánh giá Năng lực',
 };
 
-const KV_PREFIX = 'nhantri_tks_bank_v3:';
+const KV_PREFIX = 'nhantri_tks_bank_v4:';
 
 function cachedPublicJson(data: unknown, maxAge = 120, sMaxAge = 300): Response {
   return new Response(JSON.stringify(data), {
@@ -91,7 +92,7 @@ function hasInteractiveQuestions(exam: NhanTriCuratedExam): boolean {
 
 export function formatExamSummaryForBankList(row: Record<string, unknown>): Record<string, unknown> {
   const subject = String(row.subject || 'toan').toLowerCase();
-  const embedRoomUrl = String(row.embed_room_url || '');
+  const embedRoomUrl = rewriteLegacyTksOrigin(row.embed_room_url || '');
   const teacherNote = String(row.teacher_note || '');
   const isInteractive = Number(row.is_interactive || 0) === 1;
   return {
@@ -119,7 +120,8 @@ export function formatExamSummaryForBankList(row: Record<string, unknown>): Reco
 
 export function formatExamForTksBankResponse(exam: NhanTriCuratedExam, includeSections = true): Record<string, unknown> {
   const interactive = hasInteractiveQuestions(exam);
-  const pdfUrl = isPdfOrExternalUrl(exam.embedRoomUrl) ? exam.embedRoomUrl : '';
+  const embedRoomUrl = rewriteLegacyTksOrigin(exam.embedRoomUrl);
+  const pdfUrl = isPdfOrExternalUrl(embedRoomUrl) ? embedRoomUrl : '';
   const base: Record<string, unknown> = {
     id: exam.id,
     source: 'nhantri',
@@ -138,7 +140,7 @@ export function formatExamForTksBankResponse(exam: NhanTriCuratedExam, includeSe
     hasAiSolutions: exam.showAiSolution,
     isNativeInteractive: interactive,
     pdfUrl,
-    embedRoomUrl: exam.embedRoomUrl,
+    embedRoomUrl,
     syncedAt: exam.syncedAt,
   };
   if (includeSections) {
