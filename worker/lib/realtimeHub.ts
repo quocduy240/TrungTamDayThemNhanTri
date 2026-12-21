@@ -10,6 +10,7 @@ interface HibernatableWebSocket extends WebSocket {
 interface DurableObjectStateLike {
   acceptWebSocket?(ws: WebSocket, tags?: string[]): void;
   getWebSockets?(tag?: string): WebSocket[];
+  setWebSocketAutoResponse?(pair: unknown): void;
   storage?: {
     get<T = unknown>(key: string): Promise<T | undefined>;
     put(key: string, value: unknown): Promise<void>;
@@ -28,6 +29,19 @@ export class NhanTriRealtimeHub {
 
   constructor(state: DurableObjectStateLike, _env: WorkerEnv) {
     this.state = state;
+    // Handle idle 'ping' heartbeats directly at the Cloudflare Edge without waking the hibernated DO
+    const PairCtor = (
+      globalThis as unknown as {
+        WebSocketRequestResponsePair?: new (req: string, res: string) => unknown;
+      }
+    ).WebSocketRequestResponsePair;
+    if (typeof this.state.setWebSocketAutoResponse === 'function' && PairCtor) {
+      try {
+        this.state.setWebSocketAutoResponse(new PairCtor('ping', '{"kind":"PONG"}'));
+      } catch {
+        // Non-fatal in non-hibernating preview runtimes
+      }
+    }
   }
 
   private getSockets(): WebSocket[] {
@@ -225,6 +239,14 @@ export class NhanTriRealtimeHub {
   webSocketClose(ws: WebSocket, code: number, reason: string): void {
     try {
       ws.close(code, reason);
+    } catch {
+      // ignore
+    }
+  }
+
+  webSocketError(ws: WebSocket): void {
+    try {
+      ws.close(1011, 'WebSocket transport error');
     } catch {
       // ignore
     }

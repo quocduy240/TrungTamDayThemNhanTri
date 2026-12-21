@@ -21,51 +21,51 @@ Hãy đọc chính xác tên học sinh, lớp trường, học kỳ và từng 
    - Chỉ trả về "Đ" hoặc "CĐ" (hoặc null nếu ô trống).
 3. Không bịa thêm điểm số nếu ô trống hoặc ảnh bị mờ; đặt confidence_overall thấp (< 0.80) nếu ảnh mờ, cắt xén hoặc khó đọc số.`;
 
-function buildSchoolReportResponseSchema(TypeEnum: typeof import('@google/genai').Type) {
+function buildSchoolReportResponseSchema() {
   return {
-    type: TypeEnum.OBJECT,
+    type: 'OBJECT',
     properties: {
       detected_student_name: {
-        type: TypeEnum.STRING,
+        type: 'STRING',
         description: 'Họ và tên học sinh đọc được trên ảnh (hoặc chuỗi rỗng nếu không thấy).',
       },
       detected_class: {
-        type: TypeEnum.STRING,
+        type: 'STRING',
         description: 'Lớp học tại trường, ví dụ 6A10, 9A5 (hoặc chuỗi rỗng).',
       },
       detected_semester: {
-        type: TypeEnum.STRING,
+        type: 'STRING',
         description: 'HK1 hoặc HK2.',
       },
       confidence_overall: {
-        type: TypeEnum.NUMBER,
+        type: 'NUMBER',
         description: 'Độ tin cậy tổng thể từ 0.0 đến 1.0 khi đọc ảnh.',
       },
       numeric_subjects: {
-        type: TypeEnum.ARRAY,
+        type: 'ARRAY',
         items: {
-          type: TypeEnum.OBJECT,
+          type: 'OBJECT',
           properties: {
-            subject_code: { type: TypeEnum.STRING },
-            dgtx: { type: TypeEnum.ARRAY, items: { type: TypeEnum.NUMBER } },
-            gk: { type: TypeEnum.NUMBER, nullable: true },
-            ck: { type: TypeEnum.NUMBER, nullable: true },
-            tbm: { type: TypeEnum.NUMBER, nullable: true },
-            confidence: { type: TypeEnum.NUMBER },
+            subject_code: { type: 'STRING' },
+            dgtx: { type: 'ARRAY', items: { type: 'NUMBER' } },
+            gk: { type: 'NUMBER', nullable: true },
+            ck: { type: 'NUMBER', nullable: true },
+            tbm: { type: 'NUMBER', nullable: true },
+            confidence: { type: 'NUMBER' },
           },
           required: ['subject_code', 'dgtx'],
         },
       },
       qualitative_subjects: {
-        type: TypeEnum.ARRAY,
+        type: 'ARRAY',
         items: {
-          type: TypeEnum.OBJECT,
+          type: 'OBJECT',
           properties: {
-            subject_code: { type: TypeEnum.STRING },
-            dgtx: { type: TypeEnum.ARRAY, items: { type: TypeEnum.STRING } },
-            gk: { type: TypeEnum.STRING, nullable: true },
-            ck: { type: TypeEnum.STRING, nullable: true },
-            tbm: { type: TypeEnum.STRING, nullable: true },
+            subject_code: { type: 'STRING' },
+            dgtx: { type: 'ARRAY', items: { type: 'STRING' } },
+            gk: { type: 'STRING', nullable: true },
+            ck: { type: 'STRING', nullable: true },
+            tbm: { type: 'STRING', nullable: true },
           },
           required: ['subject_code', 'dgtx'],
         },
@@ -175,7 +175,7 @@ export function parseSchoolReportTextDeterministic(rawText: string): ExtractedSc
 
 /**
  * Extracts Circular 22 school gradebook JSON from an uploaded smartphone screenshot
- * using server-side Gemini Vision (`gemini-4-hydrogen`) with strict structured output.
+ * using lightweight native fetch() against Gemini Vision REST API (zero heavy SDK in Cloudflare Worker).
  */
 export async function extractSchoolReportWithGeminiVision(params: {
   imageBase64?: string;
@@ -225,51 +225,61 @@ export async function extractSchoolReportWithGeminiVision(params: {
   }
 
   try {
-    let genaiModule: typeof import('@google/genai');
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 20_000);
+    let apiRes: Response;
     try {
-      genaiModule = await import('@google/genai');
-    } catch {
+      apiRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key=${encodeURIComponent(resolvedApiKey)}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: SCHOOL_REPORT_SYSTEM_INSTRUCTION }],
+            },
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: validated.mimeType,
+                      data: validated.data,
+                    },
+                  },
+                  {
+                    text: 'Trích xuất toàn bộ bảng điểm học sinh từ ảnh chụp app kết quả học tập này thành JSON đúng schema (8 môn điểm số + 4 môn Đ/CĐ).',
+                  },
+                ],
+              },
+            ],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              responseSchema: buildSchoolReportResponseSchema(),
+            },
+          }),
+          signal: controller.signal,
+        },
+      );
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    if (!apiRes.ok) {
       return {
         ok: false,
-        reason: 'VISION_UNAVAILABLE',
-        error:
-          'SDK đọc ảnh bảng điểm (@google/genai) chưa khả dụng trong môi trường hiện tại. Ảnh đã được đưa vào hàng đợi để Giáo viên đối soát thủ công.',
+        reason: 'UPSTREAM_ERROR',
+        error: `Dịch vụ đọc ảnh trả về mã lỗi HTTP ${apiRes.status}. Ảnh đã được lưu an toàn để Giáo viên đối soát.`,
       };
     }
 
-    const { GoogleGenAI, Type } = genaiModule;
-    const ai = new GoogleGenAI({
-      apiKey: resolvedApiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: validated.mimeType,
-              data: validated.data,
-            },
-          },
-          {
-            text: 'Trích xuất toàn bộ bảng điểm học sinh từ ảnh chụp app kết quả học tập này thành JSON đúng schema (8 môn điểm số + 4 môn Đ/CĐ).',
-          },
-        ],
-      },
-      config: {
-        systemInstruction: SCHOOL_REPORT_SYSTEM_INSTRUCTION,
-        responseMimeType: 'application/json',
-        responseSchema: buildSchoolReportResponseSchema(Type),
-      },
-    });
-
-    const rawText = (response.text ?? '').trim();
+    const payload = (await apiRes.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const rawText = (payload?.candidates?.[0]?.content?.parts?.[0]?.text ?? '').trim();
     const parsed = parseGeminiJsonSafely<ExtractedSchoolReportPayload | null>(rawText, null);
     if (!parsed || typeof parsed !== 'object') {
       return {

@@ -102,14 +102,16 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
       params.push(Math.round(gradeParam));
     }
 
-    const rows = await env.DB.prepare(
-      `SELECT * FROM nhantri_exams WHERE ${clauses.join(' AND ')} ORDER BY updated_at DESC LIMIT 200`,
-    )
-      .bind(...params)
-      .all<Record<string, unknown>>();
-    const unsyncedRows = await env.DB.prepare(
-      'SELECT exam_id, COUNT(*) AS cnt FROM nhantri_exam_attempts WHERE COALESCE(gradebook_synced, 0) = 0 GROUP BY exam_id',
-    ).all<Record<string, unknown>>();
+    const [rows, unsyncedRows] = await Promise.all([
+      env.DB.prepare(
+        `SELECT * FROM nhantri_exams WHERE ${clauses.join(' AND ')} ORDER BY updated_at DESC LIMIT 200`,
+      )
+        .bind(...params)
+        .all<Record<string, unknown>>(),
+      env.DB.prepare(
+        'SELECT exam_id, COUNT(*) AS cnt FROM nhantri_exam_attempts WHERE COALESCE(gradebook_synced, 0) = 0 GROUP BY exam_id',
+      ).all<Record<string, unknown>>(),
+    ]);
     const unsyncedMap = new Map<string, number>();
     for (const r of unsyncedRows.results || []) {
       unsyncedMap.set(String(r.exam_id || ''), Number(r.cnt || 0));
@@ -214,7 +216,10 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
         `${ex.customTitle || ex.title} ${ex.title} ${ex.subject} ${ex.accessCode}`.toLowerCase().includes(q),
       );
     }
-    return json({ ok: true, total: exams.length, exams });
+    const res = json({ ok: true, total: exams.length, exams });
+    const headers = new Headers(res.headers);
+    headers.set('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=300');
+    return new Response(res.body, { status: res.status, headers });
   }
 
   // 4. Student: GET /api/nhantri/student/test-exams (with access_state, attempts_used, can_start)

@@ -5,7 +5,16 @@ import {
   type BrandPillarSet,
 } from '../../src/lib/brandGalleryConfig.ts';
 import { SECURITY_HEADERS } from './security.ts';
-import type { MediaVaultItem, WorkerEnv } from './types.ts';
+import type { MediaVaultItem, WorkerEnv, WorkerExecutionContext } from './types.ts';
+
+function getEdgeDefaultCache(): Cache | null {
+  try {
+    const g = globalThis as unknown as { caches?: { default?: Cache } };
+    return g.caches?.default ?? null;
+  } catch {
+    return null;
+  }
+}
 
 function getPrimaryMediaBucket(env: WorkerEnv): WorkerEnv['R2_MEDIA'] {
   return env.R2_MEDIA || env.MEDIA_BUCKET;
@@ -168,12 +177,41 @@ export async function serveMediaFromR2(
   year: string,
   month: string,
   fileName: string,
+  ctx?: WorkerExecutionContext,
+  allowEdgeCache = true,
 ): Promise<Response> {
   if (!isValidMediaSegments(year, month, fileName)) {
     return new Response(JSON.stringify({ error: 'Đường dẫn tệp media không hợp lệ.' }), {
       status: 400,
       headers: { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS },
     });
+  }
+  const edgeCache = allowEdgeCache ? getEdgeDefaultCache() : null;
+  const cacheKey = allowEdgeCache ? new Request(request.url, { method: 'GET' }) : null;
+  if (edgeCache && cacheKey) {
+    try {
+      const hit = await edgeCache.match(cacheKey);
+      if (hit) {
+        const hitEtag = hit.headers.get('ETag');
+        const reqEtag = request.headers.get('If-None-Match');
+        if (hitEtag && reqEtag && reqEtag === hitEtag) {
+          return new Response(null, {
+            status: 304,
+            headers: {
+              ETag: hitEtag,
+              'Cache-Control': 'public, max-age=31536000, immutable',
+              'X-R2-Edge-Cache': 'HIT',
+              ...SECURITY_HEADERS,
+            },
+          });
+        }
+        const headers = new Headers(hit.headers);
+        headers.set('X-R2-Edge-Cache', 'HIT');
+        return new Response(hit.body, { status: hit.status, headers });
+      }
+    } catch {
+      // Non-blocking fallback to R2 origin
+    }
   }
   if (!env.MEDIA_BUCKET) {
     return new Response(JSON.stringify({ error: 'Kho lưu trữ Cloudflare R2 chưa được gắn.' }), {
@@ -213,16 +251,23 @@ export async function serveMediaFromR2(
           ? 'application/pdf'
           : 'image/jpeg';
 
-  return new Response(obj.body, {
+  const response = new Response(obj.body, {
     status: 200,
     headers: {
       'Content-Type': obj.httpMetadata?.contentType || fallbackMime,
       'Cache-Control': 'public, max-age=31536000, immutable',
       ETag: etag,
       'Content-Disposition': ext === 'pdf' ? `inline; filename="${fileName}"` : 'inline',
+      ...(allowEdgeCache ? { 'X-R2-Edge-Cache': 'MISS' } : {}),
       ...SECURITY_HEADERS,
     },
   });
+
+  if (edgeCache && cacheKey) {
+    const putTask = edgeCache.put(cacheKey, response.clone()).catch(() => undefined);
+    if (ctx?.waitUntil) ctx.waitUntil(putTask);
+  }
+  return response;
 }
 
 export async function listR2Media(env: WorkerEnv, limit = 120): Promise<MediaVaultItem[]> {
@@ -356,7 +401,7 @@ export async function verifyAndServeSignedR2Media(
     });
   }
 
-  const res = await serveMediaFromR2(request, env, year, month, fileName);
+  const res = await serveMediaFromR2(request, env, year, month, fileName, undefined, false);
   const headers = new Headers(res.headers);
   headers.set('Cache-Control', 'private, max-age=300, must-revalidate');
   headers.set('Vary', 'Accept');
@@ -499,12 +544,28 @@ export async function serveBrandGalleryFromR2(
   env: WorkerEnv,
   setLetter: string,
   fileName: string,
+  ctx?: WorkerExecutionContext,
 ): Promise<Response> {
   if (!/^[A-F]$/.test(setLetter) || !/^[a-zA-Z0-9_-]{2,96}\.(?:webp|png|jpg|jpeg)$/.test(fileName)) {
     return new Response(JSON.stringify({ error: 'Đường dẫn ảnh thương hiệu không hợp lệ.' }), {
       status: 400,
       headers: { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS },
     });
+  }
+
+  const edgeCache = getEdgeDefaultCache();
+  const cacheKey = new Request(request.url, { method: 'GET' });
+  if (edgeCache) {
+    try {
+      const hit = await edgeCache.match(cacheKey);
+      if (hit) {
+        const headers = new Headers(hit.headers);
+        headers.set('X-R2-Edge-Cache', 'HIT');
+        return new Response(hit.body, { status: hit.status, headers });
+      }
+    } catch {
+      // Fall through to R2 origin
+    }
   }
 
   const setKey = setLetter as BrandPillarSet;
@@ -547,16 +608,22 @@ export async function serveBrandGalleryFromR2(
       const fallbackMime =
         ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : 'image/webp';
 
-      return new Response(obj.body, {
+      const response = new Response(obj.body, {
         status: 200,
         headers: {
           'Content-Type': obj.httpMetadata?.contentType || fallbackMime,
           'Cache-Control': cacheControl,
           ETag: etag,
           'X-Brand-Gallery-Source': source,
+          'X-R2-Edge-Cache': 'MISS',
           ...SECURITY_HEADERS,
         },
       });
+      if (edgeCache) {
+        const putTask = edgeCache.put(cacheKey, response.clone()).catch(() => undefined);
+        if (ctx?.waitUntil) ctx.waitUntil(putTask);
+      }
+      return response;
     }
   }
 

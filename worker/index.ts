@@ -724,7 +724,7 @@ export async function handleApiRequest(
           status: 304,
           headers: {
             ETag: etag,
-            'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
+            'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=120',
             'X-Edge-Cache': 'KV-HIT',
             ...SECURITY_HEADERS,
           },
@@ -734,7 +734,7 @@ export async function handleApiRequest(
         status: 200,
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
+          'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=120',
           ETag: etag,
           ...SECURITY_HEADERS,
         },
@@ -951,7 +951,7 @@ export async function handleApiRequest(
       status: 200,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
+        'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=120',
         ETag: etag,
         ...SECURITY_HEADERS,
       },
@@ -5116,7 +5116,7 @@ export async function handleApiRequest(
 
   const mediaMatch = pathname.match(/^\/api\/v1\/media\/(\d{4})\/(\d{2})\/([a-zA-Z0-9_-]{8,64}\.(?:jpg|png|webp|pdf))$/);
   if (method === 'GET' && mediaMatch) {
-    return serveMediaFromR2(request, env, mediaMatch[1], mediaMatch[2], mediaMatch[3]);
+    return serveMediaFromR2(request, env, mediaMatch[1], mediaMatch[2], mediaMatch[3], ctx);
   }
   if (method === 'DELETE' && mediaMatch) {
     const denied = requireRole(['ADMIN']);
@@ -5145,6 +5145,7 @@ export async function handleApiRequest(
       env,
       brandMediaMatch[1].toUpperCase(),
       brandMediaMatch[2],
+      ctx,
     );
   }
 
@@ -9793,6 +9794,7 @@ export default {
         env,
         directBrandMatch[1].toUpperCase(),
         directBrandMatch[2],
+        ctx,
       );
     }
     const seoResponse = await handleSeoEdgeRoutes(request, env, loadStateFromEdge);
@@ -9839,14 +9841,18 @@ export default {
   },
   async scheduled(_controller: unknown, env: WorkerEnv): Promise<void> {
     const db = await loadStateFromEdge(env);
-    await dispatchUpcomingReminders(db, { triggeredBy: 'CRON' });
+    const reminderResult = await dispatchUpcomingReminders(db, { triggeredBy: 'CRON' });
 
     // Nightly/Daily automatic SHA-256 snapshot backup to Cloudflare R2 (keep 30 days)
+    // Uses zero-body R2.head() check instead of downloading multi-MB backup JSON 144x/day
     if (env.MEDIA_BUCKET) {
       try {
         const vnDate = getVietnamClock().isoDate;
         const dailyKey = `backups/nhantri-${vnDate}.json`;
-        const existing = await env.MEDIA_BUCKET.get(dailyKey);
+        const existing =
+          typeof env.MEDIA_BUCKET.head === 'function'
+            ? await env.MEDIA_BUCKET.head(dailyKey)
+            : (await env.MEDIA_BUCKET.list({ prefix: dailyKey, limit: 1 })).objects?.[0] || null;
         if (!existing) {
           const snapshot = await buildDatabaseSnapshotPackage(db);
           await env.MEDIA_BUCKET.put(dailyKey, JSON.stringify(snapshot), {
@@ -9866,8 +9872,10 @@ export default {
     }
 
     // Drain pending background jobs persisted in Cloudflare D1 `edge_jobs`
+    let jobsProcessed = 0;
     try {
-      await processPendingEdgeJobs(env, db, 8);
+      const jobsResult = await processPendingEdgeJobs(env, db, 8);
+      jobsProcessed = jobsResult.processed;
     } catch {
       // Non-blocking background queue drain
     }
@@ -9879,7 +9887,12 @@ export default {
       // Non-blocking social scheduler
     }
 
-    await saveStateToEdge(env, db);
+    // Only write back to D1/KV and purge Edge Cache when cron actually mutated workspace state
+    const didMutateState =
+      reminderResult.dispatchedCount > 0 || reminderResult.logs.length > 0 || jobsProcessed > 0;
+    if (didMutateState) {
+      await saveStateToEdge(env, db);
+    }
   },
   async queue(
     batch: { messages: Array<{ body: unknown; ack?: () => void; retry?: () => void }> },
