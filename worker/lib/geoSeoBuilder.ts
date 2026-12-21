@@ -25,6 +25,7 @@ const SITE_URL = 'https://daythemnhantri.com';
 const ORG_ID = `${SITE_URL}/#organization`;
 const EXAM_ID_REGEX = /^[a-z0-9_-]{2,100}$/i;
 const JUNK_EXAM_TITLE_REGEX = /^(test|demo|sample|nhap|de_mau|de-tham-khao-on-tap-thi-tn-2027cx)/i;
+const UNACCENTED_EXAM_PREFIX_REGEX = /^(de\s+(kscl|thi|on|kiem\s+tra|mau)|phieu\s+bai\s+tap)\b/i;
 const VIETNAMESE_DIACRITIC_REGEX =
   /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
 
@@ -32,12 +33,20 @@ export function isPublicGeoQualityExam(exam: GeoExamSummary): boolean {
   const title = String(exam.custom_title || exam.title || '').trim();
   if (title.length < 12) return false;
   if (JUNK_EXAM_TITLE_REGEX.test(title)) return false;
+  if (UNACCENTED_EXAM_PREFIX_REGEX.test(title)) return false;
   if ((title.match(/_/g) || []).length > 2) return false;
   const questionCount = Number(exam.total_questions || 0);
   const durationMinutes = Number(exam.duration_minutes || 0);
   if (!Number.isFinite(questionCount) || questionCount < 5) return false;
   if (!Number.isFinite(durationMinutes) || durationMinutes < 10) return false;
-  if (!VIETNAMESE_DIACRITIC_REGEX.test(title)) return false;
+
+  const distinctAccentedWords = new Set(
+    title
+      .split(/\s+/)
+      .map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').toLowerCase())
+      .filter((w) => w.length > 0 && VIETNAMESE_DIACRITIC_REGEX.test(w)),
+  );
+  if (distinctAccentedWords.size < 2) return false;
   return true;
 }
 

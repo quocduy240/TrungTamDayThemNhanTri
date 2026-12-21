@@ -49,7 +49,9 @@ jobs:
             echo "Skipping GitHub Actions deploy: CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret is not set (use Cloudflare Dashboard Git Integration or add both GitHub secrets)."
             exit 0
           fi
-          npx --yes wrangler@4 d1 migrations apply nhantri-db --remote
+          npx --yes wrangler@4 d1 execute nhantri-db --remote --file=migrations/0018_gradebook_upload_sessions.sql --yes
+          npx --yes wrangler@4 d1 execute nhantri-db --remote --file=migrations/0019_update_tks_library_domain.sql --yes
+          npx --yes wrangler@4 d1 execute nhantri-db --remote --file=migrations/0020_phase3_closed_loop_and_portfolio.sql --yes
 
       - name: Deploy Cloudflare Worker (trungtamdaythemnhantri)
         env:

@@ -70,12 +70,14 @@
     {
       "binding": "TKS_WORKER",
       "service": "thuvientks"
-    },
-    {
-      "binding": "MERMAID_SERVICE",
-      "service": "mermaidliveeditor",
-      "entrypoint": "MermaidService"
     }
+    // Re-enable MERMAID_SERVICE after verifying Worker `mermaidliveeditor` (entrypoint `MermaidService`)
+    // is deployed on the same Cloudflare Account (fallback Nhân Trí SVG works automatically when unbound):
+    // ,{
+    //   "binding": "MERMAID_SERVICE",
+    //   "service": "mermaidliveeditor",
+    //   "entrypoint": "MermaidService"
+    // }
   ],
   "triggers": {
     "crons": ["*/10 * * * *"]
