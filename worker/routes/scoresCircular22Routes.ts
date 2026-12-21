@@ -8,6 +8,10 @@ import { extractSchoolReportWithGeminiVision } from '../lib/schoolReportVision.t
 import { sanitizeSafeUrl } from '../../src/lib/contentStudioEngine.ts';
 import { isWorkerRateLimitedDistributed } from '../lib/security.ts';
 import { uploadMediaToR2 } from '../lib/r2Media.ts';
+import {
+  evaluateStudentRemedialTriggers,
+  shouldTriggerScoreRemedial,
+} from '../lib/closedLoopPedagogyCore.ts';
 
 export async function handleScoresCircular22Routes(c: WorkerRouteContext): Promise<Response | null> {
   const { request, method, pathname, url, env, user, requireRole, readJson, json, loadState, saveState } = c;
@@ -74,6 +78,28 @@ export async function handleScoresCircular22Routes(c: WorkerRouteContext): Promi
       }
     }
     await saveState(env, db);
+    if (env.DB) {
+      try {
+        for (const rec of savedRecords.slice(0, 25)) {
+          const rawScore = rec.tbmVal ?? rec.provisionalTbm ?? rec.ckVal ?? rec.gkVal;
+          const scoreCandidate = rawScore !== null && rawScore !== undefined ? Number(rawScore) : NaN;
+          if (!shouldTriggerScoreRemedial(scoreCandidate)) continue;
+          const st = db.students.find((s) => s.id === rec.studentId);
+          await evaluateStudentRemedialTriggers(env, {
+            studentId: rec.studentId,
+            studentName: st?.fullName,
+            centerClass: st?.centerClass,
+            subject: rec.subjectCode,
+            topic: `${rec.subjectCode} · ${rec.semester} (${scoreCandidate} điểm)`,
+            score: scoreCandidate,
+            triggerSource: 'TT22_SCORE',
+            sourceRefId: rec.id,
+          });
+        }
+      } catch {
+        // Non-blocking closed-loop trigger
+      }
+    }
     return json({
       savedCount: savedRecords.length,
       interventionsCreated,
@@ -189,6 +215,27 @@ export async function handleScoresCircular22Routes(c: WorkerRouteContext): Promi
       }
     }
     await saveState(env, db);
+    if (env.DB) {
+      try {
+        for (const rec of savedRecords.slice(0, 20)) {
+          const rawScore = rec.tbmVal ?? rec.provisionalTbm ?? rec.ckVal ?? rec.gkVal;
+          const scoreCandidate = rawScore !== null && rawScore !== undefined ? Number(rawScore) : NaN;
+          if (!shouldTriggerScoreRemedial(scoreCandidate)) continue;
+          await evaluateStudentRemedialTriggers(env, {
+            studentId: targetStudent.id,
+            studentName: targetStudent.fullName,
+            centerClass: targetStudent.centerClass,
+            subject: rec.subjectCode,
+            topic: `${rec.subjectCode} · ${rec.semester} (${scoreCandidate} điểm)`,
+            score: scoreCandidate,
+            triggerSource: 'TT22_SCORE',
+            sourceRefId: rec.id,
+          });
+        }
+      } catch {
+        // Non-blocking closed-loop trigger
+      }
+    }
     const gradebook = buildStudentCircular22GradebookResponse(db, targetStudent, {
       schoolYear: body.academicYear || body.schoolYear,
       semester: sem,

@@ -134,7 +134,10 @@ export async function handleUnifiedLeadRoutes(
   } = params;
 
   // 1. PUBLIC STEP 1: Create or merge lead directly in D1 `unified_leads` (zero nhantri_state overwrite)
-  if (method === 'POST' && pathname === '/api/v1/public/register-unified') {
+  if (
+    method === 'POST' &&
+    (pathname === '/api/v1/public/register-unified' || pathname === '/api/v1/unified-leads')
+  ) {
     if (isWorkerRateLimited(request, 'unified-lead', 8, 60_000)) {
       return json(
         {

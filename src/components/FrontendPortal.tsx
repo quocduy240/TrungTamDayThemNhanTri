@@ -63,6 +63,12 @@ import { BrandLogo } from './BrandLogo';
 import { InlineEditable } from './InlineEditable';
 import { PWAInstallButton } from './PWAInstallPrompt';
 import type { StudentLoginResult } from './PortalAuthGates';
+
+const QuickDiagnosticFunnelWidget = lazy(() =>
+  import('./QuickDiagnosticFunnelWidget').then((m) => ({
+    default: m.QuickDiagnosticFunnelWidget,
+  })),
+);
 import { ShareMenu } from './ShareMenu';
 import { FrontendBannerSlot } from './FrontendBannerSlot';
 import { isBannerVisibleNow, sanitizeSafeUrl } from '../lib/bannerUrlUtils';
@@ -1657,6 +1663,16 @@ export const FrontendPortal: React.FC<FrontendPortalProps> = ({
               }}
             />
           </div>
+
+          {/* Step 1.5: 60-Second Zero-LLM Diagnostic & Scheduling Funnel */}
+          <Suspense fallback={null}>
+            <QuickDiagnosticFunnelWidget
+              courses={visibleCourses}
+              campuses={bootstrap.campuses || []}
+              schools={bootstrap.schools || []}
+              pricingRules={bootstrap.pricingRules}
+            />
+          </Suspense>
 
           {/* Step 2: Standardized Course Packages + Compact 3-Step Onboarding Strip */}
           <section id="khoa-hoc" className="scroll-mt-20 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16 space-y-10 sm:space-y-12">

@@ -86,6 +86,13 @@ import {
   type ToastOptions,
 } from './components/ResponsiveUiKit';
 import { useSmartWorkspaceSync } from './hooks/useSmartWorkspaceSync';
+import { captureReferralFromUrl } from './lib/referralAttribution';
+
+const PublicStudentPortfolioView = lazy(() =>
+  import('./components/PublicStudentPortfolioView').then((m) => ({
+    default: m.PublicStudentPortfolioView,
+  })),
+);
 
 const CmsAuthGuardView = lazy(() =>
   import('./components/CmsAuthGuardView').then((m) => ({
@@ -346,9 +353,18 @@ export default function App() {
     const match = window.location.pathname.match(/^\/so-lien-lac\/([A-Za-z0-9._-]+)\/?$/);
     return match ? decodeURIComponent(match[1]) : null;
   });
+  const [activePortfolioCode, setActivePortfolioCode] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const match = window.location.pathname.match(/^\/ho-so\/([A-Za-z0-9._-]+)\/?$/i);
+    return match ? decodeURIComponent(match[1]) : null;
+  });
   const [isExamStudioRoute, setIsExamStudioRoute] = useState<boolean>(() =>
     typeof window !== 'undefined' ? isExamStudioHash(window.location.hash) : false,
   );
+
+  useEffect(() => {
+    captureReferralFromUrl();
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -498,12 +514,13 @@ export default function App() {
     setActiveReportToken(null);
     setActiveReceiptToken(null);
     setActiveDigestToken(null);
+    setActivePortfolioCode(null);
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
       url.searchParams.delete('qr');
       url.searchParams.delete('report');
       url.searchParams.delete('receipt');
-      const nextPath = /^\/so-lien-lac\//.test(url.pathname) ? '/' : url.pathname;
+      const nextPath = /^\/(?:so-lien-lac|ho-so)\//i.test(url.pathname) ? '/' : url.pathname;
       window.history.replaceState({}, '', `${nextPath}${url.search}${url.hash}`);
     }
   }, []);
@@ -1413,6 +1430,20 @@ export default function App() {
         }
       >
         <PublicWeeklyDigestView token={activeDigestToken} onExit={handleExitQrView} />
+      </Suspense>
+    );
+  }
+
+  if (activePortfolioCode) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-xs text-slate-500">
+            Đang mở Hồ sơ Năng lực Số &amp; STEM Nhân Trí...
+          </div>
+        }
+      >
+        <PublicStudentPortfolioView studentCode={activePortfolioCode} onExit={handleExitQrView} />
       </Suspense>
     );
   }

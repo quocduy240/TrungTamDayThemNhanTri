@@ -29,7 +29,8 @@
       "/khoa-hoc",
       "/khoa-hoc/*",
       "/kho-de",
-      "/kho-de/*"
+      "/kho-de/*",
+      "/ho-so/*"
     ]
   },
   "d1_databases": [

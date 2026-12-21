@@ -20,6 +20,10 @@ import { runAcademicYearRollover } from '../../src/lib/lifecycleEngine.ts';
 import { WorkerStateConflictError } from '../lib/types.ts';
 import { isWorkerRateLimited } from '../lib/security.ts';
 import { decodeBase64ToBytes } from '../lib/r2Media.ts';
+import {
+  evaluateStudentRemedialTriggers,
+  shouldTriggerScoreRemedial,
+} from '../lib/closedLoopPedagogyCore.ts';
 
 export async function handleScoresAndGdptRoutes(c: WorkerRouteContext): Promise<Response | null> {
   const { request, method, pathname, url, env, ctx, user, requireRole, readJson, json, loadState, saveState } = c;
@@ -76,6 +80,22 @@ export async function handleScoresAndGdptRoutes(c: WorkerRouteContext): Promise<
       read: false,
     });
     await saveState(env, db);
+    if (env.DB && shouldTriggerScoreRemedial(record.score)) {
+      try {
+        await evaluateStudentRemedialTriggers(env, {
+          studentId: student.id,
+          studentName: student.fullName,
+          centerClass: student.centerClass,
+          subject: record.subject,
+          topic: `${record.subject} · ${record.examType} (${record.score} điểm)`,
+          score: record.score,
+          triggerSource: 'TT22_SCORE',
+          sourceRefId: record.id,
+        });
+      } catch {
+        // Non-blocking closed-loop trigger
+      }
+    }
     return json({ score: record }, 201);
   }
 
@@ -169,6 +189,31 @@ export async function handleScoresAndGdptRoutes(c: WorkerRouteContext): Promise<
         );
       } catch {
         // Keep primary JSON state write intact if D1 relational sync hits transient error
+      }
+      try {
+        let triggeredCount = 0;
+        for (const r of rows) {
+          if (triggeredCount >= 25) break;
+          const scoreVal = Number(r.score ?? r.tbm ?? r.value);
+          const sid = String(r.studentId || '').trim();
+          if (!sid || !shouldTriggerScoreRemedial(scoreVal)) continue;
+          const st = db.students.find((s) => s.id === sid || s.code === sid);
+          if (!st) continue;
+          const subj = String(r.subject || r.subjectCode || 'Toán').trim();
+          await evaluateStudentRemedialTriggers(env, {
+            studentId: st.id,
+            studentName: st.fullName,
+            centerClass: st.centerClass,
+            subject: subj,
+            topic: `Củng cố ${subj} (điểm ${scoreVal})`,
+            score: scoreVal,
+            triggerSource: 'TT22_SCORE',
+            sourceRefId: `gdpt-batch-${Date.now()}`,
+          });
+          triggeredCount += 1;
+        }
+      } catch {
+        // Non-blocking closed-loop trigger
       }
     }
     return json({

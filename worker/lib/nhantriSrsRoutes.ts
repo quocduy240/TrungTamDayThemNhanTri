@@ -15,6 +15,12 @@ import {
   type SrsMistakeRecord,
 } from './nhantriSrsCore.ts';
 import type { WorkerEnv } from './types.ts';
+import {
+  completeMicroRemedialTaskAndCloseLoop,
+  evaluateStudentRemedialTriggers,
+  shouldAutoCloseRemedialOnSrs,
+  shouldTriggerSrsRemedial,
+} from './closedLoopPedagogyCore.ts';
 
 function parseSnapshotSafe(raw: unknown): NhanTriExamQuestion | null {
   try {
@@ -124,6 +130,22 @@ export async function recordWrongQuestionsToD1Srs(
           nowIso,
         )
         .run();
+    }
+    if (shouldTriggerSrsRemedial(nextState.wrong_count, nextState.mastered)) {
+      try {
+        await evaluateStudentRemedialTriggers(env, {
+          studentId,
+          subject: params.exam.subject || 'Toán',
+          topic: item.topic,
+          srsWrongCount: nextState.wrong_count,
+          srsMastered: nextState.mastered,
+          triggerSource: 'SRS_MISTAKE',
+          sourceRefId: item.questionId,
+          nowIso,
+        });
+      } catch {
+        // Non-blocking closed-loop trigger
+      }
     }
     recorded += 1;
   }
@@ -261,6 +283,25 @@ export async function handleNhanTriSrsRoutes(ctx: NhanTriExamRouteContext): Prom
       )
       .run();
 
+    let closedLoop: {
+      closedTaskIds: string[];
+      resolvedInterventionIds: string[];
+      progressCardReady: boolean;
+      zaloText: string;
+    } | null = null;
+    if (shouldAutoCloseRemedialOnSrs(nextState.box_level, nextState.mastered)) {
+      try {
+        closedLoop = await completeMicroRemedialTaskAndCloseLoop(env, {
+          studentId,
+          topic: rec.topic,
+          boxLevel: nextState.box_level,
+          nowIso,
+        });
+      } catch {
+        closedLoop = null;
+      }
+    }
+
     return json({
       ok: true,
       questionId: rec.question_id,
@@ -273,6 +314,7 @@ export async function handleNhanTriSrsRoutes(ctx: NhanTriExamRouteContext): Prom
       nextReviewAt: nextState.next_review_at,
       correctAnswer: graded.correctAnswer,
       explanation: graded.explanation,
+      closedLoop,
     });
   }
 

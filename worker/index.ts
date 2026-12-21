@@ -64,6 +64,8 @@ import { handleTimetableAndTeachersRoutes } from './routes/timetableAndTeachersR
 import { handleTimetableExtrasAndGroupsRoutes } from './routes/timetableExtrasAndGroupsRoutes.ts';
 import { handleTuitionAndReportsRoutes } from './routes/tuitionAndReportsRoutes.ts';
 import { handleWorkspaceProjectionRoutes } from './routes/workspaceProjectionRoutes.ts';
+import { handleClosedLoopRoutes } from './routes/closedLoopRoutes.ts';
+import { handleStudentPortfolioRoutes } from './routes/studentPortfolioRoutes.ts';
 
 export { NhanTriRealtimeHub } from './lib/realtimeHub.ts';
 export type { WorkerEnv } from './lib/types.ts';
@@ -84,6 +86,8 @@ const DOMAIN_ROUTERS: readonly WorkerRouteHandler[] = [
   (c) => handleProgressCardRoutes(c),
   (c) => handleLearningRadarRoutes(c),
   (c) => handleNhanTriExamRoutes(c),
+  handleClosedLoopRoutes,
+  handleStudentPortfolioRoutes,
   handleStudentsAndAttendanceRoutes,
   handleStudentProfilesAndClassesRoutes,
   handleTeachersRoutes,

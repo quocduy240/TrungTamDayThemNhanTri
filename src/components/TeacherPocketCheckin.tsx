@@ -13,6 +13,10 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { BRIGHT_TAG_OPTIONS } from '../lib/learningRadarCatalog';
+import {
+  TeacherClassBriefingDrawer,
+  type StudentClassBriefingClient,
+} from './TeacherClassBriefingDrawer';
 
 type RecitationStatus = 'GOOD' | 'NEED_HELP' | 'MISSING_HW';
 
@@ -82,6 +86,10 @@ export const TeacherPocketCheckin: React.FC = () => {
   const [openInterventionsByStudent, setOpenInterventionsByStudent] = useState<
     Record<string, OpenInterventionHint>
   >({});
+  const [briefingByStudent, setBriefingByStudent] = useState<
+    Record<string, StudentClassBriefingClient>
+  >({});
+  const [activeBriefingStudentId, setActiveBriefingStudentId] = useState<string | null>(null);
 
   const loadData = useCallback(
     async (cls?: string, dateStr?: string) => {
@@ -130,6 +138,22 @@ export const TeacherPocketCheckin: React.FC = () => {
         // non-blocking
       });
   }, []);
+
+  useEffect(() => {
+    if (!selectedClass) return;
+    const params = new URLSearchParams({ centerClass: selectedClass, date: sessionDate });
+    apiRequest<{ ok?: boolean; students?: StudentClassBriefingClient[] }>(
+      `/api/v1/pedagogy/class-briefing?${params.toString()}`,
+    )
+      .then((res) => {
+        const next: Record<string, StudentClassBriefingClient> = {};
+        for (const item of res.students || []) next[item.studentId] = item;
+        setBriefingByStudent(next);
+      })
+      .catch(() => {
+        // non-blocking
+      });
+  }, [selectedClass, sessionDate]);
 
   const summary = useMemo(() => {
     let good = 0;
@@ -328,6 +352,21 @@ export const TeacherPocketCheckin: React.FC = () => {
                           Cần kèm ({openInterventionsByStudent[st.id].count})
                         </span>
                       )}
+                      {(briefingByStudent[st.id]?.openTasks.length ||
+                        briefingByStudent[st.id]?.srsDueTodayCount ||
+                        briefingByStudent[st.id]?.progressCardReady) ? (
+                        <button
+                          type="button"
+                          onClick={() => setActiveBriefingStudentId(st.id)}
+                          className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#0F2942] text-amber-300 hover:bg-blue-950 shrink-0 cursor-pointer"
+                        >
+                          {briefingByStudent[st.id].openTasks.length > 0
+                            ? `Bù hổng (${briefingByStudent[st.id].openTasks.length}) · SRS ${briefingByStudent[st.id].srsDueTodayCount}`
+                            : briefingByStudent[st.id].progressCardReady
+                              ? 'Thẻ tiến bộ Zalo ★'
+                              : `SRS hôm nay (${briefingByStudent[st.id].srsDueTodayCount})`}
+                        </button>
+                      ) : null}
                     </div>
                     <p className="text-[11px] text-slate-500 truncate">
                       <span className="font-mono-num font-bold text-slate-700">{st.code}</span> ·{' '}
@@ -469,6 +508,27 @@ export const TeacherPocketCheckin: React.FC = () => {
           })}
         </div>
       )}
+      <TeacherClassBriefingDrawer
+        student={activeBriefingStudentId ? briefingByStudent[activeBriefingStudentId] || null : null}
+        onClose={() => setActiveBriefingStudentId(null)}
+        onTaskCompleted={(sid, taskId, zaloText) => {
+          setBriefingByStudent((prev) => {
+            const cur = prev[sid];
+            if (!cur) return prev;
+            const remaining = cur.openTasks.filter((t) => t.id !== taskId);
+            return {
+              ...prev,
+              [sid]: {
+                ...cur,
+                openTasks: remaining,
+                progressCardReady: true,
+                progressZaloText: zaloText || cur.progressZaloText,
+              },
+            };
+          });
+          setFeedback('Đã đóng cảnh báo Learning Radar và tạo Thẻ tiến bộ Zalo!');
+        }}
+      />
     </section>
   );
 };

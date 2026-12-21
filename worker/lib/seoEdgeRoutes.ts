@@ -518,5 +518,35 @@ export async function handleSeoEdgeRoutes(
     });
   }
 
+  // 6. Edge SSR OpenGraph preview for Public Digital Portfolio: /ho-so/:studentCode (STRICT ZERO PII)
+  const portfolioMatch = pathname.match(/^\/ho-so\/([A-Za-z0-9_-]{2,48})\/?$/i);
+  if (portfolioMatch && env.ASSETS) {
+    const code = decodeURIComponent(portfolioMatch[1]).trim().toUpperCase();
+    const [shellRes, db] = await Promise.all([
+      env.ASSETS.fetch(new Request(new URL('/', request.url))),
+      loadState(env).catch(() => null),
+    ]);
+    const st = db?.students?.find(
+      (s) => s.code.trim().toUpperCase() === code || s.id.toUpperCase() === code,
+    );
+    const studentLabel = st ? `${st.fullName} (${st.centerClass || `Khối ${st.grade}`})` : `Mã hồ sơ ${code}`;
+    const canonicalUrl = `${SITE_ORIGIN}/ho-so/${encodeURIComponent(code)}`;
+    return applySeoRewrite(shellRes, {
+      title: `Hồ sơ Năng lực Số & STEM — ${studentLabel} | Trung Tâm Nhân Trí`,
+      description: `Hồ sơ Năng lực Số xác thực QR của ${studentLabel} tại Trung Tâm Nhân Trí Long Xuyên: biểu đồ tiến bộ TT22, chuyên cần, dự án STEM và huy hiệu khen thưởng.`,
+      canonicalUrl,
+      ogImage: DEFAULT_OG_IMAGE,
+      ogType: 'website',
+      jsonLdGraph: [
+        {
+          '@type': 'ProfilePage',
+          name: `Hồ sơ Năng lực Số — ${studentLabel}`,
+          url: canonicalUrl,
+          isPartOf: { '@type': 'WebSite', name: 'Trung Tâm Dạy Thêm Học Thêm Nhân Trí', url: SITE_ORIGIN },
+        },
+      ],
+    });
+  }
+
   return null;
 }
