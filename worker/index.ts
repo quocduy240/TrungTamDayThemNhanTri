@@ -66,11 +66,13 @@ import { handleTuitionAndReportsRoutes } from './routes/tuitionAndReportsRoutes.
 import { handleWorkspaceProjectionRoutes } from './routes/workspaceProjectionRoutes.ts';
 import { handleClosedLoopRoutes } from './routes/closedLoopRoutes.ts';
 import { handleStudentPortfolioRoutes } from './routes/studentPortfolioRoutes.ts';
+import { handleMermaidDiagramRoutes } from './routes/mermaidDiagramRoutes.ts';
 
 export { NhanTriRealtimeHub } from './lib/realtimeHub.ts';
 export type { WorkerEnv } from './lib/types.ts';
 
 const DOMAIN_ROUTERS: readonly WorkerRouteHandler[] = [
+  handleMermaidDiagramRoutes,
   handleBootstrapAndConfigRoutes,
   handleAuthAndAccessRoutes,
   handleAuthBridgeAndRbacRoutes,

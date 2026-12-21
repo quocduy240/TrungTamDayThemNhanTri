@@ -179,6 +179,21 @@ export const TeacherClassBriefingDrawer: React.FC<TeacherClassBriefingDrawerProp
                       </span>
                     </div>
 
+                    <div className="rounded-lg border border-slate-200 bg-white p-2">
+                      <img
+                        src={`/api/v1/diagrams/${
+                          /hình|tam giác|góc|đường tròn/i.test(`${task.subject} ${task.topic}`)
+                            ? 'so-do-hinh-hoc'
+                            : /đại số|phương trình|hàm số|toán/i.test(`${task.subject} ${task.topic}`)
+                              ? 'so-do-dai-so'
+                              : 'bu-lo-hong-kien-thuc'
+                        }.svg`}
+                        alt={`Sơ đồ bù lỗ hổng ${task.topic}`}
+                        loading="lazy"
+                        className="w-full h-auto rounded"
+                      />
+                    </div>
+
                     <button
                       type="button"
                       disabled={isBusy}

@@ -5,7 +5,7 @@ import { isLevelPublished, sanitizeLevelVisibility } from './gradeLevelConfig.ts
 import { getNhanTriInnovation } from './nhantriInnovationsCatalog.ts';
 
 export const ARTICLE_EMBED_TYPES = [
-  'course', 'video', 'gallery', 'innovation', 'comparison', 'social_proof', 'cta', 'mini_exam',
+  'course', 'video', 'gallery', 'innovation', 'comparison', 'social_proof', 'cta', 'mini_exam', 'diagram',
 ] as const;
 
 export type ArticleEmbedType = (typeof ARTICLE_EMBED_TYPES)[number];
@@ -43,12 +43,12 @@ export interface ArticleEmbedRenderContext {
   slug?: string;
 }
 
-/** Bounded non-backtracking regex supporting both key="val" and shorthand `mini_exam:<id>|k=v`. */
+/** Bounded non-backtracking regex supporting `[[embed:...]]` and `{{diagram:slug}}` shortcodes. */
 const STANDALONE_EMBED_RE =
-  /(?:<p\b[^>]*>\s*)?\[\[embed:([a-z_]{2,24})(?::([a-zA-Z0-9_-]{3,80})((?:\|[a-z_]{1,24}=[^|\]\n<>]{1,120})*)|((?:\s+[a-z_]{1,24}=(?:&quot;|")[^"\n<>]{0,220}(?:&quot;|"))*))\s*\]\](?:\s*<\/p>)?/gi;
+  /(?:<p\b[^>]*>\s*)?(?:\[\[embed:([a-z_]{2,24})(?::([a-zA-Z0-9_-]{3,80})((?:\|[a-z_]{1,24}=[^|\]\n<>]{1,120})*)|((?:\s+[a-z_]{1,24}=(?:&quot;|")[^"\n<>]{0,220}(?:&quot;|"))*))\s*\]\]|\{\{diagram:([a-z0-9][a-z0-9_-]{1,79})((?:\|[a-z_]{1,24}=[^|}\n<>]{1,120})*)\}\})(?:\s*<\/p>)?/gi;
 
 const ANY_EMBED_CANDIDATE_RE =
-  /(?:<p\b[^>]*>\s*)?\[\[embed:[^\n\]]{0,600}\]\](?:\s*<\/p>)?/gi;
+  /(?:<p\b[^>]*>\s*)?(?:\[\[embed:[^\n\]]{0,600}\]\]|\{\{diagram:[^\n}]{0,220}\}\})(?:\s*<\/p>)?/gi;
 
 const ATTR_PAIR_RE = /\s+([a-z_]{1,24})=(?:&quot;|")([^"\n<>]{0,220})(?:&quot;|")/gi;
 
@@ -181,10 +181,21 @@ export function parseArticleWithEmbeds(rawContent?: string | null): ArticleConte
       const cleanedBefore = source.slice(cursor, start).replace(ANY_EMBED_CANDIDATE_RE, '');
       if (cleanedBefore) segments.push({ kind: 'TEXT', content: cleanedBefore });
     }
-    const embedType = match[1].toLowerCase();
-    if (EMBED_TYPE_SET.has(embedType)) {
-      const attrs = match[2] ? parsePipeShorthand(match[2], match[3] || '') : parseAttributes(match[4] || '');
-      segments.push({ kind: 'EMBED', embedType: embedType as ArticleEmbedType, attrs, raw: fullMatch });
+    if (match[5]) {
+      const attrs = parsePipeShorthand(match[5], match[6] || '');
+      attrs.slug = match[5].trim().toLowerCase();
+      delete attrs.exam;
+      segments.push({ kind: 'EMBED', embedType: 'diagram', attrs, raw: fullMatch });
+    } else {
+      const embedType = (match[1] || '').toLowerCase();
+      if (EMBED_TYPE_SET.has(embedType)) {
+        const attrs = match[2] ? parsePipeShorthand(match[2], match[3] || '') : parseAttributes(match[4] || '');
+        if (embedType === 'diagram' && match[2]) {
+          attrs.slug = match[2].trim().toLowerCase();
+          delete attrs.exam;
+        }
+        segments.push({ kind: 'EMBED', embedType: embedType as ArticleEmbedType, attrs, raw: fullMatch });
+      }
     }
     cursor = start + fullMatch.length;
   }
@@ -376,6 +387,13 @@ export function renderEmbedToSemanticHtml(
       )}</h3><p>Làm nhanh ${escapeHtml(limit)} câu trắc nghiệm chẩn đoán lỗ hổng kiến thức miễn phí và nhận lộ trình học nhóm nhỏ tối đa ${escapeHtml(
         groupSizeMax,
       )} học sinh tại Trung Tâm Nhân Trí.</p><p><a href="/?${escapeHtml(utmQuery)}#thu-vien-de">Bắt đầu bài chẩn đoán nhanh</a></p></aside>`;
+    }
+
+    case 'diagram': {
+      const rawDiagramSlug = String(segment.attrs.slug || segment.attrs.id || '').trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9_-]{1,79}$/.test(rawDiagramSlug)) return '';
+      const caption = segment.attrs.title || segment.attrs.caption || `Sơ đồ trực quan · ${rawDiagramSlug.replace(/[-_]+/g, ' ')}`;
+      return `<figure data-embed="diagram" data-diagram-slug="${escapeHtml(rawDiagramSlug)}"><img src="/api/v1/diagrams/${escapeHtml(rawDiagramSlug)}.svg" alt="${escapeHtml(caption)}" loading="lazy" /><figcaption>${escapeHtml(caption)}</figcaption></figure>`;
     }
 
     default:

@@ -10,6 +10,10 @@ import {
 } from './realtimeHub.ts';
 import { isWorkerRateLimited, timingSafeStringEqual } from './security.ts';
 import type { D1Database, WorkerEnv, WorkerExecutionContext } from './types.ts';
+import {
+  recordTuitionPaymentAtomic,
+  type NormalizedTuitionInvoiceUpdate,
+} from './d1NormalizedWrites.ts';
 
 export interface TuitionBankTxRecord {
   id: string;
@@ -290,6 +294,8 @@ export async function handleTuitionWebhookRoutes(
 
       const nowIso = new Date().toISOString();
       const recordedTxs: TuitionBankTxRecord[] = [];
+      const invoiceUpdates: NormalizedTuitionInvoiceUpdate[] = [];
+      const seenInvoiceIds = new Set<string>();
 
       for (const m of result.matches) {
         const src = txByRef.get(m.reference);
@@ -312,24 +318,24 @@ export async function handleTuitionWebhookRoutes(
         };
         recordedTxs.push(txRecord);
 
-        if (env.DB) {
-          await env.DB.prepare(
-            'INSERT OR IGNORE INTO tuition_bank_transactions (id, bank_tx_id, student_id, student_code, invoice_id, amount, transfer_content, bank_account, matched_status, paid_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          )
-            .bind(
-              txRecord.id,
-              txRecord.bankTxId,
-              txRecord.studentId,
-              txRecord.studentCode,
-              txRecord.invoiceId,
-              txRecord.amount,
-              txRecord.transferContent,
-              txRecord.bankAccount,
-              txRecord.matchedStatus,
-              txRecord.paidAt,
-              txRecord.createdAt,
-            )
-            .run();
+        if (invoice && !seenInvoiceIds.has(invoice.id)) {
+          seenInvoiceIds.add(invoice.id);
+          invoiceUpdates.push({
+            invoiceId: invoice.id,
+            studentId: invoice.studentId,
+            monthLabel: invoice.monthLabel,
+            baseAmount: invoice.baseAmount,
+            boardingAmount: invoice.boardingAmount,
+            shuttleAmount: invoice.shuttleAmount,
+            discountAmount: invoice.discountAmount,
+            totalAmount: invoice.totalAmount,
+            paidAmount: invoice.paidAmount,
+            dueDate: invoice.dueDate,
+            status: invoice.status,
+            paymentMethod: invoice.paymentMethod || 'BANK_TRANSFER',
+            paidAt: invoice.paidAt || txRecord.paidAt,
+            remindersSent: invoice.remindersSent,
+          });
         }
       }
 
@@ -350,31 +356,24 @@ export async function handleTuitionWebhookRoutes(
           createdAt: nowIso,
         };
         recordedTxs.push(txRecord);
-
-        if (env.DB) {
-          await env.DB.prepare(
-            'INSERT OR IGNORE INTO tuition_bank_transactions (id, bank_tx_id, student_id, student_code, invoice_id, amount, transfer_content, bank_account, matched_status, paid_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          )
-            .bind(
-              txRecord.id,
-              txRecord.bankTxId,
-              txRecord.studentId,
-              txRecord.studentCode,
-              txRecord.invoiceId,
-              txRecord.amount,
-              txRecord.transferContent,
-              txRecord.bankAccount,
-              txRecord.matchedStatus,
-              txRecord.paidAt,
-              txRecord.createdAt,
-            )
-            .run();
-        }
       }
 
       let nextVersion = db.stateVersion || 1;
-      if (result.matchedCount > 0) {
+      let storageBackend: 'D1_NORMALIZED' | 'STATE_JSON' = 'STATE_JSON';
+
+      if (env.DB) {
+        if (recordedTxs.length > 0 || invoiceUpdates.length > 0) {
+          await recordTuitionPaymentAtomic(env.DB, {
+            transactions: recordedTxs,
+            invoiceUpdates,
+          });
+        }
+        storageBackend = 'D1_NORMALIZED';
+      } else if (result.matchedCount > 0) {
         nextVersion = await saveState(env, db);
+      }
+
+      if (result.matchedCount > 0) {
         for (const m of result.matches) {
           const invoice = (db.tuition || []).find((t) => t.id === m.tuitionId);
           publishRealtimeEvent(
@@ -400,6 +399,7 @@ export async function handleTuitionWebhookRoutes(
         skippedDuplicateCount: result.skippedDuplicateCount + skippedFromD1,
         recordedCount: recordedTxs.length,
         stateVersion: nextVersion,
+        storageBackend,
       });
     } finally {
       await releaseInvoiceLock(env, lockKey);

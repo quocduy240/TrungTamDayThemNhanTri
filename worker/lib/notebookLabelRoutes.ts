@@ -91,15 +91,20 @@ const SETTINGS_PRO_ALTER_STATEMENTS: string[] = [
   'ALTER TABLE notebook_label_settings ADD COLUMN offset_y_mm REAL NOT NULL DEFAULT 0',
 ];
 
+let notebookLabelSchemaCheckedInIsolate = false;
+
 export async function ensureNotebookLabelSchema(env: WorkerEnv): Promise<boolean> {
   if (!env.DB) return false;
+  if (notebookLabelSchemaCheckedInIsolate) return true;
   try {
-    await env.DB.prepare(
-      "CREATE TABLE IF NOT EXISTS notebook_label_presets (id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'SCHOOL_SET', education_level TEXT NOT NULL DEFAULT 'CAP_2', grades_json TEXT NOT NULL DEFAULT '[6,7,8,9]', description TEXT NOT NULL DEFAULT '', items_json TEXT NOT NULL DEFAULT '[]', is_system INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL DEFAULT 100, updated_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))",
-    ).run();
-    await env.DB.prepare(
-      "CREATE TABLE IF NOT EXISTS notebook_label_settings (id TEXT PRIMARY KEY, school_year TEXT NOT NULL DEFAULT '2026 - 2027', default_template_id TEXT NOT NULL DEFAULT 'CLASSIC_DOTS', default_grid_preset TEXT NOT NULL DEFAULT 'GRID_2X7', default_cut_mode TEXT NOT NULL DEFAULT 'DASHED_BOX', default_font_style TEXT NOT NULL DEFAULT 'STANDARD_SANS', show_center_brand INTEGER NOT NULL DEFAULT 0, show_student_code INTEGER NOT NULL DEFAULT 0, show_qr_badge INTEGER NOT NULL DEFAULT 0, auto_fill_last_page INTEGER NOT NULL DEFAULT 1, offset_x_mm REAL NOT NULL DEFAULT 0, offset_y_mm REAL NOT NULL DEFAULT 0, custom_brand_line TEXT NOT NULL DEFAULT 'Trung Tâm Nhân Trí · Long Xuyên', updated_by TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT (datetime('now')))",
-    ).run();
+    await env.DB.batch([
+      env.DB.prepare(
+        "CREATE TABLE IF NOT EXISTS notebook_label_presets (id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'SCHOOL_SET', education_level TEXT NOT NULL DEFAULT 'CAP_2', grades_json TEXT NOT NULL DEFAULT '[6,7,8,9]', description TEXT NOT NULL DEFAULT '', items_json TEXT NOT NULL DEFAULT '[]', is_system INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL DEFAULT 100, updated_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))",
+      ),
+      env.DB.prepare(
+        "CREATE TABLE IF NOT EXISTS notebook_label_settings (id TEXT PRIMARY KEY, school_year TEXT NOT NULL DEFAULT '2026 - 2027', default_template_id TEXT NOT NULL DEFAULT 'CLASSIC_DOTS', default_grid_preset TEXT NOT NULL DEFAULT 'GRID_2X7', default_cut_mode TEXT NOT NULL DEFAULT 'DASHED_BOX', default_font_style TEXT NOT NULL DEFAULT 'STANDARD_SANS', show_center_brand INTEGER NOT NULL DEFAULT 0, show_student_code INTEGER NOT NULL DEFAULT 0, show_qr_badge INTEGER NOT NULL DEFAULT 0, auto_fill_last_page INTEGER NOT NULL DEFAULT 1, offset_x_mm REAL NOT NULL DEFAULT 0, offset_y_mm REAL NOT NULL DEFAULT 0, custom_brand_line TEXT NOT NULL DEFAULT 'Trung Tâm Nhân Trí · Long Xuyên', updated_by TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT (datetime('now')))",
+      ),
+    ]);
     for (const alterSql of SETTINGS_PRO_ALTER_STATEMENTS) {
       try {
         await env.DB.prepare(alterSql).run();
@@ -107,6 +112,7 @@ export async function ensureNotebookLabelSchema(env: WorkerEnv): Promise<boolean
         /* Column already exists on upgraded table */
       }
     }
+    notebookLabelSchemaCheckedInIsolate = true;
     return true;
   } catch {
     return false;

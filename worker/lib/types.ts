@@ -67,10 +67,6 @@ export interface AssetsFetcher {
   fetch(input: Request | string): Promise<Response>;
 }
 
-export interface CloudflareAiBinding {
-  run(model: string, input: Record<string, unknown>): Promise<unknown>;
-}
-
 export interface DurableObjectStubLike {
   fetch(input: Request | string, init?: RequestInit): Promise<Response>;
 }
@@ -99,17 +95,16 @@ export interface ServiceFetcherLike {
 export interface WorkerEnv {
   ASSETS?: AssetsFetcher;
   TKS_WORKER?: ServiceFetcherLike;
+  MERMAID_SERVICE?: ServiceFetcherLike;
   DB?: D1Database;
   NHANTRI_KV?: KVNamespace;
   KV_CACHE?: KVNamespace;
   MEDIA_BUCKET?: R2Bucket;
   R2_MEDIA?: R2Bucket;
-  AI?: CloudflareAiBinding;
   REALTIME_HUB?: DurableObjectNamespaceLike;
   TASK_QUEUE?: CloudflareQueueLike;
   EMAIL_SENDER?: CloudflareEmailBinding;
   BROWSER?: unknown;
-  GEMINI_API_KEY?: string;
   SESSION_SECRET?: string;
   ADMIN_PASSCODE?: string;
   ALLOW_DEMO_LOGIN?: string;

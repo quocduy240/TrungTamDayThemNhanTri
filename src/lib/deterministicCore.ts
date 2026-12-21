@@ -8,12 +8,58 @@ import type {
   Student,
   VisionAnalysisMode,
 } from '../types.ts';
-import type {
-  VisionExamDigitizeExtraction,
-  VisionScoreExtraction,
-  VisionTimetableExtraction,
-} from './serverGeminiVision.ts';
 import { buildDynamicTokensPayload } from './dynamicTokensEngine.ts';
+
+export interface VisionImageInput {
+  base64Data: string;
+  mimeType: string;
+}
+
+export interface VisionScoreExtraction {
+  score: number | null;
+  maxScore: number;
+  subject: string;
+  examType: '15_PHUT' | '1_TIET' | 'GIUA_KY' | 'CUOI_KY' | 'KIEM_TRA_KHAC';
+  examDate: string;
+  studentNameHint: string;
+  teacherComment: string;
+  weakTopics: string[];
+  confidence: number;
+  verificationHint: string;
+}
+
+export interface VisionExamQuestionExtraction {
+  prompt: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+}
+
+export interface VisionExamDigitizeExtraction {
+  title: string;
+  subject: string;
+  grade: number;
+  durationMinutes: number;
+  questions: VisionExamQuestionExtraction[];
+  confidence: number;
+}
+
+export interface VisionTimetableEntryExtraction {
+  dayOfWeek: number;
+  startTime: string;
+  endTime: string;
+  subject: string;
+  kind: 'CLASS' | 'EXAM';
+  examDate: string;
+  room: string;
+  note: string;
+}
+
+export interface VisionTimetableExtraction {
+  schoolNameHint: string;
+  entries: VisionTimetableEntryExtraction[];
+  confidence: number;
+}
 
 // ── 1. Vietnamese Text Normalization & Fuzzy Matching ───────────────────────
 

@@ -3,7 +3,7 @@ import {
 } from './routeContext.ts';
 import { canUserAccessStudent } from '../../src/lib/unifiedSyncEngine.ts';
 import { DEFAULT_ACADEMIC_YEAR, importExcelGradebookSheetsInState, reconcileSchoolReportInState, resolveSchoolScoreConflictInState, updateInterventionAlertInState, upsertManualSchoolScoreInState, type ParsedExcelSheetInput } from '../../src/lib/schoolGradebookEngine.ts';
-import { extractSchoolReportWithGeminiVision } from '../lib/schoolReportVision.ts';
+import { extractSchoolReportDeterministic } from '../../src/lib/tt22OcrDeterministicParser.ts';
 import { isWorkerRateLimitedDistributed } from '../lib/security.ts';
 import { uploadMediaToR2 } from '../lib/r2Media.ts';
 
@@ -63,14 +63,8 @@ export async function handleScoresSchoolGradebookRoutes(c: WorkerRouteContext): 
       }
     }
 
-    const rawApiKey = String(env.GEMINI_API_KEY || '').trim();
-    const effectiveApiKey = rawApiKey && rawApiKey !== 'MY_GEMINI_API_KEY' ? rawApiKey : '';
-
-    const visionRes = await extractSchoolReportWithGeminiVision({
-      imageBase64: imageBase64 || undefined,
-      mimeType,
+    const visionRes = extractSchoolReportDeterministic({
       ocrText,
-      apiKey: effectiveApiKey,
     });
 
     if (!visionRes.ok) {

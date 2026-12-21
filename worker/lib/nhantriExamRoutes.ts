@@ -32,6 +32,7 @@ import {
 import { handleNhanTriSrsRoutes, recordWrongQuestionsToD1Srs } from './nhantriSrsRoutes.ts';
 import { handleNhanTriTksBankRoutes } from './nhantriTksProxyRoutes.ts';
 import type { WorkerEnv } from './types.ts';
+import { recordExamAttemptAtomic } from './d1NormalizedWrites.ts';
 
 export * from './nhantriExamCore.ts';
 
@@ -456,23 +457,22 @@ export async function handleNhanTriExamRoutes(ctx: NhanTriExamRouteContext): Pro
     const attemptId = `nt_att_${crypto.randomUUID().slice(0, 12)}`;
     const submittedAt = new Date().toISOString();
 
-    await env.DB.prepare(
-      'INSERT INTO nhantri_exam_attempts (id, exam_id, student_id, student_name, class_name, mode, answers_json, auto_score, tab_switch_count, weak_topics_json, gradebook_synced, submitted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)',
-    )
-      .bind(
-        attemptId,
-        exam.id,
-        studentId,
-        studentName,
-        className || null,
-        exam.usageMode,
-        JSON.stringify(answers),
-        grading.autoScore,
-        tabSwitchCount,
-        JSON.stringify(grading.weakTopics),
-        submittedAt,
-      )
-      .run();
+    await recordExamAttemptAtomic(env.DB, {
+      attemptId,
+      examId: exam.id,
+      studentId,
+      studentCode: studentId,
+      studentName,
+      className: className || undefined,
+      subjectCode: exam.subject,
+      mode: exam.usageMode,
+      answers,
+      autoScore: grading.autoScore,
+      tabSwitchCount,
+      weakTopics: grading.weakTopics,
+      submittedAt,
+      recordPracticeScore: exam.usageMode === 'practice' && studentId !== 'guest',
+    });
     await recordWrongQuestionsToD1Srs(env, { studentId, exam, breakdown: grading.breakdown, nowIso: submittedAt });
 
     return json({

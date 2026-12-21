@@ -66,13 +66,15 @@
       "new_sqlite_classes": ["NhanTriRealtimeHub"]
     }
   ],
-  "ai": {
-    "binding": "AI"
-  },
   "services": [
     {
       "binding": "TKS_WORKER",
       "service": "thuvientks"
+    },
+    {
+      "binding": "MERMAID_SERVICE",
+      "service": "mermaidliveeditor",
+      "entrypoint": "MermaidService"
     }
   ],
   "triggers": {

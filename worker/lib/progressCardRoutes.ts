@@ -30,19 +30,21 @@ const SUMMARY_ROLES: UserRole[] = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER',
 const STAFF_ROLES: UserRole[] = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'];
 const ALLOWED_CHANNELS = ['ZALO_MANUAL', 'ZALO_OA', 'PARENT_SELF_DOWNLOAD'];
 
+let progressCardSchemaCheckedInIsolate = false;
+
 export async function ensureProgressCardSchema(db: WorkerEnv['DB']): Promise<boolean> {
   if (!db) return false;
+  if (progressCardSchemaCheckedInIsolate) return true;
   try {
-    await db
-      .prepare(
+    await db.batch([
+      db.prepare(
         "CREATE TABLE IF NOT EXISTS progress_card_dispatches (id TEXT PRIMARY KEY, student_id TEXT NOT NULL, period_key TEXT NOT NULL, theme_id TEXT NOT NULL DEFAULT 'NHANTRI_NAVY', custom_note TEXT NOT NULL DEFAULT '', channel TEXT NOT NULL DEFAULT 'ZALO_MANUAL', sent_by TEXT NOT NULL DEFAULT '', sent_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(student_id, period_key))",
-      )
-      .run();
-    await db
-      .prepare(
+      ),
+      db.prepare(
         'CREATE INDEX IF NOT EXISTS idx_progress_card_period ON progress_card_dispatches (period_key, sent_at DESC)',
-      )
-      .run();
+      ),
+    ]);
+    progressCardSchemaCheckedInIsolate = true;
     return true;
   } catch {
     return false;

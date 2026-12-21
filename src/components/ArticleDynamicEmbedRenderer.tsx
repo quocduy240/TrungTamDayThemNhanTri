@@ -553,6 +553,39 @@ export const ArticleDynamicEmbedRenderer: React.FC<ArticleDynamicEmbedRendererPr
         );
       }
 
+      case 'diagram': {
+        const rawSlug = String(seg.attrs.slug || seg.attrs.id || '').trim().toLowerCase();
+        if (!/^[a-z0-9][a-z0-9_-]{1,79}$/.test(rawSlug)) return null;
+        const caption =
+          seg.attrs.title ||
+          seg.attrs.caption ||
+          `Sơ đồ tư duy trực quan · Trung Tâm Nhân Trí`;
+        return (
+          <figure
+            key={`embed-diagram-${idx}`}
+            className="my-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+          >
+            <div className="border-b border-slate-100 bg-slate-50 px-4 py-2.5 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#0F2942]">
+                Sơ đồ trực quan · Nhân Trí Edge SVG
+              </span>
+              <span className="text-[11px] font-mono text-slate-500">{rawSlug}</span>
+            </div>
+            <div className="p-3 sm:p-4 bg-white">
+              <img
+                src={`/api/v1/diagrams/${encodeURIComponent(rawSlug)}.svg`}
+                alt={caption}
+                loading="lazy"
+                className="w-full h-auto rounded-xl border border-slate-100"
+              />
+            </div>
+            <figcaption className="border-t border-slate-100 bg-slate-50/70 px-4 py-2 text-xs font-medium text-slate-600">
+              {caption}
+            </figcaption>
+          </figure>
+        );
+      }
+
       default:
         return null;
     }

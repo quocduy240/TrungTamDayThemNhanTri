@@ -1920,9 +1920,9 @@ export const SystemConfigCms: React.FC<SystemConfigCmsProps> = ({
                         </span>
                       </div>
                       <div className="px-2.5 py-1.5 rounded-md bg-slate-50 border border-slate-200 flex items-center justify-between">
-                        <span className="text-slate-600">GEMINI_API_KEY</span>
-                        <span className={diagnostics.security.geminiConfigured ? 'font-bold text-emerald-700' : 'font-bold text-amber-700'}>
-                          {diagnostics.security.geminiConfigured ? 'Sẵn sàng' : 'Chưa gắn'}
+                        <span className="text-slate-600">Lõi Zero-LLM · WASM OCR</span>
+                        <span className="font-bold text-emerald-700">
+                          Sẵn sàng (0đ LLM)
                         </span>
                       </div>
                       <div className="px-2.5 py-1.5 rounded-md bg-slate-50 border border-slate-200 flex items-center justify-between">

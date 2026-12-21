@@ -38,6 +38,7 @@ import {
   ensureMasterCatalogDefaults,
 } from '../../src/lib/dynamicTokensEngine.ts';
 import type { DynamicTokensPayload } from '../../src/types.ts';
+import { overlayNormalizedD1IntoState } from './d1NormalizedWrites.ts';
 
 const KV_STATE_KEY = 'nhantri:state';
 const KV_BOOTSTRAP_CACHE_KEY = 'bootstrap:public:v1';
@@ -877,6 +878,7 @@ export async function loadState(
             : typeof parsed.stateVersion === 'number' && parsed.stateVersion >= 1
               ? parsed.stateVersion
               : 1;
+        await overlayNormalizedD1IntoState(env.DB, parsed);
         isolateMemoryDb = parsed;
         if (needsProductionLock) {
           const lockTask = saveState(env, parsed, undefined, ctx).catch(() => null);

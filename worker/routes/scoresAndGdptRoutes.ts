@@ -24,6 +24,7 @@ import {
   evaluateStudentRemedialTriggers,
   shouldTriggerScoreRemedial,
 } from '../lib/closedLoopPedagogyCore.ts';
+import { upsertStudentScoreAtomic } from '../lib/d1NormalizedWrites.ts';
 
 export async function handleScoresAndGdptRoutes(c: WorkerRouteContext): Promise<Response | null> {
   const { request, method, pathname, url, env, ctx, user, requireRole, readJson, json, loadState, saveState } = c;
@@ -69,17 +70,42 @@ export async function handleScoresAndGdptRoutes(c: WorkerRouteContext): Promise<
         : undefined,
       imageUrl: isSafeMediaOrImageUrl(b.imageUrl) ? b.imageUrl.trim() : undefined,
     };
-    db.scores.unshift(record);
-    db.notifications.unshift({
-      id: `ntf-${Date.now()}`,
-      createdAt: nowFormatted(),
-      title: `Học bạ mới: ${student.fullName} — ${record.subject}`,
-      body: `Điểm ${record.score}/10. Đã cập nhật Học bạ Online Nhân Trí.`,
-      channel: 'ZALO',
-      targetRole: 'PARENT',
-      read: false,
-    });
-    await saveState(env, db);
+    let storageBackend: 'D1_NORMALIZED' | 'STATE_JSON' = 'STATE_JSON';
+    if (env.DB) {
+      await upsertStudentScoreAtomic(env.DB, {
+        scoreId: record.id,
+        studentId: student.id,
+        studentCode: student.code,
+        studentName: student.fullName,
+        centerClass: student.centerClass,
+        subject: record.subject,
+        examType: record.examType,
+        score: record.score,
+        maxScore: record.maxScore,
+        date: record.date,
+        school: record.school,
+        source: record.source,
+        verified: record.verified,
+        aiSummary: record.aiSummary,
+        strengths: record.strengths,
+        improvements: record.improvements,
+        imageUrl: record.imageUrl,
+        updatedBy: user!.email,
+      });
+      storageBackend = 'D1_NORMALIZED';
+    } else {
+      db.scores.unshift(record);
+      db.notifications.unshift({
+        id: `ntf-${Date.now()}`,
+        createdAt: nowFormatted(),
+        title: `Học bạ mới: ${student.fullName} — ${record.subject}`,
+        body: `Điểm ${record.score}/10. Đã cập nhật Học bạ Online Nhân Trí.`,
+        channel: 'ZALO',
+        targetRole: 'PARENT',
+        read: false,
+      });
+      await saveState(env, db);
+    }
     if (env.DB && shouldTriggerScoreRemedial(record.score)) {
       try {
         await evaluateStudentRemedialTriggers(env, {
@@ -96,7 +122,7 @@ export async function handleScoresAndGdptRoutes(c: WorkerRouteContext): Promise<
         // Non-blocking closed-loop trigger
       }
     }
-    return json({ score: record }, 201);
+    return json({ score: record, storageBackend }, 201);
   }
 
 

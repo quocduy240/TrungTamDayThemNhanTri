@@ -4,7 +4,7 @@ import {
 import { canUserAccessStudent } from '../../src/lib/unifiedSyncEngine.ts';
 import { DEFAULT_ACADEMIC_YEAR, commitGradebookUploadSessionInState, importExcelGradebookSheetsInState, buildAdminScoresGridResponse, buildStudentCircular22GradebookResponse, previewExcelGradebookSheets, resolveGradebookUploadSessionInState, upsertManualSchoolScoreInState, verifyPendingSchoolScoreInState, type ParsedExcelSheetInput } from '../../src/lib/schoolGradebookEngine.ts';
 import { toAppSubjectCode } from '../../src/utils/gradeCalculator.ts';
-import { extractSchoolReportWithGeminiVision } from '../lib/schoolReportVision.ts';
+import { extractSchoolReportDeterministic } from '../../src/lib/tt22OcrDeterministicParser.ts';
 import { sanitizeSafeUrl } from '../../src/lib/contentStudioEngine.ts';
 import { isWorkerRateLimitedDistributed } from '../lib/security.ts';
 import { uploadMediaToR2 } from '../lib/r2Media.ts';
@@ -12,6 +12,7 @@ import {
   evaluateStudentRemedialTriggers,
   shouldTriggerScoreRemedial,
 } from '../lib/closedLoopPedagogyCore.ts';
+import { upsertStudentScoreAtomic } from '../lib/d1NormalizedWrites.ts';
 
 export async function handleScoresCircular22Routes(c: WorkerRouteContext): Promise<Response | null> {
   const { request, method, pathname, url, env, user, requireRole, readJson, json, loadState, saveState } = c;
@@ -77,6 +78,31 @@ export async function handleScoresCircular22Routes(c: WorkerRouteContext): Promi
         if (out.intervention) interventionsCreated.push(out.intervention);
       }
     }
+    let storageBackend: 'D1_NORMALIZED' | 'STATE_JSON' = 'STATE_JSON';
+    if (env.DB) {
+      for (const rec of savedRecords.slice(0, 60)) {
+        const st = db.students.find((s) => s.id === rec.studentId);
+        await upsertStudentScoreAtomic(env.DB, {
+          scoreId: rec.id,
+          studentId: rec.studentId,
+          studentCode: st?.code || rec.studentId,
+          subject: rec.subjectCode,
+          subjectCode: rec.subjectCode,
+          schoolYear: rec.academicYear,
+          semester: rec.semester === 'HK2' ? 2 : 1,
+          txScores: Array.isArray(rec.dgtx) ? rec.dgtx : [],
+          gkScore: typeof rec.gkVal === 'number' ? rec.gkVal : null,
+          ckScore: typeof rec.ckVal === 'number' ? rec.ckVal : null,
+          tbmScore: typeof rec.tbmVal === 'number' ? rec.tbmVal : null,
+          commentRating: typeof rec.tbmVal === 'string' ? rec.tbmVal : null,
+          teacherNote: rec.teacherNote,
+          sourceType: rec.sourcePriority || 'TEACHER_MANUAL',
+          verificationStatus: rec.verificationStatus || 'VERIFIED',
+          updatedBy: user!.name,
+        }).catch(() => null);
+      }
+      storageBackend = 'D1_NORMALIZED';
+    }
     await saveState(env, db);
     if (env.DB) {
       try {
@@ -104,6 +130,7 @@ export async function handleScoresCircular22Routes(c: WorkerRouteContext): Promi
       savedCount: savedRecords.length,
       interventionsCreated,
       records: savedRecords,
+      storageBackend,
     });
   }
 
@@ -214,6 +241,31 @@ export async function handleScoresCircular22Routes(c: WorkerRouteContext): Promi
         if (out.intervention) interventionsCreated.push(out.intervention);
       }
     }
+    let storageBackend: 'D1_NORMALIZED' | 'STATE_JSON' = 'STATE_JSON';
+    if (env.DB) {
+      for (const rec of savedRecords.slice(0, 20)) {
+        await upsertStudentScoreAtomic(env.DB, {
+          scoreId: rec.id,
+          studentId: targetStudent.id,
+          studentCode: targetStudent.code,
+          subject: rec.subjectCode,
+          subjectCode: rec.subjectCode,
+          schoolYear: rec.academicYear,
+          semester: rec.semester === 'HK2' ? 2 : 1,
+          txScores: Array.isArray(rec.dgtx) ? rec.dgtx : [],
+          gkScore: typeof rec.gkVal === 'number' ? rec.gkVal : null,
+          ckScore: typeof rec.ckVal === 'number' ? rec.ckVal : null,
+          tbmScore: typeof rec.tbmVal === 'number' ? rec.tbmVal : null,
+          commentRating: typeof rec.tbmVal === 'string' ? rec.tbmVal : null,
+          teacherNote: rec.teacherNote,
+          sourceType: rec.sourcePriority || sourcePriority,
+          verificationStatus,
+          evidenceR2Key: typeof body.evidenceR2Key === 'string' ? body.evidenceR2Key.slice(0, 220) : '',
+          updatedBy: user!.name,
+        }).catch(() => null);
+      }
+      storageBackend = 'D1_NORMALIZED';
+    }
     await saveState(env, db);
     if (env.DB) {
       try {
@@ -246,6 +298,7 @@ export async function handleScoresCircular22Routes(c: WorkerRouteContext): Promi
       interventionsCreated,
       records: savedRecords,
       summary: gradebook.summary,
+      storageBackend,
     });
   }
 
@@ -345,14 +398,8 @@ export async function handleScoresCircular22Routes(c: WorkerRouteContext): Promi
       }
     }
 
-    const rawApiKey = String(env.GEMINI_API_KEY || '').trim();
-    const effectiveApiKey = rawApiKey && rawApiKey !== 'MY_GEMINI_API_KEY' ? rawApiKey : '';
-
-    const visionRes = await extractSchoolReportWithGeminiVision({
-      imageBase64: imageBase64 || undefined,
-      mimeType,
+    const visionRes = extractSchoolReportDeterministic({
       ocrText: typeof body.ocrText === 'string' ? body.ocrText : undefined,
-      apiKey: effectiveApiKey,
     });
 
     if (!visionRes.ok) {
@@ -404,6 +451,8 @@ export async function handleScoresCircular22Routes(c: WorkerRouteContext): Promi
       school_year: extracted.detected_academic_year || academicYear,
       semester: extracted.detected_semester === 'HK2' ? 'HK2' : semester,
       confidence_overall: extracted.confidence_overall,
+      low_confidence_count: visionRes.lowConfidenceCount,
+      cell_confidences: visionRes.cellConfidences,
       subjects,
       evidenceImageUrl,
       evidenceR2Key,

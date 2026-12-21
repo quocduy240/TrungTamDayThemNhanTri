@@ -50,7 +50,6 @@ export async function handleSystemAdminAndBackupRoutes(c: WorkerRouteContext): P
       }
     }
     const kvCacheReady = Boolean(await getKvBootstrapCache(env));
-    const geminiKey = (env.GEMINI_API_KEY || '').trim();
     return json({
       runtime: 'CLOUDFLARE_WORKERS',
       stateVersion: db.stateVersion || 1,
@@ -75,7 +74,9 @@ export async function handleSystemAdminAndBackupRoutes(c: WorkerRouteContext): P
       },
       security: {
         sessionSecretConfigured: Boolean(env.SESSION_SECRET?.trim()),
-        geminiConfigured: Boolean(geminiKey && geminiKey !== 'MY_GEMINI_API_KEY'),
+        geminiConfigured: false,
+        zeroLlmCore: true,
+        mermaidServiceBound: Boolean(env.MERMAID_SERVICE),
         adminPasscodeConfigured: Boolean(env.ADMIN_PASSCODE?.trim() || db.adminPasscodeHash),
         bankWebhookConfigured: Boolean(env.BANK_WEBHOOK_SECRET?.trim()),
         productionMode: Boolean(db.productionMode),

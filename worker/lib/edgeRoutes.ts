@@ -9,7 +9,10 @@ import {
   queryTimetableDirectD1,
   queryTuitionDirectD1,
 } from './d1Repository.ts';
-import { generateStudentEvaluationEdgeAi, runEdgeSemanticSearch } from './edgeAi.ts';
+import {
+  generateDeterministicStudentEvaluation,
+  runDeterministicVietnameseSearch,
+} from '../../src/lib/deterministicCore.ts';
 import {
   ALL_EDGE_CACHE_TAGS,
   getEdgeCacheTagEpochs,
@@ -139,11 +142,21 @@ export async function handleEdgePlatformRoutes(
     }
     const user = await getRequestUser(request, env);
     const db = await deps.loadState(env, ctx);
-    const result = await runEdgeSemanticSearch(env, db, query, {
+    const searchRes = runDeterministicVietnameseSearch(db, query, {
       limit: body.limit,
-      includeAiSummary: Boolean(body.includeAiSummary),
       allowPrivate: Boolean(user && isStaffRole(user.role)),
     });
+    const result = {
+      query,
+      hits: searchRes.hits,
+      aiSummary:
+        searchRes.summary ||
+        (searchRes.hits.length > 0
+          ? `Tìm thấy ${searchRes.hits.length} kết quả phù hợp nhất cho "${query}". Mục khớp cao nhất: ${searchRes.hits[0].title} (${searchRes.hits[0].meta}).`
+          : `Chưa tìm thấy dữ liệu khớp trực tiếp với "${query}". Hãy thử từ khóa ngắn hơn (ví dụ tên học sinh, mã lớp 6A1 hoặc môn Toán).`),
+      source: 'DETERMINISTIC_BM25' as const,
+      latencyMs: searchRes.latencyMs,
+    };
     return deps.json(result);
   }
 
@@ -295,7 +308,8 @@ export async function handleEdgePlatformRoutes(
         kv: Boolean(env.NHANTRI_KV),
         r2: Boolean(env.MEDIA_BUCKET),
         durableObjects: Boolean(env.REALTIME_HUB),
-        workersAi: Boolean(env.AI),
+        mermaidService: Boolean(env.MERMAID_SERVICE),
+        workersAi: false,
         nativeQueues: Boolean(env.TASK_QUEUE),
         emailWorker: Boolean(env.EMAIL_SENDER || env.RESEND_API_KEY),
         turnstile: getTurnstilePublicConfig(env).enabled,
@@ -519,8 +533,13 @@ export async function handleEdgePlatformRoutes(
     const body = (await request.json().catch(() => ({}))) as { studentId?: string };
     const db = await deps.loadState(env, ctx);
     try {
-      const result = await generateStudentEvaluationEdgeAi(env, db, String(body.studentId || ''));
-      return deps.json(result);
+      const started = Date.now();
+      const evaluated = generateDeterministicStudentEvaluation(db, String(body.studentId || ''));
+      return deps.json({
+        ...evaluated,
+        source: 'DETERMINISTIC_RULES' as const,
+        latencyMs: Math.max(1, Date.now() - started),
+      });
     } catch (err) {
       return deps.json({ error: err instanceof Error ? err.message : 'Không thể tạo nhận xét AI.' }, 400);
     }
@@ -1246,8 +1265,9 @@ export async function handleEdgePlatformRoutes(
         totalBytes: r2TotalBytes,
       },
       inlineBase64: inlineStats,
-      enableOptionalAiBoost: Boolean(db.siteConfigOverrides?.enableOptionalAiBoost),
-      optionalAiConfigured: Boolean(env.GEMINI_API_KEY && env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
+      enableOptionalAiBoost: false,
+      optionalAiConfigured: false,
+      zeroLlmCore: true,
       stateVersion: db.stateVersion || 1,
     });
   }

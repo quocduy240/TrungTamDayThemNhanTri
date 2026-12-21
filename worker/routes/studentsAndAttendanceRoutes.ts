@@ -19,6 +19,7 @@ import type { AttendanceRecord, BillingCycle, DayOfWeek, Student, TuitionRecord 
 import { lookupProspectStatus, registerProspectLead, type ProspectRegisterInput } from '../../src/lib/operationsEngine.ts';
 import { WorkerStateConflictError } from '../lib/types.ts';
 import { isWorkerRateLimited } from '../lib/security.ts';
+import { recordAttendanceAtomic } from '../lib/d1NormalizedWrites.ts';
 
 export async function handleStudentsAndAttendanceRoutes(c: WorkerRouteContext): Promise<Response | null> {
   const { request, method, pathname, env, user, requireRole, readJson, json, loadState, saveState } = c;
@@ -484,21 +485,41 @@ export async function handleStudentsAndAttendanceRoutes(c: WorkerRouteContext): 
     const db = await loadState(env);
     const b = await readJson<{
       studentId?: string;
+      date?: string;
       shiftLabel?: string;
       status?: AttendanceRecord['status'];
       note?: string;
     }>();
     const student = db.students.find((s) => s.id === b.studentId);
     if (!student) return json({ error: 'Không tìm thấy học sinh.' }, 400);
+    const attDate = typeof b.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date) ? b.date : todayIso();
+    const shiftLabel = String(b.shiftLabel || 'Chiều Ca 2 (15:15–16:45)');
+    const status = b.status || 'PRESENT';
+    const note = b.note ? String(b.note) : undefined;
+
+    if (env.DB) {
+      const atomic = await recordAttendanceAtomic(env.DB, {
+        date: attDate,
+        studentId: student.id,
+        studentName: student.fullName,
+        centerClass: student.centerClass,
+        shiftLabel,
+        status,
+        note,
+        parentNotified: true,
+      });
+      return json({ attendance: atomic.record, storageBackend: atomic.storageBackend }, 201);
+    }
+
     const rec: AttendanceRecord = {
       id: `att-${Date.now()}`,
-      date: todayIso(),
+      date: attDate,
       studentId: student.id,
       studentName: student.fullName,
       centerClass: student.centerClass,
-      shiftLabel: String(b.shiftLabel || 'Chiều Ca 2 (15:15–16:45)'),
-      status: b.status || 'PRESENT',
-      note: b.note ? String(b.note) : undefined,
+      shiftLabel,
+      status,
+      note,
       parentNotified: true,
     };
     db.attendance.unshift(rec);
@@ -512,7 +533,7 @@ export async function handleStudentsAndAttendanceRoutes(c: WorkerRouteContext): 
       read: false,
     });
     await saveState(env, db);
-    return json({ attendance: rec }, 201);
+    return json({ attendance: rec, storageBackend: 'STATE_JSON' }, 201);
   }
 
 

@@ -135,59 +135,48 @@ export async function insertExamIgnore(env: WorkerEnv, exam: NhanTriCuratedExam)
   return Boolean((res.meta as { changes?: number } | undefined)?.changes);
 }
 
-let schemaInitialized = false;
+let schemaCheckedInIsolate = false;
 
 export async function ensureNhanTriExamsSchema(env: WorkerEnv): Promise<boolean> {
   if (!env.DB) return false;
-  if (!schemaInitialized) {
-    try {
-      await env.DB.prepare(
+  if (schemaCheckedInIsolate) return true;
+  try {
+    await env.DB.batch([
+      env.DB.prepare(
         "CREATE TABLE IF NOT EXISTS nhantri_exams (id TEXT PRIMARY KEY, source_system TEXT NOT NULL DEFAULT 'thuvientks', source_exam_id TEXT, content_hash TEXT UNIQUE, access_code TEXT, title TEXT NOT NULL, custom_title TEXT, subject TEXT NOT NULL DEFAULT 'toan', grade INTEGER, duration_minutes INTEGER NOT NULL DEFAULT 90, total_questions INTEGER NOT NULL DEFAULT 0, usage_mode TEXT NOT NULL DEFAULT 'practice', visibility TEXT NOT NULL DEFAULT 'draft', assigned_classes_json TEXT NOT NULL DEFAULT '[]', teacher_note TEXT, show_ai_solution INTEGER NOT NULL DEFAULT 1, open_at TEXT, close_at TEXT, max_attempts INTEGER DEFAULT 1, tab_switch_limit INTEGER DEFAULT 3, synced_to_gradebook_at TEXT, sections_json TEXT NOT NULL DEFAULT '{}', embed_room_url TEXT, synced_at TEXT, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
-      ).run();
-      await env.DB.prepare(
+      ),
+      env.DB.prepare(
         "CREATE TABLE IF NOT EXISTS nhantri_exam_attempts (id TEXT PRIMARY KEY, exam_id TEXT NOT NULL, student_id TEXT NOT NULL, student_name TEXT, class_name TEXT, mode TEXT NOT NULL, answers_json TEXT NOT NULL DEFAULT '{}', auto_score REAL, tab_switch_count INTEGER DEFAULT 0, weak_topics_json TEXT DEFAULT '[]', gradebook_synced INTEGER DEFAULT 0, gradebook_synced_at TEXT, submitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (exam_id) REFERENCES nhantri_exams(id))",
-      ).run();
-      await env.DB.prepare(
+      ),
+      env.DB.prepare(
         "CREATE TABLE IF NOT EXISTS center_practice_scores (id TEXT PRIMARY KEY, student_code TEXT NOT NULL, subject_code TEXT NOT NULL, exam_library_id TEXT, score REAL NOT NULL, ai_mistake_tags_json TEXT NOT NULL DEFAULT '[]', teacher_note TEXT, tested_at TEXT NOT NULL)",
-      ).run();
-      for (const alterSql of PHASE13_ALTER_STATEMENTS) {
-        try {
-          await env.DB.prepare(alterSql).run();
-        } catch {
-          // column already exists
-        }
-      }
-      await env.DB.prepare(
-        'CREATE INDEX IF NOT EXISTS idx_nhantri_exams_mode ON nhantri_exams(usage_mode, visibility)',
-      ).run();
-      await env.DB.prepare(
-        'CREATE INDEX IF NOT EXISTS idx_nhantri_exams_grade ON nhantri_exams(subject, grade)',
-      ).run();
-      await env.DB.prepare(
-        'CREATE INDEX IF NOT EXISTS idx_nhantri_exam_attempts_exam ON nhantri_exam_attempts(exam_id, submitted_at DESC)',
-      ).run();
-      await env.DB.prepare(
-        'CREATE INDEX IF NOT EXISTS idx_nhantri_attempts_sync ON nhantri_exam_attempts(exam_id, gradebook_synced)',
-      ).run();
-      await env.DB.prepare(
+      ),
+      env.DB.prepare(
         "CREATE TABLE IF NOT EXISTS nhantri_srs_mistakes (id TEXT PRIMARY KEY, student_id TEXT NOT NULL, question_id TEXT NOT NULL, exam_id TEXT NOT NULL, topic TEXT NOT NULL DEFAULT 'Tổng hợp', question_snapshot_json TEXT NOT NULL, box_level INTEGER NOT NULL DEFAULT 1, wrong_count INTEGER NOT NULL DEFAULT 1, correct_streak INTEGER NOT NULL DEFAULT 0, next_review_at TEXT NOT NULL, mastered INTEGER NOT NULL DEFAULT 0, last_reviewed_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
-      ).run();
-      await env.DB.prepare(
-        'CREATE UNIQUE INDEX IF NOT EXISTS idx_nhantri_srs_student_q ON nhantri_srs_mistakes (student_id, question_id)',
-      ).run();
-      await env.DB.prepare(
-        'CREATE INDEX IF NOT EXISTS idx_nhantri_srs_due ON nhantri_srs_mistakes (student_id, mastered, next_review_at)',
-      ).run();
-      await env.DB.prepare(
-        'CREATE INDEX IF NOT EXISTS idx_nhantri_srs_topic ON nhantri_srs_mistakes (topic, mastered)',
-      ).run();
-      schemaInitialized = true;
-    } catch {
-      return false;
+      ),
+    ]);
+    for (const alterSql of PHASE13_ALTER_STATEMENTS) {
+      try {
+        await env.DB.prepare(alterSql).run();
+      } catch {
+        // column already exists
+      }
     }
+    await env.DB.batch([
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_nhantri_exams_mode ON nhantri_exams(usage_mode, visibility)'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_nhantri_exams_grade ON nhantri_exams(subject, grade)'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_nhantri_exam_attempts_exam ON nhantri_exam_attempts(exam_id, submitted_at DESC)'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_nhantri_attempts_sync ON nhantri_exam_attempts(exam_id, gradebook_synced)'),
+      env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_nhantri_srs_student_q ON nhantri_srs_mistakes (student_id, question_id)'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_nhantri_srs_due ON nhantri_srs_mistakes (student_id, mastered, next_review_at)'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_nhantri_srs_topic ON nhantri_srs_mistakes (topic, mastered)'),
+    ]);
+  } catch {
+    return false;
   }
   try {
     const countRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM nhantri_exams').first<{ cnt: number }>();
+    schemaCheckedInIsolate = true;
     if (!countRow || Number(countRow.cnt || 0) === 0) {
       for (const starter of buildStarterCuratedExams()) {
         await insertExamIgnore(env, starter);

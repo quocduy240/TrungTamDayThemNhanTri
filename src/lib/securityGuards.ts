@@ -222,7 +222,7 @@ export function safePublicErrorMessage(err: unknown, fallback: string): string {
   const msg = String(err.message || '').trim();
   if (!msg || msg.length > 260) return fallback;
   const sensitivePattern =
-    /(AIza[0-9A-Za-z_-]{10,}|sk-[0-9A-Za-z_-]{10,}|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|SQLITE_|D1_ERROR|at\s+\S+\s+\(|process\.env|GEMINI_API_KEY|SESSION_SECRET|file:\/\/|\/app\/|node_modules)/i;
+    /(AIza[0-9A-Za-z_-]{10,}|sk-[0-9A-Za-z_-]{10,}|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|SQLITE_|D1_ERROR|at\s+\S+\s+\(|process\.env|[A-Z0-9_]*API_KEY|SESSION_SECRET|file:\/\/|\/app\/|node_modules)/i;
   if (sensitivePattern.test(msg)) {
     return fallback;
   }
