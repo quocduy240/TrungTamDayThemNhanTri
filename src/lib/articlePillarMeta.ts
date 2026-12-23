@@ -35,9 +35,9 @@ export const ARTICLE_PILLARS: ArticlePillarMeta[] = [
   {
     id: 4,
     code: 'D',
-    shortName: '4. Chuyển đổi số & AI',
-    fullName: 'Trụ cột 4 · Chuyển đổi số, Học bạ Online AI & Vận hành Minh bạch',
-    description: 'Công nghệ phục vụ thầy cô và phụ huynh theo sát tiến bộ mỗi ngày trong 10 giây.',
+    shortName: '4. Chuyển đổi số Minh bạch',
+    fullName: 'Trụ cột 4 · Chuyển đổi số Minh bạch & Cá nhân hóa',
+    description: 'Sổ điểm Thông tư 22, SRS vá lỗ hổng, Hồ sơ năng lực QR & VietQR — phụ huynh theo sát tiến bộ trong 10 giây.',
     accentHex: '#0F766E',
   },
   {

@@ -66,29 +66,29 @@ export const BrandedArticleImage: React.FC<BrandedArticleImageProps> = ({
   const pillarSpec = getBrandPillarSpec(pillar);
 
   const primarySafe = sanitizeSafeUrl(resolved.primaryUrl, true);
-  const masterSafe = sanitizeSafeUrl(pillarSpec.publicMasterUrl, true);
-  const staticFallbackSafe = sanitizeSafeUrl(
+  const uniqueSvgSafe = sanitizeSafeUrl(
     fallbackUrl || resolved.fallbackUrl || pillarSpec.localFallbackUrl,
     true,
   );
+  const masterSafe = sanitizeSafeUrl(pillarSpec.publicMasterUrl, true);
 
-  const [imgSrc, setImgSrc] = useState(primarySafe || staticFallbackSafe);
+  const [imgSrc, setImgSrc] = useState(primarySafe || uniqueSvgSafe);
   const [fallbackStep, setFallbackStep] = useState(0);
 
   useEffect(() => {
-    setImgSrc(primarySafe || staticFallbackSafe);
+    setImgSrc(primarySafe || uniqueSvgSafe);
     setFallbackStep(0);
-  }, [primarySafe, staticFallbackSafe]);
+  }, [primarySafe, uniqueSvgSafe]);
 
   const handleImgError = () => {
-    if (fallbackStep === 0 && masterSafe && imgSrc !== masterSafe) {
+    if (fallbackStep === 0 && uniqueSvgSafe && imgSrc !== uniqueSvgSafe) {
       setFallbackStep(1);
-      setImgSrc(masterSafe);
+      setImgSrc(uniqueSvgSafe);
       return;
     }
-    if (fallbackStep < 2 && staticFallbackSafe && imgSrc !== staticFallbackSafe) {
+    if (fallbackStep < 2 && masterSafe && imgSrc !== masterSafe) {
       setFallbackStep(2);
-      setImgSrc(staticFallbackSafe);
+      setImgSrc(masterSafe);
     }
   };
 

@@ -392,6 +392,40 @@ export async function handleExamStudioAndMediaRoutes(c: WorkerRouteContext): Pro
         }
       }
 
+      if (env.DB) {
+        const slotMatch = uploaded.key.match(
+          /^public\/brand-gallery\/articles\/([A-F])\/([A-F]-(?:0[1-9]|10))-([a-z0-9][a-z0-9-]{1,130})\.webp$/i,
+        );
+        if (slotMatch) {
+          const [, pillarCode, articleCode, articleSlug] = slotMatch;
+          const nowIso = new Date().toISOString();
+          await env.DB.prepare(
+            `INSERT INTO article_media_assets (article_code, article_slug, pillar_code, r2_key, public_url, width, height, size_bytes, has_real_photo, watermark_version, alt_text, caption, updated_at)
+             VALUES (?, ?, ?, ?, ?, 1200, 675, ?, 1, 'v2-navy-bar', ?, ?, ?)
+             ON CONFLICT(article_code) DO UPDATE SET
+               r2_key = excluded.r2_key,
+               public_url = excluded.public_url,
+               size_bytes = excluded.size_bytes,
+               has_real_photo = 1,
+               watermark_version = 'v2-navy-bar',
+               updated_at = excluded.updated_at`,
+          )
+            .bind(
+              articleCode.toUpperCase(),
+              articleSlug.toLowerCase(),
+              pillarCode.toUpperCase(),
+              uploaded.key,
+              uploaded.url,
+              uploaded.sizeBytes,
+              `Ảnh minh họa cẩm nang ${articleCode.toUpperCase()} — Trung Tâm Nhân Trí Long Xuyên`,
+              `Ảnh thực tế đóng dấu thương hiệu Nhân Trí (${articleCode.toUpperCase()})`,
+              nowIso,
+            )
+            .run()
+            .catch(() => undefined);
+        }
+      }
+
       appendAuditLog(db, {
         actorEmail: user!.email,
         actorRole: user!.role,

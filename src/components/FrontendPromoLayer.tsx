@@ -8,11 +8,13 @@ import { sanitizeSafeUrl } from '../lib/bannerUrlUtils';
 import { autoSelectContextualImageForArticle } from '../lib/activityImageGallery';
 import { resolveDynamicTokens } from '../lib/dynamicTokensEngine';
 import { fetchArticleBySlug, fetchArticleSummaries } from '../lib/api';
-import {
-  getCrossInsertConfigForArticle,
-  splitArticleHtmlForInlineImage,
-} from '../lib/brandGalleryConfig';
+import { splitArticleHtmlForInlineImage } from '../lib/brandGalleryConfig';
 import { BrandedArticleImage } from './BrandedArticleImage';
+import {
+  ArticleCroConversionFooter,
+  ArticleKeyTakeawaysBox,
+  ArticleMidCroEmbed,
+} from './ArticleMidCroEmbed';
 import {
   stripRawEmbedShortcodes,
   type ArticleEmbedStatsContext,
@@ -42,7 +44,7 @@ const ARTICLE_PILLARS: Array<{ id: 1 | 2 | 3 | 4 | 5 | 6; code: string; label: s
   { id: 1, code: 'A', label: 'Triết lý & Cai màn hình' },
   { id: 2, code: 'B', label: 'Nền tảng & Bán trú' },
   { id: 3, code: 'C', label: 'Bộ môn & Luyện thi' },
-  { id: 4, code: 'D', label: 'Chuyển đổi số & AI' },
+  { id: 4, code: 'D', label: 'Chuyển đổi số Minh bạch' },
   { id: 5, code: 'E', label: 'Văn hóa & Gia đình' },
   { id: 6, code: 'F', label: 'Học liệu & Công nghệ Độc bản' },
 ];
@@ -496,6 +498,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                       className="aspect-video"
                     />
                   </div>
+                  <ArticleKeyTakeawaysBox article={activeArticle} />
                   {loadingArticleDetail ? (
                     <div className="mt-6 space-y-3.5" aria-busy="true" aria-label="Đang tải nội dung bài viết">
                       <div className="h-4 w-3/4 rounded bg-slate-200 animate-pulse" />
@@ -522,7 +525,6 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                   ) : (() => {
                     const cleanHtml = sanitizeRichHtml(activeArticle.contentHtml || '');
                     const { beforeHtml, afterHtml } = splitArticleHtmlForInlineImage(cleanHtml);
-                    const crossSpec = getCrossInsertConfigForArticle(activeArticle);
                     const proseClass =
                       'text-[15px] leading-relaxed text-slate-800 [&_h1]:my-3 [&_h1]:text-2xl [&_h1]:font-extrabold [&_h2]:my-3 [&_h2]:text-xl [&_h2]:font-bold [&_h2]:text-[#0F2942] [&_h3]:my-2 [&_h3]:text-lg [&_h3]:font-bold [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-2.5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-6';
                     const resolvedStats: ArticleEmbedStatsContext = {
@@ -575,21 +577,16 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                             onClaimMiniExamRoadmap={handleEmbedMiniExamClaim}
                           />
                         </Suspense>
-                        <BrandedArticleImage
-                          imageUrl={crossSpec.imageUrl}
-                          fallbackUrl={crossSpec.fallbackUrl}
-                          title={`${activeArticle.title} — ${crossSpec.label}`}
-                          pillar={crossSpec.pillar}
-                          categoryLabel={crossSpec.label}
-                          variant="inline"
-                          caption={crossSpec.caption}
-                          microCtaLabel={crossSpec.ctaLabel}
-                          onMicroCtaClick={() => {
-                            const cid = activeArticle.linkedCourseId;
-                            const linkedMod = activeArticle.linkedModule;
+                        <ArticleMidCroEmbed
+                          article={activeArticle}
+                          courses={courses}
+                          dynamicTokens={dynamicTokens}
+                          siteConfig={siteConfig}
+                          onJumpToTarget={(cid, mod) => {
                             closeArticleModal();
-                            onJumpToTarget?.(cid, linkedMod);
+                            onJumpToTarget?.(cid || activeArticle.linkedCourseId, mod || activeArticle.linkedModule);
                           }}
+                          onClaimMiniExamRoadmap={handleEmbedMiniExamClaim}
                         />
                         {afterHtml && (
                           <Suspense
@@ -618,73 +615,18 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                     );
                   })()}
 
-                  {/* Contextual Conversion Footer inside Reader */}
-                  {(() => {
-                    const mod = activeArticle.linkedModule || '';
-                    const modLower = mod.toLowerCase();
-                    const isLibrary =
-                      modLower.includes('đề thi') ||
-                      modLower.includes('bài soạn') ||
-                      modLower.includes('kho đề') ||
-                      modLower.includes('r2') ||
-                      modLower.includes('library');
-                    const isTeacher =
-                      !isLibrary &&
-                      (modLower.includes('đội ngũ') ||
-                        modLower.includes('bộ lọc gv') ||
-                        modLower.includes('lớp ngữ văn') ||
-                        modLower.includes('lớp anh') ||
-                        modLower.includes('lớp toán'));
-                    const isPortal =
-                      !isLibrary &&
-                      (modLower.includes('cổng phụ huynh') ||
-                        modLower.includes('cổng học sinh') ||
-                        modLower.includes('học bạ'));
-                    const primaryCtaLabel = isLibrary
-                      ? 'Mở Kho Đề thi & Bài soạn'
-                      : isTeacher
-                        ? 'Xem Đội ngũ Giáo viên'
-                        : isPortal
-                          ? 'Mở Cổng Phụ huynh / Học bạ'
-                          : 'Dự toán 30s & Học thử miễn phí';
-                    return (
-                      <div className="mt-8 rounded-2xl border border-blue-200 bg-blue-50/75 p-4 sm:p-5 space-y-3">
-                        <div className="space-y-1">
-                          <p className="text-xs font-extrabold text-blue-900 uppercase tracking-wide">
-                            {mod
-                              ? `Liên kết trực tiếp · ${mod}`
-                              : 'Trải nghiệm thực tế tại Trung Tâm Nhân Trí'}
-                          </p>
-                          <p className="text-xs text-slate-700">
-                            CS1: 35 Lý Thường Kiệt · CS2: 80B Lê Lợi, P. Long Xuyên, An Giang · Hotline/Zalo Cô Mẫn: 0383.88.45.75
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const cid = activeArticle.linkedCourseId;
-                              const linkedMod = activeArticle.linkedModule;
-                              closeArticleModal();
-                              onJumpToTarget?.(cid, linkedMod);
-                            }}
-                            className="px-4 py-2.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5"
-                          >
-                            <span>{primaryCtaLabel}</span>
-                            <ArrowRight className="w-3.5 h-3.5" />
-                          </button>
-                          <a
-                            href="https://zalo.me/0383884575"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="px-4 py-2.5 rounded-xl border border-blue-300 bg-white hover:bg-blue-50 text-blue-950 text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5"
-                          >
-                            <span>Nhắn Zalo Cô Mẫn (0383.88.45.75)</span>
-                          </a>
-                        </div>
-                      </div>
-                    );
-                  })()}
+                  <ArticleCroConversionFooter
+                    article={activeArticle}
+                    allArticles={published}
+                    siteConfig={siteConfig}
+                    onJumpToTarget={(cid, mod) => {
+                      closeArticleModal();
+                      onJumpToTarget?.(cid, mod);
+                    }}
+                    onSelectNextArticle={(next) => {
+                      void handleOpenArticle(next, true);
+                    }}
+                  />
                 </div>
               </div>
             </div>

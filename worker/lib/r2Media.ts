@@ -500,12 +500,15 @@ export async function uploadBrandGalleryImageToR2(
   const keyMatch = String(input.r2Key || '').trim().match(BRAND_R2_KEY_REGEX);
   if (!keyMatch) {
     throw new Error(
-      'Khóa R2 không hợp lệ. Chỉ chấp nhận public/brand-gallery/{A..F}/{ten-tep}.webp|png|jpg.',
+      'Khóa R2 không hợp lệ. Chỉ chấp nhận public/brand-gallery/[articles/]{A..F}/{ten-tep}.webp|png|jpg.',
     );
   }
-  const setLetter = keyMatch[1] as BrandPillarSet;
-  const fileName = keyMatch[2];
-  const r2Key = `public/brand-gallery/${setLetter}/${fileName}`;
+  const isArticleSlot = keyMatch[1] === 'articles';
+  const setLetter = keyMatch[2] as BrandPillarSet;
+  const fileName = keyMatch[3];
+  const r2Key = isArticleSlot
+    ? `public/brand-gallery/articles/${setLetter}/${fileName}`
+    : `public/brand-gallery/${setLetter}/${fileName}`;
 
   const decoded = decodeBase64ToBytes(input.dataUrlOrBase64, input.mimeType);
   if (decoded.ext === 'pdf') {
@@ -517,21 +520,25 @@ export async function uploadBrandGalleryImageToR2(
     throw new Error('Cloudflare R2 (R2_MEDIA / MEDIA_BUCKET) chưa được cấu hình trên Worker.');
   }
 
-  const isMaster = fileName === BRAND_PILLAR_GALLERY[setLetter].masterFileName;
+  const isMaster = !isArticleSlot && fileName === BRAND_PILLAR_GALLERY[setLetter].masterFileName;
   await bucket.put(r2Key, decoded.bytes, {
     httpMetadata: {
       contentType: decoded.mimeType,
-      cacheControl: isMaster ? 'public, max-age=31536000, immutable' : 'public, max-age=86400',
+      cacheControl:
+        isArticleSlot || isMaster ? 'public, max-age=31536000, immutable' : 'public, max-age=86400',
     },
     customMetadata: {
       uploadedBy: String(input.uploadedBy || 'admin').slice(0, 100),
       pillarSet: setLetter,
       brandWatermarked: 'true',
+      watermarkVersion: 'v2-navy-bar',
     },
   });
 
   return {
-    url: `/api/media/brand-gallery/${setLetter}/${fileName}`,
+    url: isArticleSlot
+      ? `/api/v1/media/articles/${fileName}`
+      : `/api/media/brand-gallery/${setLetter}/${fileName}`,
     key: r2Key,
     mimeType: decoded.mimeType,
     sizeBytes: decoded.bytes.length,
@@ -667,13 +674,16 @@ export async function listBrandGalleryR2Keys(env: WorkerEnv): Promise<
   for (const obj of listed.objects || []) {
     const match = obj.key.match(BRAND_R2_KEY_REGEX);
     if (!match) continue;
-    const set = match[1] as BrandPillarSet;
-    const fileName = match[2];
+    const isArticleSlot = match[1] === 'articles';
+    const set = match[2] as BrandPillarSet;
+    const fileName = match[3];
     items.push({
       key: obj.key,
       set,
       fileName,
-      url: `/api/media/brand-gallery/${set}/${fileName}`,
+      url: isArticleSlot
+        ? `/api/v1/media/articles/${fileName}`
+        : `/api/media/brand-gallery/${set}/${fileName}`,
       sizeBytes: Number(obj.size || 0),
       uploadedAt: obj.uploaded ? new Date(obj.uploaded).toISOString() : new Date().toISOString(),
     });

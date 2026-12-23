@@ -665,6 +665,22 @@ export function buildDynamicTokensPayload(
   const boardingFormatted = formatVndCompact(rules.boardingFee);
   const shuttleFormatted = formatVndCompact(rules.shuttleFee);
 
+  const hotline = (db.siteConfigOverrides?.hotlineZalo || '0383.88.45.75').trim();
+  const campus1 = (
+    db.siteConfigOverrides?.campus1 || '35 Lý Thường Kiệt, P. Long Xuyên, An Giang'
+  ).trim();
+  const campus2 = (
+    db.siteConfigOverrides?.campus2 || '80B Lê Lợi, P. Long Xuyên, An Giang'
+  ).trim();
+  const advisorName = (
+    (db.siteConfigOverrides as { advisorName?: string } | undefined)?.advisorName || 'Cô Mẫn'
+  ).trim();
+  const activeTerm = `Năm học ${new Date().getFullYear()}–${new Date().getFullYear() + 1}`;
+  const stemPrice =
+    coursesMap.software_coding?.price ||
+    coursesMap.arduino_robotics?.price ||
+    formatVndCompact(750000);
+
   flatTokens['addons.boarding.price'] = boardingFormatted;
   flatTokens['addons.shuttle.price'] = shuttleFormatted;
   flatTokens['discounts.annual_pct'] = String(rules.annualDiscountPct);
@@ -676,6 +692,21 @@ export function buildDynamicTokensPayload(
   flatTokens['stats.exam_sets_count'] = String(examSetsCount);
   flatTokens['stats.lesson_preps_count'] = String(lessonPrepsCount);
   flatTokens['stats.group_size_max'] = String(groupSizeMax);
+
+  // Phase 5 standardized short tokens (Single Source of Truth across 60 articles + SSR + /llms.txt)
+  flatTokens['fee_primary'] = coursesMap.primary_skills?.price || formatVndCompact(1100000);
+  flatTokens['fee_thcs'] = coursesMap.thcs_full?.price || formatVndCompact(1850000);
+  flatTokens['fee_thpt'] = coursesMap.thpt_subject?.price || formatVndCompact(650000);
+  flatTokens['fee_stem'] = stemPrice;
+  flatTokens['fee_boarding'] = boardingFormatted;
+  flatTokens['golden_class_size'] = `6–${groupSizeMax} học sinh`;
+  flatTokens['campus_cs1'] = campus1;
+  flatTokens['campus_cs2'] = campus2;
+  flatTokens['zalo_phone'] = hotline;
+  flatTokens['advisor_name'] = advisorName;
+  flatTokens['exam_count_public'] = String(examSetsCount);
+  flatTokens['article_count'] = '60';
+  flatTokens['active_term'] = activeTerm;
 
   return {
     version: db.stateVersion || 1,
@@ -735,14 +766,27 @@ export interface DynamicTokenCatalogItem {
 }
 
 export const DYNAMIC_TOKEN_CATALOG: DynamicTokenCatalogItem[] = [
-  { token: '{{courses.primary_skills.price}}', label: 'Giá gói Tiểu học (TT29)', group: 'Học phí Văn hóa' },
-  { token: '{{courses.thcs_full.price}}', label: 'Giá gói THCS Trọn gói', group: 'Học phí Văn hóa' },
-  { token: '{{courses.thpt_subject.price}}', label: 'Giá gói THPT theo môn', group: 'Học phí Văn hóa' },
+  { token: '{{fee_primary}}', label: 'Học phí Tiểu học (TT29)', group: 'Học phí Văn hóa' },
+  { token: '{{fee_thcs}}', label: 'Học phí THCS Trọn gói', group: 'Học phí Văn hóa' },
+  { token: '{{fee_thpt}}', label: 'Học phí THPT từng môn', group: 'Học phí Văn hóa' },
+  { token: '{{fee_stem}}', label: 'Học phí Khóa STEM Độc bản', group: 'Khóa STEM Độc bản' },
+  { token: '{{fee_boarding}}', label: 'Phụ thu Bán trú cơm nước', group: 'Phụ thu & Ưu đãi' },
+  { token: '{{golden_class_size}}', label: 'Sĩ số vàng (6–7 học sinh)', group: 'Số liệu sống' },
+  { token: '{{campus_cs1}}', label: 'Địa chỉ Cơ sở 1 (35 Lý Thường Kiệt)', group: 'Số liệu sống' },
+  { token: '{{campus_cs2}}', label: 'Địa chỉ Cơ sở 2 (80B Lê Lợi)', group: 'Số liệu sống' },
+  { token: '{{zalo_phone}}', label: 'Hotline / Zalo Cô Mẫn', group: 'Số liệu sống' },
+  { token: '{{advisor_name}}', label: 'Tên Cố vấn Tuyển sinh (Cô Mẫn)', group: 'Số liệu sống' },
+  { token: '{{exam_count_public}}', label: 'Số lượng Đề thi công khai', group: 'Số liệu sống' },
+  { token: '{{article_count}}', label: 'Tổng số bài Thư viện Kiến thức (60)', group: 'Số liệu sống' },
+  { token: '{{active_term}}', label: 'Năm học hiện hành', group: 'Số liệu sống' },
+  { token: '{{courses.primary_skills.price}}', label: 'Giá gói Tiểu học (đầy đủ)', group: 'Học phí Văn hóa' },
+  { token: '{{courses.thcs_full.price}}', label: 'Giá gói THCS Trọn gói (đầy đủ)', group: 'Học phí Văn hóa' },
+  { token: '{{courses.thpt_subject.price}}', label: 'Giá gói THPT theo môn (đầy đủ)', group: 'Học phí Văn hóa' },
   { token: '{{courses.software_coding.price}}', label: 'Giá khóa Lập trình Phần mềm', group: 'Khóa STEM Độc bản' },
   { token: '{{courses.arduino_robotics.price}}', label: 'Giá khóa Arduino & Robotics', group: 'Khóa STEM Độc bản' },
   { token: '{{courses.video_creator.price}}', label: 'Giá khóa Sáng tạo Video', group: 'Khóa STEM Độc bản' },
   { token: '{{courses.advanced_it.price}}', label: 'Giá khóa Tin học Nâng cao', group: 'Khóa STEM Độc bản' },
-  { token: '{{addons.boarding.price}}', label: 'Phụ thu Bán trú cơm nước', group: 'Phụ thu & Ưu đãi' },
+  { token: '{{addons.boarding.price}}', label: 'Phụ thu Bán trú (legacy)', group: 'Phụ thu & Ưu đãi' },
   { token: '{{addons.shuttle.price}}', label: 'Phụ thu Đưa rước', group: 'Phụ thu & Ưu đãi' },
   { token: '{{discounts.annual_pct}}', label: '% Ưu đãi đóng 12 tháng', group: 'Phụ thu & Ưu đãi' },
   { token: '{{discounts.sibling_2_pct}}', label: '% Ưu đãi 2 con', group: 'Phụ thu & Ưu đãi' },

@@ -58,15 +58,15 @@ export const BRAND_PILLAR_GALLERY: Record<BrandPillarSet, BrandPillarGallerySpec
   D: {
     pillar: 4,
     set: 'D',
-    shortName: '4. Chuyển đổi số & AI',
-    articleRange: 'Bài 31–40',
-    masterFileName: 'pillar-d-hoc-ba-online-ai.webp',
-    masterR2Key: 'public/brand-gallery/D/pillar-d-hoc-ba-online-ai.webp',
-    publicMasterUrl: '/api/media/brand-gallery/D/pillar-d-hoc-ba-online-ai.webp',
-    localFallbackUrl: '/assets/stem/advanced_it_library.jpg',
+    shortName: '4. Chuyển đổi số Minh bạch',
+    articleRange: 'D-01 – D-10',
+    masterFileName: 'pillar-d-chuyen-doi-so-minh-bach.webp',
+    masterR2Key: 'public/brand-gallery/D/pillar-d-chuyen-doi-so-minh-bach.webp',
+    publicMasterUrl: '/api/media/brand-gallery/D/pillar-d-chuyen-doi-so-minh-bach.webp',
+    localFallbackUrl: '/api/v1/media/articles/D-01-ai-trong-giao-duc-tro-ly-cua-thay-co-khong-phai-cong-cu-lam-bai-ho.svg',
     defaultCaption:
-      'Học bạ Online & phân tích lỗ hổng kiến thức minh bạch — công nghệ làm "trợ lý của thầy cô", giúp phụ huynh nắm tiến độ con trong 10 giây.',
-    croRole: 'Chứng minh công nghệ là "trợ lý của thầy cô", minh bạch từng lỗ hổng kiến thức',
+      'Sổ điểm Thông tư 22, SRS vá lỗ hổng, Hồ sơ năng lực QR & VietQR — phụ huynh nắm bắt tiến bộ của con trong 10 giây.',
+    croRole: 'Chứng minh chuyển đổi số minh bạch Zero-LLM, theo sát từng lỗ hổng kiến thức',
   },
   E: {
     pillar: 5,
@@ -106,10 +106,10 @@ export const BRAND_PILLAR_LIST: BrandPillarGallerySpec[] = [
 ];
 
 export const BRAND_R2_KEY_REGEX =
-  /^public\/brand-gallery\/([A-F])\/([a-zA-Z0-9_-]{2,96}\.(?:webp|png|jpg|jpeg))$/;
+  /^public\/brand-gallery\/(?:(articles)\/)?([A-F])\/([a-zA-Z0-9_-]{2,150}\.(?:webp|png|jpg|jpeg))$/;
 
 export const BRAND_PUBLIC_PATH_REGEX =
-  /^brand-gallery\/([A-F])\/([a-zA-Z0-9_-]{2,96}\.(?:webp|png|jpg|jpeg))$/;
+  /^brand-gallery\/([A-F])\/([a-zA-Z0-9_-]{2,150}\.(?:webp|png|jpg|jpeg))$/;
 
 export function pillarIdToSet(pillar?: number): BrandPillarSet {
   switch (pillar) {
@@ -138,24 +138,28 @@ export function getBrandPillarSpec(pillarOrSet?: number | BrandPillarSet): Brand
 }
 
 /**
- * Converts a canonical R2 key (`public/brand-gallery/A/A-01.webp`) into its public Worker/Express URL
- * (`/api/media/brand-gallery/A/A-01.webp`).
+ * Converts a canonical R2 key (`public/brand-gallery/articles/A/A-01-slug.webp` or legacy
+ * `public/brand-gallery/A/A-01.webp`) into its public Worker URL.
  */
 export function r2KeyToPublicBrandUrl(r2Key?: string | null, pillar?: number): string {
   const trimmed = String(r2Key || '').trim();
   const match = trimmed.match(BRAND_R2_KEY_REGEX);
   if (match) {
-    return `/api/media/brand-gallery/${match[1]}/${match[2]}`;
+    const isArticleSlot = match[1] === 'articles';
+    const setLetter = match[2];
+    const fileName = match[3];
+    if (isArticleSlot) {
+      return `/api/v1/media/articles/${fileName}`;
+    }
+    return `/api/media/brand-gallery/${setLetter}/${fileName}`;
   }
   return getBrandPillarSpec(pillar).publicMasterUrl;
 }
 
 /**
- * Resolves the best cover URL for an article:
- * - If coverImageUrl is explicitly a custom uploaded URL (`/api/media/...`, `/api/v1/media/...`, `https://...`, `data:image/...`), use it.
- * - Else if coverR2Key is a canonical `public/brand-gallery/{A..F}/{FILE}`, serve via `/api/media/brand-gallery/...`
- *   (which transparently returns exact R2 file -> R2 pillar master -> bundled fallback).
- * - Otherwise fallback to coverImageUrl or pillar master URL.
+ * Resolves the best cover URL for an article using the 2-layer Zero-Duplication strategy:
+ * - Layer 1: Exact 1-1 article R2 WebP URL (`/api/v1/media/articles/{code}-{slug}.webp`)
+ * - Layer 2: Unique editorial magazine SVG fallback (`/api/v1/media/articles/{code}-{slug}.svg`)
  */
 export function resolveArticleCoverDisplayUrl(article: {
   coverImageUrl?: string;
@@ -165,6 +169,15 @@ export function resolveArticleCoverDisplayUrl(article: {
   const pillarSpec = getBrandPillarSpec(article.pillar);
   const rawCover = String(article.coverImageUrl || '').trim();
   const r2Key = String(article.coverR2Key || '').trim();
+
+  if (rawCover.startsWith('/api/v1/media/articles/')) {
+    const svgFallback = rawCover.replace(/\.webp(?:\?.*)?$/i, '.svg');
+    return {
+      primaryUrl: rawCover,
+      fallbackUrl: svgFallback.endsWith('.svg') ? svgFallback : pillarSpec.localFallbackUrl,
+      pillarSpec,
+    };
+  }
 
   if (
     rawCover.startsWith('/api/media/') ||
@@ -182,9 +195,15 @@ export function resolveArticleCoverDisplayUrl(article: {
   }
 
   if (r2Key && BRAND_R2_KEY_REGEX.test(r2Key)) {
+    const primary = r2KeyToPublicBrandUrl(r2Key, article.pillar);
+    const svgFallback = primary.startsWith('/api/v1/media/articles/')
+      ? primary.replace(/\.webp$/i, '.svg')
+      : rawCover.startsWith('/assets/')
+        ? rawCover
+        : pillarSpec.localFallbackUrl;
     return {
-      primaryUrl: r2KeyToPublicBrandUrl(r2Key, article.pillar),
-      fallbackUrl: rawCover.startsWith('/assets/') ? rawCover : pillarSpec.localFallbackUrl,
+      primaryUrl: primary,
+      fallbackUrl: svgFallback,
       pillarSpec,
     };
   }

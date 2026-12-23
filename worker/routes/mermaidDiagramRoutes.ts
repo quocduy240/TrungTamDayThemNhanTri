@@ -65,6 +65,60 @@ const CURATED_DIAGRAM_SPECS: Record<string, FallbackDiagramSpec> = {
       '3. Trình bày từng bước rõ căn cứ định lý',
     ],
   },
+  'cai-man-hinh-hoc-sau': {
+    title: 'Quy trình 3 Lớp Cai Màn Hình & Học Sâu',
+    subtitle: 'Trụ cột A · Không gian không smartphone · Nhóm 6–7 HS',
+    steps: [
+      '1. Gửi điện thoại tại bàn quản nhiệm đầu giờ',
+      '2. Học sâu nhóm nhỏ ≤ 7 HS có GV kèm sát',
+      '3. Tổ Trả bài gỡ vướng tại chỗ -> Hứng thú học',
+    ],
+  },
+  'lo-trinh-tieu-hoc-chuyen-cap': {
+    title: 'Lộ trình Tiểu học TT29 & Bước đệm Lớp 5 → 6',
+    subtitle: 'Trụ cột B · Rèn chữ, bán trú & nếp tự học Long Xuyên',
+    steps: [
+      '1. Lớp 1–4: Rèn chữ, kỹ năng sống & bán trú',
+      '2. Lớp 5: Rèn đọc hiểu, tóm tắt ý & quản lý giờ',
+      '3. Hè Lớp 5→6: Soạn bài 15p & Làm quen KHTN',
+    ],
+  },
+  'so-do-luyen-thi-lop-10': {
+    title: 'Lộ trình 3 Giai đoạn Thi Lớp 10 & Chuyên TNH',
+    subtitle: 'Trụ cột C · Toán – Văn – Anh – KHTN chuẩn GDPT 2018',
+    steps: [
+      '1. Rà soát nền & Vá sạch lỗ hổng chuyên đề',
+      '2. Luyện dạng vận dụng thực tế & đề Sở AG',
+      '3. Thi thử bấm giờ & Gỡ lỗi lặp bằng SRS',
+    ],
+  },
+  'vong-lap-tt22-srs': {
+    title: 'Chuyển đổi số Minh bạch · Sổ điểm TT22 & SRS',
+    subtitle: 'Trụ cột D · 100% Zero-LLM · Phụ huynh xem trong 10 giây',
+    steps: [
+      '1. Quét bảng điểm TT22 & Phát hiện môn < 6.5',
+      '2. Tạo gói 5 câu SRS bù hổng đầu buổi học',
+      '3. Gửi thẻ tiến bộ Zalo & Hồ sơ năng lực QR',
+    ],
+  },
+  'so-do-van-hoa-dong-hanh': {
+    title: 'Văn hóa Đồng hành 3 Chiều Nhân Trí',
+    subtitle: 'Trụ cột E · Thầy cô tận tâm – Gia đình tin tưởng – Trò tiến bộ',
+    steps: [
+      '1. Ghi nhận nỗ lực nhỏ mỗi tuần (Growth Mindset)',
+      '2. Tuyên dương bước tiến từ 5 lên 7 điểm',
+      '3. Họp kết nối phụ huynh & Ưu đãi nhiều con',
+    ],
+  },
+  'lo-trinh-kep-stem-doc-ban': {
+    title: 'Lộ trình Kép Độc bản: Văn hóa + 4 Khóa STEM',
+    subtitle: 'Trụ cột F · Lập trình · Arduino/Robotics · Video · Tin học',
+    steps: [
+      '1. Vững điểm Văn hóa trường chính (TT29 & GDPT)',
+      '2. Thực hành làm sản phẩm thật tại Lab STEM',
+      '3. Lưu Hồ sơ Năng lực Số (Digital Portfolio QR)',
+    ],
+  },
 };
 
 function escapeXml(raw: string): string {

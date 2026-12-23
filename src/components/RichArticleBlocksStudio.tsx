@@ -8,6 +8,7 @@ import {
   Blocks,
   Braces,
   Check,
+  CheckCircle2,
   CloudUpload,
   Copy,
   Edit3,
@@ -74,6 +75,7 @@ import type {
 } from '../types';
 import { ArticleDynamicEmbedRenderer } from './ArticleDynamicEmbedRenderer';
 import { ArticleEmbedToolbar } from './ArticleEmbedToolbar';
+import { ArticleQualityAuditorPanel } from './ArticleQualityAuditorPanel';
 import { BrandGalleryR2Uploader } from './BrandGalleryR2Uploader';
 import { BrandedArticleImage } from './BrandedArticleImage';
 import { GoogleDrivePickerModal } from './GoogleDrivePickerModal';
@@ -167,7 +169,8 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
     [reusableBlocks],
   );
 
-  const [subView, setSubView] = useState<'EDITOR' | 'LIST' | 'BLOCKS' | 'BRAND_R2'>('EDITOR');
+  const [subView, setSubView] = useState<'EDITOR' | 'LIST' | 'BLOCKS' | 'BRAND_R2' | 'AUDIT_60'>('EDITOR');
+  const [focusR2ArticleCode, setFocusR2ArticleCode] = useState<string | null>(null);
   const [editingArticleId, setEditingArticleId] = useState<string | null>(null);
   const [uploadingCoverR2, setUploadingCoverR2] = useState(false);
   const [title, setTitle] = useState('');
@@ -658,7 +661,8 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
               ['EDITOR', 'Soạn bài viết', FileText],
               ['LIST', `Kho bài viết (${articles.length})`, List],
               ['BLOCKS', `Quản lý Block tĩnh (${normalizedBlocks.length})`, Blocks],
-              ['BRAND_R2', 'Kho Ảnh R2 (6 Bộ A–F)', CloudUpload],
+              ['BRAND_R2', 'Kho Ảnh R2 (60 Slot A–F)', CloudUpload],
+              ['AUDIT_60', 'Kiểm định 60 Bài & CRO', CheckCircle2],
             ] as const
           ).map(([key, label, Icon]) => (
             <button
@@ -2230,12 +2234,25 @@ export const RichArticleBlocksStudio: React.FC<RichArticleBlocksStudioProps> = (
         </div>
       )}
 
-      {/* SUBVIEW 4: CLOUDFLARE R2 BRAND GALLERY (6 PILLAR MASTER SETS A-F + WATERMARK PROCESSOR) */}
+      {/* SUBVIEW 4: CLOUDFLARE R2 BRAND GALLERY (60-SLOT STUDIO A-01..F-10 + WATERMARK PROCESSOR) */}
       {subView === 'BRAND_R2' && (
         <BrandGalleryR2Uploader
           articles={articles}
+          focusArticleCode={focusR2ArticleCode}
           onUploaded={onRefresh}
           onNotice={showToast}
+        />
+      )}
+
+      {/* SUBVIEW 5: PHASE 5 DETERMINISTIC ARTICLE QUALITY AUDITOR (0-100 SCORE & 0/60 -> 60/60 PROGRESS) */}
+      {subView === 'AUDIT_60' && (
+        <ArticleQualityAuditorPanel
+          articles={articles}
+          onEditArticle={(art) => handleEditArticle(art)}
+          onUploadArticleCover={(code) => {
+            setFocusR2ArticleCode(code);
+            setSubView('BRAND_R2');
+          }}
         />
       )}
 

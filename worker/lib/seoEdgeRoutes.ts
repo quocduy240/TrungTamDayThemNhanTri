@@ -12,6 +12,7 @@ import {
   resolveDynamicTokens,
 } from '../../src/lib/dynamicTokensEngine.ts';
 import { mergeWithMaster60Articles } from '../../src/lib/masterArticlesCatalog.ts';
+import { getArticleMediaSlot } from '../../src/lib/articleMediaRegistry.ts';
 import {
   buildExamGeoGraph,
   buildExamGeoLandingHtml,
@@ -173,6 +174,11 @@ async function findPublishedArticleBySlug(
           pillar?: number;
         }>();
       if (row) {
+        const mediaSlot = getArticleMediaSlot({ articleId: row.id, slug: row.slug });
+        const bestCover =
+          row.cover_r2_key && row.cover_r2_key.startsWith('/api/v1/media/articles/')
+            ? row.cover_r2_key
+            : mediaSlot?.publicUrl || row.cover_r2_key;
         return {
           id: row.id,
           slug: row.slug,
@@ -185,7 +191,7 @@ async function findPublishedArticleBySlug(
             ),
           ),
           rawBody: resolveText(row.content_md || '', false),
-          coverImageUrl: toAbsoluteMediaUrl(row.cover_r2_key),
+          coverImageUrl: toAbsoluteMediaUrl(bestCover),
           publishedAt: toIsoDate(row.published_at),
           pillar: Number(row.pillar || 1),
         };
@@ -200,13 +206,14 @@ async function findPublishedArticleBySlug(
     (a) => a.status === 'PUBLISHED' && String(a.slug || '').toLowerCase() === cleanSlug,
   );
   if (!found) return null;
+  const mediaSlot = getArticleMediaSlot({ articleId: found.id, slug: found.slug, orderNum: found.orderNum });
   return {
     id: found.id,
     slug: found.slug,
     title: stripTemplateTokens(resolveText(found.title, false)),
     summary: stripTemplateTokens(resolveText(found.excerpt || found.title, false)),
     rawBody: resolveText(found.contentHtml || found.contentMd || '', true),
-    coverImageUrl: toAbsoluteMediaUrl(found.coverImageUrl),
+    coverImageUrl: toAbsoluteMediaUrl(mediaSlot?.publicUrl || found.coverImageUrl),
     publishedAt: toIsoDate(found.updatedAt || found.publishedAt),
     pillar: Number(found.pillar || 1),
   };
