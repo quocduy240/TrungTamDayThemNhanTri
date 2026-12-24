@@ -75,6 +75,18 @@ function stripTemplateTokens(text: string): string {
     .trim();
 }
 
+function renderDiagramShortcodesToSsrHtml(html: string): string {
+  return html.replace(/\{\{\s*diagram:([a-z0-9-]{2,80})\s*\}\}/gi, (_m, rawSlug: string) => {
+    const cleanSlug = rawSlug.toLowerCase().replace(/[^a-z0-9-]/g, '');
+    if (!cleanSlug) return '';
+    return `<figure data-diagram="${escapeHtmlAttr(cleanSlug)}" style="margin:20px 0;padding:12px;border:1px solid #cbd5e1;border-radius:12px;background:#f8fafc"><img src="/api/v1/diagrams/${escapeHtmlAttr(
+      cleanSlug,
+    )}.svg" alt="Sơ đồ minh họa ${escapeHtmlAttr(
+      cleanSlug,
+    )} — Trung Tâm Nhân Trí Long Xuyên" loading="lazy" style="max-width:100%;height:auto;display:block;margin:0 auto" /><figcaption style="margin-top:8px;font-size:12px;color:#475569;text-align:center">Sơ đồ minh họa chuẩn Trung Tâm Nhân Trí Long Xuyên</figcaption></figure>`;
+  });
+}
+
 function buildArticleSsrHtml(
   article: SeoArticleRecord,
   embedCtx: ArticleEmbedRenderContext,
@@ -87,22 +99,33 @@ function buildArticleSsrHtml(
       }
       const trimmed = seg.content.trim();
       if (!trimmed) return '';
-      if (/<[a-z][\s\S]*>/i.test(trimmed)) {
-        return sanitizeRichHtml(trimmed);
-      }
-      return trimmed
-        .split(/\n{2,}/)
-        .map((p) => p.trim())
-        .filter(Boolean)
-        .map((p) => `<p>${escapeHtml(p)}</p>`)
-        .join('\n');
+      const expanded = /<[a-z][\s\S]*>/i.test(trimmed)
+        ? sanitizeRichHtml(trimmed)
+        : trimmed
+            .split(/\n{2,}/)
+            .map((p) => p.trim())
+            .filter(Boolean)
+            .map((p) => `<p>${escapeHtml(p)}</p>`)
+            .join('\n');
+      return renderDiagramShortcodesToSsrHtml(expanded);
     })
     .filter(Boolean)
     .join('\n');
 
+  const pillarLetter = ['A', 'B', 'C', 'D', 'E', 'F'][Math.max(0, Math.min(5, (article.pillar || 1) - 1))] || 'A';
+  const hotline = embedCtx.siteConfig?.hotlineZalo || '0383.88.45.75';
+  const hotlineDigits = hotline.replace(/[^0-9]/g, '') || '0383884575';
+  const zaloHref = `https://zalo.me/${encodeURIComponent(hotlineDigits)}?utm_source=knowledge_library&utm_campaign=pillar_${pillarLetter}&utm_content=${encodeURIComponent(article.slug)}`;
+
   return `<main data-edge-seo="article" style="max-width:768px;margin:0 auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;color:#0f172a"><article><header><h1>${escapeHtml(
     article.title,
-  )}</h1><p>${escapeHtml(article.summary)}</p></header>${bodyHtml}</article></main>`;
+  )}</h1><p>${escapeHtml(article.summary)}</p><figure style="margin:16px 0"><img src="${escapeHtmlAttr(
+    article.coverImageUrl,
+  )}" alt="${escapeHtmlAttr(article.title)}" width="1200" height="675" style="width:100%;height:auto;border-radius:12px" /></figure></header>${bodyHtml}<footer style="margin-top:28px;padding:16px;border-radius:12px;background:#eff6ff;border:1px solid #bfdbfe"><p><strong>Tư vấn trực tiếp theo nội dung bài viết · Trung Tâm Nhân Trí Long Xuyên</strong></p><p><a href="${escapeHtmlAttr(
+    zaloHref,
+  )}" rel="noopener noreferrer">Nhắn Zalo Cô Mẫn (${escapeHtml(
+    hotline,
+  )}) tư vấn xếp lịch học phù hợp cho con</a></p></footer></article></main>`;
 }
 
 async function listPublishedSlugs(

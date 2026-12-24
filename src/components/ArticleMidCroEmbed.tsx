@@ -17,6 +17,7 @@ import type {
   SchoolInfo,
   SiteConfig,
 } from '../types';
+import { apiRequest } from '../lib/api';
 import { getArticleMediaSlot } from '../lib/articleMediaRegistry';
 import { pillarIdToSet } from '../lib/brandGalleryConfig';
 import type { MiniExamRoadmapClaimPayload } from './MiniExamEmbedWidget';
@@ -361,7 +362,49 @@ export const ArticleCroConversionFooter: React.FC<{
   const zaloHref = `https://zalo.me/${encodeURIComponent(hotlineDigits)}?${utmQuery}`;
 
   const [copiedMsg, setCopiedMsg] = useState(false);
+  const [leadName, setLeadName] = useState('');
+  const [leadPhone, setLeadPhone] = useState('');
+  const [leadGrade, setLeadGrade] = useState('8');
+  const [leadSubmitting, setLeadSubmitting] = useState(false);
+  const [leadTrackingCode, setLeadTrackingCode] = useState<string | null>(null);
+  const [leadError, setLeadError] = useState<string | null>(null);
+
   const prefilledZaloText = `Chào Cô Mẫn, phụ huynh vừa đọc bài "${cleanTitle}" trên daythemnhantri.com (${article.brandCoverCode || pillarCode}) và muốn nhờ tư vấn xếp lịch học phù hợp cho con tại Long Xuyên.`;
+
+  const handleSubmitArticleLead = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanPhone = leadPhone.replace(/[^0-9]/g, '');
+    if (leadName.trim().length < 2 || cleanPhone.length < 9) {
+      setLeadError('Vui lòng nhập họ tên phụ huynh và số điện thoại/Zalo hợp lệ.');
+      return;
+    }
+    setLeadSubmitting(true);
+    setLeadError(null);
+    try {
+      const res = await apiRequest<{ trackingCode?: string; lead?: { trackingCode?: string } }>(
+        '/api/v1/unified-leads',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            source: 'KNOWLEDGE_LIBRARY',
+            applicantRole: 'PARENT',
+            parentName: leadName.trim(),
+            phone: cleanPhone,
+            grade: Number(leadGrade) || 8,
+            courseId: article.linkedCourseId || undefined,
+            utmSource: 'knowledge_library',
+            utmCampaign: `pillar_${pillarCode}`,
+            note: `[utm_content=${article.slug}] Đọc bài ${article.brandCoverCode || pillarCode}: ${cleanTitle}`,
+          }),
+        },
+      );
+      setLeadTrackingCode(res.trackingCode || res.lead?.trackingCode || `NT-${pillarCode}`);
+    } catch (err) {
+      setLeadError(err instanceof Error ? err.message : 'Chưa gửi được yêu cầu — vui lòng nhắn Zalo Cô Mẫn.');
+    } finally {
+      setLeadSubmitting(false);
+    }
+  };
 
   const nextThreeInPillar = useMemo(() => {
     const samePillar = allArticles
@@ -376,7 +419,7 @@ export const ArticleCroConversionFooter: React.FC<{
 
   return (
     <div className="mt-8 space-y-6">
-      <div className="rounded-2xl border border-blue-200 bg-gradient-to-br from-blue-50/90 via-white to-sky-50/80 p-4 sm:p-5 space-y-3">
+      <div className="rounded-2xl border border-blue-200 bg-gradient-to-br from-blue-50/90 via-white to-sky-50/80 p-4 sm:p-5 space-y-3.5">
         <div className="space-y-1">
           <p className="text-xs font-extrabold text-[#0F2942] uppercase tracking-wide">
             Tư vấn trực tiếp theo đúng nội dung bài viết · Trụ cột {pillarCode}
@@ -386,6 +429,57 @@ export const ArticleCroConversionFooter: React.FC<{
             <strong className="font-mono text-[#0F2942]">{hotline}</strong>
           </p>
         </div>
+
+        {/* Compact 3-field quick lead capture with knowledge_library UTM attribution */}
+        {leadTrackingCode ? (
+          <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs text-emerald-950 space-y-1">
+            <p className="font-extrabold">
+              Đã ghi nhận đăng ký tư vấn · Mã theo dõi:{' '}
+              <span className="font-mono text-[#0F2942]">{leadTrackingCode}</span>
+            </p>
+            <p>Cô Mẫn sẽ đối chiếu lịch trống theo trường của con và phản hồi qua Zalo trong ít phút.</p>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmitArticleLead} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+            <input
+              type="text"
+              value={leadName}
+              onChange={(e) => setLeadName(e.target.value)}
+              placeholder="Họ tên Phụ huynh *"
+              aria-label="Họ tên Phụ huynh"
+              className="sm:col-span-4 min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900"
+            />
+            <input
+              type="tel"
+              value={leadPhone}
+              onChange={(e) => setLeadPhone(e.target.value)}
+              placeholder="SĐT / Zalo nhận tư vấn *"
+              aria-label="Số điện thoại Zalo"
+              className="sm:col-span-3 min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900"
+            />
+            <select
+              value={leadGrade}
+              onChange={(e) => setLeadGrade(e.target.value)}
+              aria-label="Khối lớp của con"
+              className="sm:col-span-2 min-h-[42px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-900"
+            >
+              {Array.from({ length: 12 }, (_, idx) => idx + 1).map((g) => (
+                <option key={g} value={String(g)}>
+                  Lớp {g}
+                </option>
+              ))}
+            </select>
+            <button
+              type="submit"
+              disabled={leadSubmitting}
+              className="sm:col-span-3 min-h-[42px] rounded-xl bg-amber-400 hover:bg-amber-300 px-3 text-xs font-extrabold text-slate-950 cursor-pointer disabled:opacity-60"
+            >
+              {leadSubmitting ? 'Đang gửi...' : 'Nhận lịch học thử'}
+            </button>
+          </form>
+        )}
+
+        {leadError && <p className="text-[11px] font-bold text-rose-700">{leadError}</p>}
 
         <div className="flex flex-wrap items-center gap-2.5">
           <a

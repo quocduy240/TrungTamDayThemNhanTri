@@ -582,7 +582,7 @@ export const INITIAL_DB: DatabaseState = {
       category: 'Bí quyết phụ huynh',
       tagLabel: 'Bí quyết phụ huynh',
       title: 'Lộ trình đồng hành cùng con chuẩn bị kiểm tra Học kỳ I — Không học vẹt, chắc nền tảng',
-      excerpt: 'Chia sẻ từ Ban Học vụ Nhân Trí về cách kết hợp Học bạ Online AI và ca Trả bài buổi tối giúp học sinh tăng đều 1.5–2.0 điểm sau 6 tuần.',
+      excerpt: 'Chia sẻ từ Ban Học vụ Nhân Trí về cách kết hợp Sổ điểm Thông tư 22 minh bạch và ca Trả bài buổi tối giúp học sinh tăng đều 1.5–2.0 điểm sau 6 tuần.',
       sourceUrl: 'https://www.facebook.com/people/Trung-t%C3%A2m-d%E1%BA%A1y-th%C3%AAm-Nh%C3%A2n-Tr%C3%AD/61586568261774/',
       thumbnailUrl: '/assets/aistudio/IMG_9568_3d65bd83.webp',
       publishedAt: '2026-11-15',
