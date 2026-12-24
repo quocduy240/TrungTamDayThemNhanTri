@@ -10,6 +10,5 @@ data/
 !.env.example
 public/assets/aistudio/*.md
 public/assets/aistudio/Paste_*
-bun.lock
-bun.lockb
+
 
