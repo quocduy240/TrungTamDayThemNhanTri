@@ -18,6 +18,8 @@ export interface BrandedArticleImageProps {
   pillar?: 1 | 2 | 3 | 4 | 5 | 6;
   /** Optional cover code, e.g. A-01..F-60 */
   coverCode?: string;
+  /** Optional article slug for 4-photo registry lookup */
+  slug?: string;
   /** Optional category / pillar tag shown at top-right */
   categoryLabel?: string;
   /** Visual variant: card cover, hero cover, or inline mid-article illustration */
@@ -37,10 +39,10 @@ export interface BrandedArticleImageProps {
 
 /**
  * Unified Branded Article Image component for daythemnhantri.com:
- * - Serves Cloudflare R2 `/api/media/brand-gallery/{A..F}/...` with smart Pillar Master & static fallback
+ * - Serves curated 16:9 real cover photos (Batches 1..12) or Cloudflare R2 `/api/v1/media/articles/...`
+ * - Resilient 3-tier fallback: primary photo -> local static WebP -> unique editorial SVG cover
  * - Applies non-selectable translucent brand watermark (`NHÂN TRÍ · daythemnhantri.com`)
  * - Renders Top-Left `NHÂN TRÍ · SINCE 2023` lockup + Safe Bottom Bar (`#0F2942`)
- * - In `inline` mode, adds pedagogical italic caption + quick Micro-CTA (30s Estimator & Zalo Cô Mẫn)
  */
 export const BrandedArticleImage: React.FC<BrandedArticleImageProps> = ({
   imageUrl,
@@ -48,6 +50,7 @@ export const BrandedArticleImage: React.FC<BrandedArticleImageProps> = ({
   title,
   pillar,
   coverCode,
+  slug,
   categoryLabel,
   variant = 'hero',
   compact = false,
@@ -60,34 +63,42 @@ export const BrandedArticleImage: React.FC<BrandedArticleImageProps> = ({
   const resolved = resolveArticleCoverDisplayUrl({
     coverImageUrl: imageUrl,
     coverR2Key,
+    coverCode,
+    slug,
     pillar,
   });
   const pillarMeta = getPillarMeta(pillar);
   const pillarSpec = getBrandPillarSpec(pillar);
 
   const primarySafe = sanitizeSafeUrl(resolved.primaryUrl, true);
+  const secondarySafe = sanitizeSafeUrl(resolved.secondaryFallbackUrl || '', true);
   const uniqueSvgSafe = sanitizeSafeUrl(
     fallbackUrl || resolved.fallbackUrl || pillarSpec.localFallbackUrl,
     true,
   );
   const masterSafe = sanitizeSafeUrl(pillarSpec.publicMasterUrl, true);
 
-  const [imgSrc, setImgSrc] = useState(primarySafe || uniqueSvgSafe);
+  const [imgSrc, setImgSrc] = useState(primarySafe || secondarySafe || uniqueSvgSafe);
   const [fallbackStep, setFallbackStep] = useState(0);
 
   useEffect(() => {
-    setImgSrc(primarySafe || uniqueSvgSafe);
+    setImgSrc(primarySafe || secondarySafe || uniqueSvgSafe);
     setFallbackStep(0);
-  }, [primarySafe, uniqueSvgSafe]);
+  }, [primarySafe, secondarySafe, uniqueSvgSafe]);
 
   const handleImgError = () => {
-    if (fallbackStep === 0 && uniqueSvgSafe && imgSrc !== uniqueSvgSafe) {
+    if (fallbackStep === 0 && secondarySafe && imgSrc !== secondarySafe) {
       setFallbackStep(1);
+      setImgSrc(secondarySafe);
+      return;
+    }
+    if (fallbackStep <= 1 && uniqueSvgSafe && imgSrc !== uniqueSvgSafe) {
+      setFallbackStep(2);
       setImgSrc(uniqueSvgSafe);
       return;
     }
-    if (fallbackStep < 2 && masterSafe && imgSrc !== masterSafe) {
-      setFallbackStep(2);
+    if (fallbackStep < 3 && masterSafe && imgSrc !== masterSafe) {
+      setFallbackStep(3);
       setImgSrc(masterSafe);
     }
   };

@@ -15,6 +15,10 @@ import {
   type ArticleAuditResult,
 } from '../lib/articleQualityAuditor';
 import { PILLAR_PALETTES, type ArticlePillarCode } from '../lib/articleMediaRegistry';
+import {
+  getArticlePhotoRolloutStats,
+  getArticlePhotoSet,
+} from '../lib/articlePhotoSets';
 
 type AuditorQuickFilter =
   | 'ALL'
@@ -88,6 +92,7 @@ export const ArticleQualityAuditorPanel: React.FC<ArticleQualityAuditorPanelProp
     summary.totalArticles > 0
       ? Math.round((summary.realR2PhotoCount / summary.totalArticles) * 100)
       : 0;
+  const photoRollout = useMemo(() => getArticlePhotoRolloutStats(), []);
 
   return (
     <div className="space-y-4">
@@ -114,19 +119,36 @@ export const ArticleQualityAuditorPanel: React.FC<ArticleQualityAuditorPanelProp
           </button>
         </div>
 
-        {/* Visual Progress Bar */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-700">
-            <span>Ảnh bìa R2 thật đã thay thế bìa SVG dự phòng</span>
-            <span className="font-mono text-[#0F2942]">
-              {summary.realR2PhotoCount}/{summary.totalArticles} ({progressPct}%)
-            </span>
+        {/* Visual Progress Bars: R2 Covers + 4-Photo Editorial Rollout */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs font-bold text-slate-700">
+              <span>Ảnh bìa R2 tải lên từ CMS</span>
+              <span className="font-mono text-[#0F2942]">
+                {summary.realR2PhotoCount}/{summary.totalArticles} ({progressPct}%)
+              </span>
+            </div>
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100 border border-slate-200">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#0F2942] via-blue-700 to-emerald-500 transition-all duration-300"
+                style={{ width: `${Math.min(100, progressPct)}%` }}
+              />
+            </div>
           </div>
-          <div className="h-3 w-full overflow-hidden rounded-full bg-slate-100 border border-slate-200">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-[#0F2942] via-blue-700 to-emerald-500 transition-all duration-300"
-              style={{ width: `${Math.min(100, progressPct)}%` }}
-            />
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs font-bold text-slate-700">
+              <span>Bộ 4 ảnh thực theo ngữ cảnh (Đợt {photoRollout.completedBatches}/{photoRollout.totalBatches})</span>
+              <span className="font-mono text-emerald-800">
+                {photoRollout.completedArticles}/{photoRollout.totalArticles} bài · {photoRollout.completedPhotos}/{photoRollout.targetPhotos} ảnh
+              </span>
+            </div>
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100 border border-slate-200">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-emerald-600 to-teal-500 transition-all duration-300"
+                style={{ width: `${Math.min(100, photoRollout.percentComplete)}%` }}
+              />
+            </div>
           </div>
         </div>
 
@@ -292,12 +314,27 @@ export const ArticleQualityAuditorPanel: React.FC<ArticleQualityAuditorPanelProp
                             {row.r2SizeBytes ? `(${Math.round(row.r2SizeBytes / 1024)} KB)` : ''}
                           </span>
                         </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
-                          <AlertTriangle className="h-3.5 w-3.5" />
-                          <span>Bìa SVG dự phòng</span>
-                        </span>
-                      )}
+                      ) : (() => {
+                        const photoSet = getArticlePhotoSet({
+                          articleCode: row.articleCode,
+                          articleId: row.articleId,
+                          slug: row.slug,
+                        });
+                        if (photoSet) {
+                          return (
+                            <span className="inline-flex items-center gap-1 font-bold text-teal-800">
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              <span>4 ảnh thực (Đợt {photoSet.batchNumber})</span>
+                            </span>
+                          );
+                        }
+                        return (
+                          <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
+                            <AlertTriangle className="h-3.5 w-3.5" />
+                            <span>Bìa SVG dự phòng</span>
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td className="px-3 py-3 whitespace-nowrap space-y-1">
                       <div className="text-[11px] font-semibold text-slate-700">

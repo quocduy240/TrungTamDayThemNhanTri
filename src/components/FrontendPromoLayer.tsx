@@ -1,19 +1,16 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, BookOpen, Calendar, Search, X } from 'lucide-react';
-import {
-  DEFAULT_EDITORIAL_ARTICLES,
-  sanitizeRichHtml,
-} from '../lib/contentStudioEngine';
+import { ArrowRight, Calendar, Search, X } from 'lucide-react';
+import { DEFAULT_EDITORIAL_ARTICLES } from '../lib/contentStudioEngine';
 import { sanitizeSafeUrl } from '../lib/bannerUrlUtils';
 import { autoSelectContextualImageForArticle } from '../lib/activityImageGallery';
 import { resolveDynamicTokens } from '../lib/dynamicTokensEngine';
 import { fetchArticleBySlug, fetchArticleSummaries } from '../lib/api';
-import { splitArticleHtmlForInlineImage } from '../lib/brandGalleryConfig';
+import { getArticlePhotoSet } from '../lib/articlePhotoSets';
 import { BrandedArticleImage } from './BrandedArticleImage';
+import { ArticleEditorialBody } from './ArticleEditorialBody';
 import {
   ArticleCroConversionFooter,
   ArticleKeyTakeawaysBox,
-  ArticleMidCroEmbed,
 } from './ArticleMidCroEmbed';
 import {
   stripRawEmbedShortcodes,
@@ -32,11 +29,6 @@ export { FrontendBannerSlot, type FrontendBannerSlotProps } from './FrontendBann
 const Gdpt2018FrontendTranscriptLookup = lazy(() =>
   import('./Gdpt2018ScorebookPanel').then((m) => ({
     default: m.Gdpt2018FrontendTranscriptLookup,
-  })),
-);
-const ArticleDynamicEmbedRenderer = lazy(() =>
-  import('./ArticleDynamicEmbedRenderer').then((m) => ({
-    default: m.ArticleDynamicEmbedRenderer,
   })),
 );
 
@@ -386,6 +378,7 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                         title={art.title}
                         pillar={art.pillar}
                         coverCode={art.brandCoverCode}
+                        slug={art.slug}
                         categoryLabel={cleanCategory}
                         variant="card"
                         compact
@@ -486,17 +479,38 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                       {activeArticle.excerpt}
                     </p>
                   )}
-                  <div className="mt-5 overflow-hidden rounded-xl border border-slate-200">
-                    <BrandedArticleImage
-                      imageUrl={activeArticle.coverImageUrl}
-                      coverR2Key={activeArticle.coverR2Key}
-                      title={activeArticle.title}
-                      pillar={activeArticle.pillar}
-                      coverCode={activeArticle.brandCoverCode}
-                      categoryLabel={activeArticle.category}
-                      variant="hero"
-                      className="aspect-video"
-                    />
+                  <div className="mt-5">
+                    <div className="overflow-hidden rounded-xl border border-slate-200">
+                      <BrandedArticleImage
+                        imageUrl={activeArticle.coverImageUrl}
+                        coverR2Key={activeArticle.coverR2Key}
+                        title={activeArticle.title}
+                        pillar={activeArticle.pillar}
+                        coverCode={activeArticle.brandCoverCode}
+                        slug={activeArticle.slug}
+                        categoryLabel={activeArticle.category}
+                        variant="hero"
+                        className="aspect-video"
+                      />
+                    </div>
+                    {(() => {
+                      const activeCoverMeta = getArticlePhotoSet({
+                        articleCode: activeArticle.brandCoverCode,
+                        articleId: activeArticle.id,
+                        slug: activeArticle.slug,
+                        coverImageUrl: activeArticle.coverImageUrl,
+                        coverR2Key: activeArticle.coverR2Key,
+                      })?.cover;
+                      if (!activeCoverMeta) return null;
+                      return (
+                        <p className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-0.5 text-xs text-slate-600">
+                          <span className="italic">{activeCoverMeta.caption}</span>
+                          <span className="shrink-0 text-[11px] font-medium text-slate-400">
+                            {activeCoverMeta.sourceLabel}
+                          </span>
+                        </p>
+                      );
+                    })()}
                   </div>
                   <ArticleKeyTakeawaysBox article={activeArticle} />
                   {loadingArticleDetail ? (
@@ -522,98 +536,42 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                         Thử tải lại
                       </button>
                     </div>
-                  ) : (() => {
-                    const cleanHtml = sanitizeRichHtml(activeArticle.contentHtml || '');
-                    const { beforeHtml, afterHtml } = splitArticleHtmlForInlineImage(cleanHtml);
-                    const proseClass =
-                      'text-[15px] leading-relaxed text-slate-800 [&_h1]:my-3 [&_h1]:text-2xl [&_h1]:font-extrabold [&_h2]:my-3 [&_h2]:text-xl [&_h2]:font-bold [&_h2]:text-[#0F2942] [&_h3]:my-2 [&_h3]:text-lg [&_h3]:font-bold [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-2.5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-6';
-                    const resolvedStats: ArticleEmbedStatsContext = {
-                      activeStudents: stats?.activeStudents ?? dynamicTokens?.stats?.active_students,
-                      teachersCount: stats?.teachersCount ?? dynamicTokens?.stats?.teachers_count,
-                      groupSizeMax: stats?.groupSizeMax ?? dynamicTokens?.stats?.group_size_max,
-                      examSetsCount: stats?.examSetsCount ?? dynamicTokens?.stats?.exam_sets_count,
-                      lessonPrepsCount: stats?.lessonPrepsCount ?? dynamicTokens?.stats?.lesson_preps_count,
-                    };
-                    const handleEmbedCourseSelect = (courseId?: string, linkedModule?: string) => {
-                      closeArticleModal();
-                      onJumpToTarget?.(courseId || activeArticle.linkedCourseId, linkedModule || activeArticle.linkedModule);
-                    };
-                    const handleEmbedDiagnosticOpen = () => {
-                      closeArticleModal();
-                      if (onOpenDiagnosticQuiz) {
-                        onOpenDiagnosticQuiz();
-                      } else {
-                        onJumpToTarget?.(activeArticle.linkedCourseId, 'Chẩn đoán năng lực 5 phút');
-                      }
-                    };
-                    const handleEmbedMiniExamClaim = (payload: MiniExamRoadmapClaimPayload) => {
-                      closeArticleModal();
-                      if (onClaimMiniExamRoadmap) {
-                        onClaimMiniExamRoadmap(payload);
-                      } else {
-                        onJumpToTarget?.(activeArticle.linkedCourseId, payload.summaryText);
-                      }
-                    };
-                    return (
-                      <div className="mt-6">
-                        <Suspense
-                          fallback={
-                            <div
-                              className={proseClass}
-                              dangerouslySetInnerHTML={{ __html: beforeHtml }}
-                            />
-                          }
-                        >
-                          <ArticleDynamicEmbedRenderer
-                            html={beforeHtml}
-                            proseClassName={proseClass}
-                            slug={activeArticle.slug}
-                            courses={courses}
-                            levelVisibility={levelVisibility}
-                            stats={resolvedStats}
-                            siteConfig={siteConfig}
-                            onSelectCourse={handleEmbedCourseSelect}
-                            onOpenDiagnosticQuiz={handleEmbedDiagnosticOpen}
-                            onClaimMiniExamRoadmap={handleEmbedMiniExamClaim}
-                          />
-                        </Suspense>
-                        <ArticleMidCroEmbed
-                          article={activeArticle}
-                          courses={courses}
-                          dynamicTokens={dynamicTokens}
-                          siteConfig={siteConfig}
-                          onJumpToTarget={(cid, mod) => {
-                            closeArticleModal();
-                            onJumpToTarget?.(cid || activeArticle.linkedCourseId, mod || activeArticle.linkedModule);
-                          }}
-                          onClaimMiniExamRoadmap={handleEmbedMiniExamClaim}
-                        />
-                        {afterHtml && (
-                          <Suspense
-                            fallback={
-                              <div
-                                className={proseClass}
-                                dangerouslySetInnerHTML={{ __html: afterHtml }}
-                              />
-                            }
-                          >
-                            <ArticleDynamicEmbedRenderer
-                              html={afterHtml}
-                              proseClassName={proseClass}
-                              slug={activeArticle.slug}
-                              courses={courses}
-                              levelVisibility={levelVisibility}
-                              stats={resolvedStats}
-                              siteConfig={siteConfig}
-                              onSelectCourse={handleEmbedCourseSelect}
-                              onOpenDiagnosticQuiz={handleEmbedDiagnosticOpen}
-                              onClaimMiniExamRoadmap={handleEmbedMiniExamClaim}
-                            />
-                          </Suspense>
-                        )}
-                      </div>
-                    );
-                  })()}
+                  ) : (
+                    <ArticleEditorialBody
+                      article={activeArticle}
+                      courses={courses}
+                      dynamicTokens={dynamicTokens}
+                      levelVisibility={levelVisibility}
+                      stats={stats}
+                      siteConfig={siteConfig}
+                      onSelectCourse={(courseId, linkedModule) => {
+                        closeArticleModal();
+                        onJumpToTarget?.(
+                          courseId || activeArticle.linkedCourseId,
+                          linkedModule || activeArticle.linkedModule,
+                        );
+                      }}
+                      onOpenDiagnosticQuiz={() => {
+                        closeArticleModal();
+                        if (onOpenDiagnosticQuiz) {
+                          onOpenDiagnosticQuiz();
+                        } else {
+                          onJumpToTarget?.(
+                            activeArticle.linkedCourseId,
+                            'Chẩn đoán năng lực 5 phút',
+                          );
+                        }
+                      }}
+                      onClaimMiniExamRoadmap={(payload) => {
+                        closeArticleModal();
+                        if (onClaimMiniExamRoadmap) {
+                          onClaimMiniExamRoadmap(payload);
+                        } else {
+                          onJumpToTarget?.(activeArticle.linkedCourseId, payload.summaryText);
+                        }
+                      }}
+                    />
+                  )}
 
                   <ArticleCroConversionFooter
                     article={activeArticle}

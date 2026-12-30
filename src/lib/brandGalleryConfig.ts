@@ -1,4 +1,5 @@
 import type { EditorialArticle } from '../types.ts';
+import { getArticlePhotoSet } from './articlePhotoSets.ts';
 
 export type BrandPillarSet = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 
@@ -164,17 +165,43 @@ export function r2KeyToPublicBrandUrl(r2Key?: string | null, pillar?: number): s
 export function resolveArticleCoverDisplayUrl(article: {
   coverImageUrl?: string;
   coverR2Key?: string;
+  coverCode?: string;
+  slug?: string;
   pillar?: 1 | 2 | 3 | 4 | 5 | 6;
-}): { primaryUrl: string; fallbackUrl: string; pillarSpec: BrandPillarGallerySpec } {
+}): {
+  primaryUrl: string;
+  secondaryFallbackUrl?: string;
+  fallbackUrl: string;
+  pillarSpec: BrandPillarGallerySpec;
+} {
   const pillarSpec = getBrandPillarSpec(article.pillar);
   const rawCover = String(article.coverImageUrl || '').trim();
   const r2Key = String(article.coverR2Key || '').trim();
+  const isExplicitAdminUpload = rawCover.includes('?v=');
+
+  const curatedPhotoSet = !isExplicitAdminUpload
+    ? getArticlePhotoSet({
+        articleCode: article.coverCode,
+        slug: article.slug,
+        coverImageUrl: rawCover,
+        coverR2Key: r2Key,
+      })
+    : null;
 
   if (rawCover.startsWith('/api/v1/media/articles/')) {
     const svgFallback = rawCover.replace(/\.webp(?:\?.*)?$/i, '.svg');
+    const resolvedSvg = svgFallback.endsWith('.svg') ? svgFallback : pillarSpec.localFallbackUrl;
+    if (curatedPhotoSet) {
+      return {
+        primaryUrl: curatedPhotoSet.cover.url,
+        secondaryFallbackUrl: curatedPhotoSet.cover.fallbackUrl,
+        fallbackUrl: resolvedSvg,
+        pillarSpec,
+      };
+    }
     return {
       primaryUrl: rawCover,
-      fallbackUrl: svgFallback.endsWith('.svg') ? svgFallback : pillarSpec.localFallbackUrl,
+      fallbackUrl: resolvedSvg,
       pillarSpec,
     };
   }
@@ -189,6 +216,7 @@ export function resolveArticleCoverDisplayUrl(article: {
   ) {
     return {
       primaryUrl: rawCover,
+      secondaryFallbackUrl: curatedPhotoSet?.cover.fallbackUrl,
       fallbackUrl: pillarSpec.localFallbackUrl,
       pillarSpec,
     };
@@ -201,9 +229,26 @@ export function resolveArticleCoverDisplayUrl(article: {
       : rawCover.startsWith('/assets/')
         ? rawCover
         : pillarSpec.localFallbackUrl;
+    if (curatedPhotoSet) {
+      return {
+        primaryUrl: curatedPhotoSet.cover.url,
+        secondaryFallbackUrl: curatedPhotoSet.cover.fallbackUrl,
+        fallbackUrl: svgFallback,
+        pillarSpec,
+      };
+    }
     return {
       primaryUrl: primary,
       fallbackUrl: svgFallback,
+      pillarSpec,
+    };
+  }
+
+  if (curatedPhotoSet) {
+    return {
+      primaryUrl: curatedPhotoSet.cover.url,
+      secondaryFallbackUrl: curatedPhotoSet.cover.fallbackUrl,
+      fallbackUrl: pillarSpec.localFallbackUrl,
       pillarSpec,
     };
   }

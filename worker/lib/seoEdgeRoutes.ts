@@ -14,6 +14,10 @@ import {
 import { mergeWithMaster60Articles } from '../../src/lib/masterArticlesCatalog.ts';
 import { getArticleMediaSlot } from '../../src/lib/articleMediaRegistry.ts';
 import {
+  getArticlePhotoSet,
+  splitHtmlByH2Sections,
+} from '../../src/lib/articlePhotoSets.ts';
+import {
   buildExamGeoGraph,
   buildExamGeoLandingHtml,
   buildGeoRobotsTxt,
@@ -87,12 +91,35 @@ function renderDiagramShortcodesToSsrHtml(html: string): string {
   });
 }
 
+function interleaveSsrEditorialFigures(bodyHtml: string, article: SeoArticleRecord): string {
+  const photoSet = getArticlePhotoSet({ articleId: article.id, slug: article.slug });
+  if (!photoSet) return bodyHtml;
+  const sections = splitHtmlByH2Sections(bodyHtml);
+  const maxHeading = sections.reduce((m, s) => (s.headingIndex > m ? s.headingIndex : m), 0);
+  const byHeading = new Map<number, string>();
+  photoSet.inlinePhotos.forEach((photo, idx) => {
+    const target = Math.min(photo.afterHeadingIndex, Math.max(1, maxHeading));
+    const src = escapeHtmlAttr(toAbsoluteMediaUrl(photo.url));
+    byHeading.set(
+      target,
+      `<figure style="margin:24px 0"><img src="${src}" alt="${escapeHtmlAttr(
+        photo.alt,
+      )}" width="1200" height="675" loading="lazy" style="width:100%;height:auto;border-radius:12px;border:1px solid #e2e8f0" /><figcaption style="margin-top:8px;font-size:13px;color:#475569;font-style:italic"><strong>Hình ${
+        idx + 1
+      }</strong> · ${escapeHtml(photo.caption)} — ${escapeHtml(photo.sourceLabel)}</figcaption></figure>`,
+    );
+  });
+  return sections
+    .map((sec) => `${sec.html}${byHeading.get(sec.headingIndex) || ''}`)
+    .join('\n');
+}
+
 function buildArticleSsrHtml(
   article: SeoArticleRecord,
   embedCtx: ArticleEmbedRenderContext,
 ): string {
   const segments = parseArticleWithEmbeds(article.rawBody);
-  const bodyHtml = segments
+  const rawBodyHtml = segments
     .map((seg) => {
       if (seg.kind === 'EMBED') {
         return renderEmbedToSemanticHtml(seg, embedCtx);
@@ -111,6 +138,7 @@ function buildArticleSsrHtml(
     })
     .filter(Boolean)
     .join('\n');
+  const bodyHtml = interleaveSsrEditorialFigures(rawBodyHtml, article);
 
   const pillarLetter = ['A', 'B', 'C', 'D', 'E', 'F'][Math.max(0, Math.min(5, (article.pillar || 1) - 1))] || 'A';
   const hotline = embedCtx.siteConfig?.hotlineZalo || '0383.88.45.75';
@@ -198,10 +226,14 @@ async function findPublishedArticleBySlug(
         }>();
       if (row) {
         const mediaSlot = getArticleMediaSlot({ articleId: row.id, slug: row.slug });
-        const bestCover =
-          row.cover_r2_key && row.cover_r2_key.startsWith('/api/v1/media/articles/')
-            ? row.cover_r2_key
-            : mediaSlot?.publicUrl || row.cover_r2_key;
+        const photoSet = getArticlePhotoSet({ articleId: row.id, slug: row.slug });
+        const hasAdminUpload = Boolean(row.cover_r2_key && row.cover_r2_key.includes('?v='));
+        const bestCover = hasAdminUpload
+          ? row.cover_r2_key
+          : photoSet?.cover.url ||
+            (row.cover_r2_key && row.cover_r2_key.startsWith('/api/v1/media/articles/')
+              ? row.cover_r2_key
+              : mediaSlot?.publicUrl || row.cover_r2_key);
         return {
           id: row.id,
           slug: row.slug,
@@ -230,13 +262,23 @@ async function findPublishedArticleBySlug(
   );
   if (!found) return null;
   const mediaSlot = getArticleMediaSlot({ articleId: found.id, slug: found.slug, orderNum: found.orderNum });
+  const photoSet = getArticlePhotoSet({
+    articleCode: found.brandCoverCode,
+    articleId: found.id,
+    slug: found.slug,
+  });
+  const hasAdminUpload = Boolean(found.coverImageUrl && found.coverImageUrl.includes('?v='));
   return {
     id: found.id,
     slug: found.slug,
     title: stripTemplateTokens(resolveText(found.title, false)),
     summary: stripTemplateTokens(resolveText(found.excerpt || found.title, false)),
     rawBody: resolveText(found.contentHtml || found.contentMd || '', true),
-    coverImageUrl: toAbsoluteMediaUrl(mediaSlot?.publicUrl || found.coverImageUrl),
+    coverImageUrl: toAbsoluteMediaUrl(
+      hasAdminUpload
+        ? found.coverImageUrl
+        : photoSet?.cover.url || mediaSlot?.publicUrl || found.coverImageUrl,
+    ),
     publishedAt: toIsoDate(found.updatedAt || found.publishedAt),
     pillar: Number(found.pillar || 1),
   };
