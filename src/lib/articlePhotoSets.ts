@@ -18,6 +18,9 @@ import { BATCH_05_PILLAR_C1_PHOTO_SETS } from './photoBatches/batch05PillarC1.ts
 import { BATCH_06_PILLAR_C2_PHOTO_SETS } from './photoBatches/batch06PillarC2.ts';
 import { BATCH_07_PILLAR_D1_PHOTO_SETS } from './photoBatches/batch07PillarD1.ts';
 import { BATCH_08_PILLAR_D2_PHOTO_SETS } from './photoBatches/batch08PillarD2.ts';
+import { BATCH_09_PILLAR_E1_PHOTO_SETS } from './photoBatches/batch09PillarE1.ts';
+import { BATCH_10_PILLAR_E2_PHOTO_SETS } from './photoBatches/batch10PillarE2.ts';
+import { BATCH_11_PILLAR_F1_PHOTO_SETS } from './photoBatches/batch11PillarF1.ts';
 
 export interface ArticleRealPhoto {
   /** Optimized WebP CDN URL (`w=1200`) or authentic local Nhân Trí `/assets/...` path */
@@ -75,6 +78,9 @@ export const ALL_ARTICLE_PHOTO_SETS: readonly ArticlePhotoSet[] = [
   ...BATCH_06_PILLAR_C2_PHOTO_SETS,
   ...BATCH_07_PILLAR_D1_PHOTO_SETS,
   ...BATCH_08_PILLAR_D2_PHOTO_SETS,
+  ...BATCH_09_PILLAR_E1_PHOTO_SETS,
+  ...BATCH_10_PILLAR_E2_PHOTO_SETS,
+  ...BATCH_11_PILLAR_F1_PHOTO_SETS,
 ];
 
 const BY_CODE = new Map<string, ArticlePhotoSet>();

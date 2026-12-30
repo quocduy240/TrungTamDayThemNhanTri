@@ -187,11 +187,12 @@ export const ArticleEditorialBody: React.FC<ArticleEditorialBodyProps> = ({
     const midCroAfterHeading = maxHeading >= 2 ? 2 : maxHeading;
     const inlineByHeading = new Map<number, { photo: ArticleInlinePhoto; figNum: 1 | 2 | 3 }>();
     photoSet.inlinePhotos.forEach((photo, idx) => {
-      const targetHeading = Math.min(photo.afterHeadingIndex, Math.max(1, maxHeading));
-      inlineByHeading.set(targetHeading, {
-        photo,
-        figNum: (idx + 1) as 1 | 2 | 3,
-      });
+      if (photo.afterHeadingIndex <= maxHeading) {
+        inlineByHeading.set(photo.afterHeadingIndex, {
+          photo,
+          figNum: (idx + 1) as 1 | 2 | 3,
+        });
+      }
     });
 
     const renderedFigNums = new Set<number>();

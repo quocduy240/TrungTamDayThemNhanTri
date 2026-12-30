@@ -97,21 +97,26 @@ function interleaveSsrEditorialFigures(bodyHtml: string, article: SeoArticleReco
   const sections = splitHtmlByH2Sections(bodyHtml);
   const maxHeading = sections.reduce((m, s) => (s.headingIndex > m ? s.headingIndex : m), 0);
   const byHeading = new Map<number, string>();
+  const trailingFigures: string[] = [];
+
   photoSet.inlinePhotos.forEach((photo, idx) => {
-    const target = Math.min(photo.afterHeadingIndex, Math.max(1, maxHeading));
     const src = escapeHtmlAttr(toAbsoluteMediaUrl(photo.url));
-    byHeading.set(
-      target,
-      `<figure style="margin:24px 0"><img src="${src}" alt="${escapeHtmlAttr(
-        photo.alt,
-      )}" width="1200" height="675" loading="lazy" style="width:100%;height:auto;border-radius:12px;border:1px solid #e2e8f0" /><figcaption style="margin-top:8px;font-size:13px;color:#475569;font-style:italic"><strong>Hình ${
-        idx + 1
-      }</strong> · ${escapeHtml(photo.caption)} — ${escapeHtml(photo.sourceLabel)}</figcaption></figure>`,
-    );
+    const figureHtml = `<figure style="margin:24px 0"><img src="${src}" alt="${escapeHtmlAttr(
+      photo.alt,
+    )}" width="1200" height="675" loading="lazy" style="width:100%;height:auto;border-radius:12px;border:1px solid #e2e8f0" /><figcaption style="margin-top:8px;font-size:13px;color:#475569;font-style:italic"><strong>Hình ${
+      idx + 1
+    }</strong> · ${escapeHtml(photo.caption)} — ${escapeHtml(photo.sourceLabel)}</figcaption></figure>`;
+    if (photo.afterHeadingIndex <= maxHeading) {
+      byHeading.set(photo.afterHeadingIndex, figureHtml);
+    } else {
+      trailingFigures.push(figureHtml);
+    }
   });
-  return sections
+
+  const interleaved = sections
     .map((sec) => `${sec.html}${byHeading.get(sec.headingIndex) || ''}`)
     .join('\n');
+  return trailingFigures.length > 0 ? `${interleaved}\n${trailingFigures.join('\n')}` : interleaved;
 }
 
 function buildArticleSsrHtml(
