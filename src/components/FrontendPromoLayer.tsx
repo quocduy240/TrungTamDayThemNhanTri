@@ -16,6 +16,8 @@ import {
   stripRawEmbedShortcodes,
   type ArticleEmbedStatsContext,
 } from '../lib/articleEmbedParser';
+import { resetHomeSeoMeta, syncArticleSeoMeta } from '../lib/seoMetaManager';
+import { OneTapSocialShareBar } from './OneTapSocialShareBar';
 import type {
   CoursePackage,
   DynamicTokensPayload,
@@ -95,7 +97,23 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
     ) {
       window.history.pushState(null, '', '/');
     }
+    resetHomeSeoMeta();
   }, []);
+
+  useEffect(() => {
+    if (!activeArticle || activeArticle.title === 'Đang tải bài viết...') return;
+    const curatedCover = getArticlePhotoSet({
+      articleCode: activeArticle.brandCoverCode,
+      articleId: activeArticle.id,
+      slug: activeArticle.slug,
+      coverImageUrl: activeArticle.coverImageUrl,
+      coverR2Key: activeArticle.coverR2Key,
+    })?.cover.url;
+    syncArticleSeoMeta({
+      ...activeArticle,
+      coverImageUrl: curatedCover || activeArticle.coverImageUrl,
+    });
+  }, [activeArticle]);
 
   const ensureFullCatalogLoaded = useCallback(async () => {
     if (catalogArticles || loadingCatalog) return;
@@ -572,6 +590,16 @@ export const FrontendEditorialFeed: React.FC<FrontendEditorialFeedProps> = ({
                       }}
                     />
                   )}
+
+                  <div className="mt-6">
+                    <OneTapSocialShareBar
+                      title={activeArticle.title}
+                      text={activeArticle.excerpt}
+                      url={`https://daythemnhantri.com/bai-viet/${encodeURIComponent(activeArticle.slug)}`}
+                      hashtags={['NhanTriLongXuyen', 'GDPT2018']}
+                      heading="Chia sẻ bài viết này với phụ huynh khác:"
+                    />
+                  </div>
 
                   <ArticleCroConversionFooter
                     article={activeArticle}

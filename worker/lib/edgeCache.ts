@@ -1,5 +1,9 @@
-// Phase 1: Cloudflare Edge Cache API + KV Tag-Epoch Instant Invalidation
-import { SECURITY_HEADERS } from './security.ts';
+// 3-Tier Edge Cache API + KV Tag-Epoch Instant Invalidation (v2 with L1 Tag-Epoch Cache & ETag 304)
+import {
+  clearL1ResponsesByTags,
+  matchThreeTierCache,
+  storeThreeTierCache,
+} from './threeTierCache.ts';
 import type { WorkerEnv, WorkerExecutionContext } from './types.ts';
 
 export type EdgeCacheTag =
@@ -11,7 +15,8 @@ export type EdgeCacheTag =
   | 'community'
   | 'search'
   | 'scores'
-  | 'exams';
+  | 'exams'
+  | 'seo';
 
 export const ALL_EDGE_CACHE_TAGS: EdgeCacheTag[] = [
   'public',
@@ -23,24 +28,43 @@ export const ALL_EDGE_CACHE_TAGS: EdgeCacheTag[] = [
   'search',
   'scores',
   'exams',
+  'seo',
 ];
 
-const TAG_KEY_PREFIX = 'nhantri:cache_tag_ver:';
-const isolateTagVersions = new Map<string, string>();
+const TAG_KEY_PREFIX = 'nhantri:cache_tag_ver:v2:';
+const TAG_EPOCH_L1_TTL_MS = 15_000;
+
+interface CachedTagEpoch {
+  value: string;
+  fetchedAt: number;
+}
+
+const isolateTagVersions = new Map<string, CachedTagEpoch>();
+
+function resolveKv(env: WorkerEnv) {
+  return env.KV_CACHE || env.NHANTRI_KV || null;
+}
 
 async function getTagEpoch(env: WorkerEnv, tag: EdgeCacheTag): Promise<string> {
-  if (env.NHANTRI_KV) {
+  const cached = isolateTagVersions.get(tag);
+  if (cached && Date.now() - cached.fetchedAt < TAG_EPOCH_L1_TTL_MS) {
+    return cached.value;
+  }
+  const kv = resolveKv(env);
+  if (kv) {
     try {
-      const stored = await env.NHANTRI_KV.get(`${TAG_KEY_PREFIX}${tag}`);
+      const stored = await kv.get(`${TAG_KEY_PREFIX}${tag}`);
       if (stored) {
-        isolateTagVersions.set(tag, stored);
+        isolateTagVersions.set(tag, { value: stored, fetchedAt: Date.now() });
         return stored;
       }
     } catch {
       // Non-blocking fallback
     }
   }
-  return isolateTagVersions.get(tag) || 'v1';
+  const fallback = cached?.value || 'v2';
+  isolateTagVersions.set(tag, { value: fallback, fetchedAt: Date.now() });
+  return fallback;
 }
 
 export async function getEdgeCacheTagEpochs(env: WorkerEnv): Promise<Record<EdgeCacheTag, string>> {
@@ -60,14 +84,22 @@ export async function purgeEdgeCacheTags(
   tags: EdgeCacheTag[],
   ctx?: WorkerExecutionContext,
 ): Promise<{ purgedTags: EdgeCacheTag[]; epoch: string }> {
-  const nextEpoch = String(Date.now());
+  const nextEpoch = `v2_${Date.now().toString(36)}`;
+  const now = Date.now();
   for (const tag of tags) {
-    isolateTagVersions.set(tag, nextEpoch);
+    isolateTagVersions.set(tag, { value: nextEpoch, fetchedAt: now });
   }
-  if (env.NHANTRI_KV) {
+  clearL1ResponsesByTags(tags);
+
+  const kvTargets = [env.KV_CACHE, env.NHANTRI_KV].filter(Boolean);
+  if (kvTargets.length > 0) {
     const work = Promise.all(
-      tags.map((tag) =>
-        env.NHANTRI_KV!.put(`${TAG_KEY_PREFIX}${tag}`, nextEpoch, { expirationTtl: 60 * 60 * 24 * 30 }),
+      kvTargets.flatMap((kv) =>
+        tags.map((tag) =>
+          kv!
+            .put(`${TAG_KEY_PREFIX}${tag}`, nextEpoch, { expirationTtl: 60 * 60 * 24 * 30 })
+            .catch(() => null),
+        ),
       ),
     ).catch(() => null);
     if (ctx?.waitUntil) ctx.waitUntil(work);
@@ -76,32 +108,24 @@ export async function purgeEdgeCacheTags(
   return { purgedTags: tags, epoch: nextEpoch };
 }
 
-function getDefaultEdgeCache(): Cache | null {
-  try {
-    const g = globalThis as unknown as { caches?: { default?: Cache } };
-    return g.caches?.default ?? null;
-  } catch {
-    return null;
-  }
-}
-
 export async function getEdgeCachedJson(
   request: Request,
   env: WorkerEnv,
   tags: EdgeCacheTag[],
+  options?: { browserMaxAgeSec?: number; edgeMaxAgeSec?: number; kvKey?: string },
 ): Promise<Response | null> {
-  const edgeCache = getDefaultEdgeCache();
-  if (!edgeCache) return null;
   try {
-    const version = await buildTaggedCacheVersion(env, tags);
+    const tagVersion = await buildTaggedCacheVersion(env, tags);
     const cacheUrl = new URL(request.url);
-    cacheUrl.searchParams.set('__tagv', version);
-    const hit = await edgeCache.match(new Request(cacheUrl.toString(), { method: 'GET' }));
-    if (!hit) return null;
-    const headers = new Headers(hit.headers);
-    headers.set('X-Edge-Cache', 'HIT');
-    headers.set('X-Edge-Cache-Tags', tags.join(','));
-    return new Response(hit.body, { status: hit.status, headers });
+    return await matchThreeTierCache(request, env, {
+      cacheKey: `json:${cacheUrl.pathname}${cacheUrl.search}`,
+      tags,
+      tagVersion,
+      browserMaxAgeSec: options?.browserMaxAgeSec ?? 30,
+      edgeMaxAgeSec: options?.edgeMaxAgeSec ?? 300,
+      kvKey: options?.kvKey,
+      contentType: 'application/json; charset=utf-8',
+    });
   } catch {
     return null;
   }
@@ -114,35 +138,87 @@ export async function putEdgeCachedJson(
   jsonText: string,
   ttlSeconds: number,
   ctx?: WorkerExecutionContext,
+  options?: { browserMaxAgeSec?: number; kvKey?: string },
 ): Promise<Response> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': `public, max-age=${Math.min(30, ttlSeconds)}, s-maxage=${ttlSeconds}, stale-while-revalidate=${ttlSeconds * 2}`,
-    'Cache-Tag': tags.join(','),
-    'X-Edge-Cache': 'MISS',
-    'X-Edge-Cache-Tags': tags.join(','),
-    ...SECURITY_HEADERS,
-  };
-  const response = new Response(jsonText, { status: 200, headers });
+  const tagVersion = await buildTaggedCacheVersion(env, tags);
+  const cacheUrl = new URL(request.url);
+  return storeThreeTierCache(
+    request,
+    env,
+    {
+      cacheKey: `json:${cacheUrl.pathname}${cacheUrl.search}`,
+      tags,
+      tagVersion,
+      browserMaxAgeSec: options?.browserMaxAgeSec ?? Math.min(60, ttlSeconds),
+      edgeMaxAgeSec: ttlSeconds,
+      kvKey: options?.kvKey,
+      kvTtlSec: Math.max(120, ttlSeconds),
+      contentType: 'application/json; charset=utf-8',
+    },
+    jsonText,
+    ctx,
+  );
+}
 
-  const edgeCache = getDefaultEdgeCache();
-  if (edgeCache) {
-    const cacheTask = (async () => {
-      try {
-        const version = await buildTaggedCacheVersion(env, tags);
-        const cacheUrl = new URL(request.url);
-        cacheUrl.searchParams.set('__tagv', version);
-        await edgeCache.put(
-          new Request(cacheUrl.toString(), { method: 'GET' }),
-          response.clone(),
-        );
-      } catch {
-        // Non-blocking cache write
-      }
-    })();
-    if (ctx?.waitUntil) ctx.waitUntil(cacheTask);
-    else await cacheTask;
+export async function getEdgeCachedTextOrHtml(
+  request: Request,
+  env: WorkerEnv,
+  tags: EdgeCacheTag[],
+  contentType: string,
+  options: { browserMaxAgeSec: number; edgeMaxAgeSec: number; kvKey?: string; l1TtlMs?: number },
+): Promise<Response | null> {
+  try {
+    const tagVersion = await buildTaggedCacheVersion(env, tags);
+    const cacheUrl = new URL(request.url);
+    return await matchThreeTierCache(request, env, {
+      cacheKey: `doc:${cacheUrl.pathname}${cacheUrl.search}`,
+      tags,
+      tagVersion,
+      browserMaxAgeSec: options.browserMaxAgeSec,
+      edgeMaxAgeSec: options.edgeMaxAgeSec,
+      l1TtlMs: options.l1TtlMs,
+      kvKey: options.kvKey,
+      contentType,
+    });
+  } catch {
+    return null;
   }
+}
 
-  return response;
+export async function putEdgeCachedTextOrHtml(
+  request: Request,
+  env: WorkerEnv,
+  tags: EdgeCacheTag[],
+  body: string,
+  contentType: string,
+  options: {
+    browserMaxAgeSec: number;
+    edgeMaxAgeSec: number;
+    kvKey?: string;
+    kvTtlSec?: number;
+    l1TtlMs?: number;
+    extraHeaders?: Record<string, string>;
+  },
+  ctx?: WorkerExecutionContext,
+): Promise<Response> {
+  const tagVersion = await buildTaggedCacheVersion(env, tags);
+  const cacheUrl = new URL(request.url);
+  return storeThreeTierCache(
+    request,
+    env,
+    {
+      cacheKey: `doc:${cacheUrl.pathname}${cacheUrl.search}`,
+      tags,
+      tagVersion,
+      browserMaxAgeSec: options.browserMaxAgeSec,
+      edgeMaxAgeSec: options.edgeMaxAgeSec,
+      l1TtlMs: options.l1TtlMs,
+      kvKey: options.kvKey,
+      kvTtlSec: options.kvTtlSec,
+      contentType,
+      extraHeaders: options.extraHeaders,
+    },
+    body,
+    ctx,
+  );
 }

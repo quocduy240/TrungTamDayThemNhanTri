@@ -1,15 +1,61 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy, ExternalLink, Facebook, MessageCircle, Share2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  Facebook,
+  Linkedin,
+  MessageCircle,
+  Send,
+  Share2,
+} from 'lucide-react';
+import {
+  buildAllSocialShareLinks,
+  buildFormattedShareText,
+  copyTextSafely,
+  normalizeShareUrl,
+  supportsNativeWebShare,
+  triggerNativeWebShare,
+  type SocialSharePlatform,
+} from '../lib/socialShareEngine';
 
 interface ShareMenuProps {
   title: string;
   text?: string;
   url?: string;
   zaloUrl?: string;
+  hashtags?: string[];
   label?: string;
   size?: 'sm' | 'md';
   align?: 'left' | 'right';
   variant?: 'subtle' | 'outline' | 'dark';
+}
+
+function renderPlatformBadge(id: SocialSharePlatform): React.ReactNode {
+  switch (id) {
+    case 'facebook':
+      return <Facebook className="w-4 h-4 text-[#1877F2] shrink-0" />;
+    case 'zalo':
+      return <MessageCircle className="w-4 h-4 text-[#0068FF] shrink-0" />;
+    case 'messenger':
+      return <MessageCircle className="w-4 h-4 text-indigo-600 shrink-0" />;
+    case 'telegram':
+      return <Send className="w-4 h-4 text-sky-600 shrink-0" />;
+    case 'linkedin':
+      return <Linkedin className="w-4 h-4 text-[#0A66C2] shrink-0" />;
+    case 'threads':
+      return (
+        <span className="w-4 text-center text-sm font-black text-slate-900 shrink-0" aria-hidden="true">
+          @
+        </span>
+      );
+    case 'x':
+      return (
+        <span className="w-4 text-center text-xs font-black text-slate-900 shrink-0" aria-hidden="true">
+          𝕏
+        </span>
+      );
+  }
 }
 
 export const ShareMenu: React.FC<ShareMenuProps> = ({
@@ -17,6 +63,7 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
   text,
   url,
   zaloUrl,
+  hashtags,
   label = 'Chia sẻ',
   size = 'sm',
   align = 'right',
@@ -24,12 +71,18 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [zaloCopied, setZaloCopied] = useState(false);
+  const [copiedPlatform, setCopiedPlatform] = useState<string>('');
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const shareUrl =
-    url || (typeof window !== 'undefined' ? window.location.href : 'https://daythemnhantri.com');
-  const shareText = text || `${title} — Trung Tâm Dạy Thêm Học Thêm Nhân Trí (Long Xuyên)`;
+  const shareUrl = useMemo(() => normalizeShareUrl(url), [url]);
+  const shareText = useMemo(
+    () => buildFormattedShareText({ title, text, url: shareUrl, hashtags }),
+    [title, text, shareUrl, hashtags],
+  );
+  const socialLinks = useMemo(
+    () => buildAllSocialShareLinks({ title, text, url: shareUrl, hashtags, zaloUrl }),
+    [title, text, shareUrl, hashtags, zaloUrl],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -49,60 +102,20 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
     };
   }, [open]);
 
-  const copyToClipboard = async (value: string): Promise<boolean> => {
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(value);
-        return true;
-      }
-    } catch {
-      // fallback below
-    }
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = value;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
   const handleCopy = async () => {
-    const ok = await copyToClipboard(shareUrl);
+    const ok = await copyTextSafely(shareUrl);
     if (ok) {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      window.setTimeout(() => setCopied(false), 2000);
     }
-  };
-
-  const handleZaloShare = async () => {
-    await copyToClipboard(`${shareText}\n${shareUrl}`);
-    setZaloCopied(true);
-    setTimeout(() => setZaloCopied(false), 2500);
   };
 
   const handleNativeShare = async () => {
-    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-      try {
-        await navigator.share({ title, text: shareText, url: shareUrl });
-        setOpen(false);
-        return;
-      } catch {
-        // User cancelled or browser blocked inside iframe; keep popover open
-      }
+    const ok = await triggerNativeWebShare({ title, text, url: shareUrl, hashtags });
+    if (ok) {
+      setOpen(false);
     }
-    setOpen((prev) => !prev);
   };
-
-  const fbShareHref = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}&quote=${encodeURIComponent(shareText)}`;
-  const zaloShareHref =
-    zaloUrl && /^https?:\/\//i.test(zaloUrl) ? zaloUrl : 'https://zalo.me/0383884575';
 
   const triggerClass =
     variant === 'dark'
@@ -111,7 +124,7 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
         ? 'bg-white text-slate-700 hover:text-[#1E3A8A] hover:border-blue-300 border border-slate-200'
         : 'text-slate-600 hover:text-[#1E3A8A] hover:bg-blue-50/70 border border-transparent hover:border-blue-200/70';
 
-  const padClass = size === 'sm' ? 'px-2.5 py-1.5 text-xs' : 'px-3.5 py-2 text-sm';
+  const padClass = size === 'sm' ? 'min-h-[38px] px-2.5 py-1.5 text-xs' : 'min-h-[42px] px-3.5 py-2 text-sm';
 
   return (
     <div ref={containerRef} className="relative inline-block">
@@ -123,7 +136,7 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
         }}
         aria-expanded={open}
         aria-label={label}
-        className={`inline-flex items-center gap-1.5 rounded-lg font-medium transition-colors whitespace-nowrap ${padClass} ${triggerClass}`}
+        className={`inline-flex items-center gap-1.5 rounded-lg font-medium transition-colors whitespace-nowrap cursor-pointer ${padClass} ${triggerClass}`}
       >
         <Share2 className={size === 'sm' ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
         {label && <span>{label}</span>}
@@ -132,73 +145,78 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
       {open && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className={`absolute z-40 mt-2 w-64 rounded-xl bg-white border border-slate-200 shadow-lg p-2 text-left ${
+          className={`absolute z-50 mt-2 w-72 rounded-2xl bg-white border border-slate-200 shadow-xl p-2 text-left ${
             align === 'right' ? 'right-0' : 'left-0'
           }`}
         >
-          <div className="px-2.5 py-1.5 border-b border-slate-100 mb-1">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Chia sẻ liên kết
+          <div className="px-2.5 py-1.5 border-b border-slate-100 mb-1.5">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Chia sẻ 1 chạm lên mạng xã hội
             </p>
             <p className="text-xs font-semibold text-slate-800 line-clamp-1 mt-0.5">{title}</p>
           </div>
 
           <div className="space-y-1">
-            {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+            {supportsNativeWebShare() && (
               <button
                 type="button"
-                onClick={handleNativeShare}
-                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium text-slate-700 hover:bg-blue-50 hover:text-[#1E3A8A] transition-colors"
+                onClick={() => void handleNativeShare()}
+                className="w-full min-h-[40px] flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-semibold text-[#0F2942] bg-blue-50/70 hover:bg-blue-100/80 transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-2">
-                  <Share2 className="w-4 h-4 text-[#1E3A8A]" />
+                  <Share2 className="w-4 h-4 text-[#0F2942]" />
                   Chia sẻ nhanh trên thiết bị
                 </span>
               </button>
             )}
 
-            <a
-              href={fbShareHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => setOpen(false)}
-              className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium text-slate-700 hover:bg-blue-50 hover:text-[#1877F2] transition-colors"
-            >
-              <span className="flex items-center gap-2">
-                <Facebook className="w-4 h-4 text-[#1877F2]" />
-                Chia sẻ lên Facebook
-              </span>
-              <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
-            </a>
+            <div className="grid grid-cols-1 gap-0.5">
+              {socialLinks.map((item) => (
+                <a
+                  key={item.id}
+                  href={item.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => {
+                    if (item.copyMessageOnClick) {
+                      void copyTextSafely(`${shareText}\n${shareUrl}`);
+                      setCopiedPlatform(item.shortLabel);
+                      window.setTimeout(() => setCopiedPlatform(''), 2400);
+                    } else {
+                      setOpen(false);
+                    }
+                  }}
+                  className="w-full min-h-[40px] flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-950 transition-colors"
+                >
+                  <span className="flex items-center gap-2.5">
+                    {renderPlatformBadge(item.id)}
+                    <span>
+                      {copiedPlatform === item.shortLabel
+                        ? `Đã chép — Dán vào ${item.shortLabel}`
+                        : item.label}
+                    </span>
+                  </span>
+                  <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                </a>
+              ))}
+            </div>
 
-            <a
-              href={zaloShareHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={handleZaloShare}
-              className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium text-slate-700 hover:bg-sky-50 hover:text-[#0068FF] transition-colors"
-            >
-              <span className="flex items-center gap-2">
-                <MessageCircle className="w-4 h-4 text-[#0068FF]" />
-                {zaloCopied ? 'Đã chép nội dung — Mở Zalo' : 'Gửi qua Zalo (Chép & Mở)'}
-              </span>
-              <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
-            </a>
-
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium text-slate-700 hover:bg-amber-50 hover:text-amber-800 transition-colors"
-            >
-              <span className="flex items-center gap-2">
-                {copied ? (
-                  <Check className="w-4 h-4 text-emerald-600" />
-                ) : (
-                  <Copy className="w-4 h-4 text-slate-500" />
-                )}
-                {copied ? 'Đã sao chép liên kết!' : 'Sao chép liên kết'}
-              </span>
-            </button>
+            <div className="pt-1 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => void handleCopy()}
+                className="w-full min-h-[40px] flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-amber-50 hover:text-amber-900 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  {copied ? (
+                    <Check className="w-4 h-4 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-4 h-4 text-slate-500" />
+                  )}
+                  {copied ? 'Đã sao chép liên kết!' : 'Sao chép liên kết chuẩn'}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       )}

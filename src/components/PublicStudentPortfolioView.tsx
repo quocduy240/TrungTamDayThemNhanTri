@@ -31,6 +31,8 @@ import {
   renderPortfolioShareCardPng,
   type PortfolioShareRatio,
 } from '../lib/portfolioShareCardRenderer';
+import { resetHomeSeoMeta, syncPortfolioSeoMeta } from '../lib/seoMetaManager';
+import { OneTapSocialShareBar } from './OneTapSocialShareBar';
 
 interface PublicPortfolioResponse {
   ok: boolean;
@@ -131,6 +133,15 @@ export const PublicStudentPortfolioView: React.FC<PublicStudentPortfolioViewProp
 
   useEffect(() => {
     if (!data?.student.code) return;
+    syncPortfolioSeoMeta({
+      code: data.student.code,
+      displayName: data.student.displayName,
+      grade: data.student.grade,
+      school: data.student.school,
+      latestAverageScore: data.latestAverageScore,
+      stemCount: data.stemProjects.length,
+      awardsCount: data.awards.length,
+    });
     const url = buildPortfolioReferralUrl(data.student.code);
     QRCode.toDataURL(url, {
       width: 220,
@@ -139,7 +150,10 @@ export const PublicStudentPortfolioView: React.FC<PublicStudentPortfolioViewProp
     })
       .then(setQrDataUrl)
       .catch(() => setQrDataUrl(''));
-  }, [data?.student.code]);
+    return () => {
+      resetHomeSeoMeta();
+    };
+  }, [data]);
 
   async function handleExportCard(ratio: PortfolioShareRatio) {
     if (!data) return;
@@ -476,10 +490,21 @@ export const PublicStudentPortfolioView: React.FC<PublicStudentPortfolioViewProp
                   ) : (
                     <>
                       <Copy className="w-4 h-4" />
-                      <span>Chép link chia sẻ Zalo / Facebook</span>
+                      <span>Chép link hồ sơ kèm mã giới thiệu</span>
                     </>
                   )}
                 </button>
+
+                <OneTapSocialShareBar
+                  title={`Hồ sơ Năng lực Số: ${data.student.displayName} (${data.student.code})`}
+                  text={`Thành tích học tập GDPT 2018 & Dự án STEM của ${data.student.displayName} tại Trung Tâm Nhân Trí Long Xuyên.`}
+                  url={data.verification.referralUrl || data.verification.portfolioUrl}
+                  hashtags={['NhanTriLongXuyen', 'HoSoNangLucSo']}
+                  heading="Chia sẻ hồ sơ 1 chạm:"
+                  tone="dark"
+                  compact
+                  platforms={['zalo', 'facebook', 'messenger', 'threads', 'x']}
+                />
               </section>
             </div>
           </>

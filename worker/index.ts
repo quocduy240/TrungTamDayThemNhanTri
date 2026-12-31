@@ -32,6 +32,7 @@ import {
 } from './lib/socialPublisherRoutes.ts';
 import {
   loadState as loadStateFromEdge,
+  loadStateReadOnly as loadStateReadOnlyFromEdge,
   saveState as saveStateToEdge,
 } from './lib/storage.ts';
 import { handleTuitionWebhookRoutes } from './lib/tuitionWebhookRoutes.ts';
@@ -236,10 +237,11 @@ export default {
       );
     }
 
-    const seoResponse = await handleSeoEdgeRoutes(request, env, loadStateFromEdge);
+    const readOnlyLoader = (e: WorkerEnv) => loadStateReadOnlyFromEdge(e, ctx);
+    const seoResponse = await handleSeoEdgeRoutes(request, env, readOnlyLoader, ctx);
     if (seoResponse) return seoResponse;
 
-    const homeSsrResponse = await serveHomeSsrShell(request, env, ctx, loadStateFromEdge);
+    const homeSsrResponse = await serveHomeSsrShell(request, env, ctx, readOnlyLoader);
     if (homeSsrResponse) return homeSsrResponse;
 
     if (env.ASSETS) {

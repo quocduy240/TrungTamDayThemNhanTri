@@ -39,10 +39,17 @@ import {
 } from '../../src/lib/dynamicTokensEngine.ts';
 import type { DynamicTokensPayload } from '../../src/types.ts';
 import { overlayNormalizedD1IntoState } from './d1NormalizedWrites.ts';
+import {
+  coalesceStateLoad,
+  getL1CachedState,
+  markRelationalSyncCompleted,
+  setL1CachedState,
+  shouldRunThrottledRelationalSync,
+} from './threeTierCache.ts';
 
 const KV_STATE_KEY = 'nhantri:state';
-const KV_BOOTSTRAP_CACHE_KEY = 'bootstrap:public:v1';
-export const KV_DYNAMIC_TOKENS_KEY = 'config:dynamic_tokens';
+const KV_BOOTSTRAP_CACHE_KEY = 'bootstrap:public:v2';
+export const KV_DYNAMIC_TOKENS_KEY = 'config:dynamic_tokens:v2';
 
 export async function rebuildDynamicTokensKV(
   env: WorkerEnv,
@@ -798,9 +805,10 @@ export async function getD1RelationalCounts(db: D1Database): Promise<D1Relationa
 export async function getKvBootstrapCache(
   env: WorkerEnv,
 ): Promise<{ version: number; payload: string } | null> {
-  if (!env.NHANTRI_KV) return null;
+  const kv = env.KV_CACHE || env.NHANTRI_KV;
+  if (!kv) return null;
   try {
-    const raw = await env.NHANTRI_KV.get(KV_BOOTSTRAP_CACHE_KEY);
+    const raw = await kv.get(KV_BOOTSTRAP_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { version?: number; payload?: string };
     if (typeof parsed.version === 'number' && typeof parsed.payload === 'string') {
@@ -817,12 +825,13 @@ export async function setKvBootstrapCache(
   version: number,
   payload: string,
 ): Promise<void> {
-  if (!env.NHANTRI_KV) return;
+  const kv = env.KV_CACHE || env.NHANTRI_KV;
+  if (!kv) return;
   try {
-    await env.NHANTRI_KV.put(
+    await kv.put(
       KV_BOOTSTRAP_CACHE_KEY,
       JSON.stringify({ version, payload }),
-      { expirationTtl: 60 },
+      { expirationTtl: 600 },
     );
   } catch {
     // Non-blocking KV cache write
@@ -830,26 +839,52 @@ export async function setKvBootstrapCache(
 }
 
 export async function invalidateKvBootstrapCache(env: WorkerEnv): Promise<void> {
-  if (!env.NHANTRI_KV) return;
-  try {
-    if (typeof env.NHANTRI_KV.delete === 'function') {
-      await env.NHANTRI_KV.delete(KV_BOOTSTRAP_CACHE_KEY);
-    } else {
-      await env.NHANTRI_KV.put(KV_BOOTSTRAP_CACHE_KEY, '', { expirationTtl: 60 });
-    }
-  } catch {
-    // Non-blocking
-  }
+  const targets = [env.KV_CACHE, env.NHANTRI_KV].filter(Boolean);
+  if (targets.length === 0) return;
+  await Promise.all(
+    targets.map(async (kv) => {
+      try {
+        if (typeof kv!.delete === 'function') {
+          await kv!.delete(KV_BOOTSTRAP_CACHE_KEY);
+        } else {
+          await kv!.put(KV_BOOTSTRAP_CACHE_KEY, '', { expirationTtl: 60 });
+        }
+      } catch {
+        // Non-blocking
+      }
+    }),
+  );
 }
 
 /**
- * Loads authoritative database state with zero-downtime resilience:
+ * Read-only L1-cached state loader for public SSR, SEO/GEO, and catalog GET routes.
+ * Reuses isolate memory for `maxAgeMs` (default 15s) and coalesces concurrent D1 loads.
+ */
+export async function loadStateReadOnly(
+  env: WorkerEnv,
+  ctx?: WorkerExecutionContext,
+  maxAgeMs = 15_000,
+): Promise<DatabaseState> {
+  const cached = getL1CachedState(maxAgeMs);
+  if (cached) return cached;
+  return loadState(env, ctx);
+}
+
+/**
+ * Loads authoritative database state with zero-downtime resilience and single-flight coalescing:
  * 1) Cloudflare D1 (`nhantri_state`) — primary truth
  * 2) If D1 is empty, migrates automatically from `NHANTRI_KV` if present (prevents data loss!)
  * 3) If both D1 and KV are empty, performs ONE-TIME migration of `INITIAL_DB` into D1 + KV
  * 4) If D1 encounters a transient read error, gracefully falls back to KV / memory so the site never 500s.
  */
 export async function loadState(
+  env: WorkerEnv,
+  ctx?: WorkerExecutionContext,
+): Promise<DatabaseState> {
+  return coalesceStateLoad(() => loadStateUncoalesced(env, ctx));
+}
+
+async function loadStateUncoalesced(
   env: WorkerEnv,
   ctx?: WorkerExecutionContext,
 ): Promise<DatabaseState> {
@@ -880,6 +915,7 @@ export async function loadState(
               : 1;
         await overlayNormalizedD1IntoState(env.DB, parsed);
         isolateMemoryDb = parsed;
+        setL1CachedState(parsed);
         if (needsProductionLock) {
           const lockTask = saveState(env, parsed, undefined, ctx).catch(() => null);
           if (ctx?.waitUntil) ctx.waitUntil(lockTask);
@@ -999,21 +1035,30 @@ export async function saveState(
         .run();
     }
 
-    // Async non-blocking relational D1 SQL sync so SQL tables always mirror live operational state
-    const dbRef = env.DB;
-    const stateSnapshot = state;
-    const relationalSyncTask = syncRelationalD1Tables(dbRef, stateSnapshot).catch(() => null);
-    if (ctx?.waitUntil) {
-      ctx.waitUntil(relationalSyncTask);
+    // Throttled async relational D1 mirror: only syncs 11 SQL tables when relational
+    // collections actually changed AND outside the 3-minute cooldown window (cuts D1 writes >90%).
+    const syncDecision = shouldRunThrottledRelationalSync(state, 180_000);
+    if (syncDecision.shouldRun) {
+      const dbRef = env.DB;
+      const stateSnapshot = state;
+      const relationalSyncTask = syncRelationalD1Tables(dbRef, stateSnapshot)
+        .then(() => {
+          markRelationalSyncCompleted(syncDecision.signature);
+        })
+        .catch(() => null);
+      if (ctx?.waitUntil) {
+        ctx.waitUntil(relationalSyncTask);
+      }
     }
   }
 
   isolateMemoryDb = state;
+  setL1CachedState(state);
 
   const tagsToPurge: EdgeCacheTag[] =
     Array.isArray(invalidateTags) && invalidateTags.length > 0
       ? invalidateTags
-      : ['public', 'bootstrap', 'timetable', 'courses', 'news', 'community', 'search'];
+      : ['public', 'bootstrap', 'timetable', 'courses', 'news', 'community', 'search', 'seo'];
   const shouldInvalidateBootstrapKv =
     tagsToPurge.includes('bootstrap') || tagsToPurge.includes('public') || tagsToPurge.includes('courses');
 

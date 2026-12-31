@@ -22,7 +22,20 @@ import {
   getKvBootstrapCache,
   setKvBootstrapCache,
 } from './storage.ts';
+import { getEdgeCachedTextOrHtml, putEdgeCachedTextOrHtml } from './edgeCache.ts';
+import {
+  clearL1BootstrapSnapshot,
+  coalesceInFlight,
+  getL1BootstrapSnapshot,
+  setL1BootstrapSnapshot,
+} from './threeTierCache.ts';
 import type { WorkerEnv, WorkerExecutionContext } from './types.ts';
+
+const L1_BOOTSTRAP_TTL_MS = 20_000;
+
+export function clearL1BootstrapCache(): void {
+  clearL1BootstrapSnapshot();
+}
 
 function escapeHtml(raw: string): string {
   return String(raw || '')
@@ -59,13 +72,24 @@ export async function getOrBuildPublicBootstrapJson(
   env: WorkerEnv,
   ctx: WorkerExecutionContext | undefined,
   loadState: (env: WorkerEnv) => Promise<DatabaseState>,
-): Promise<{ version: number; payload: string; cacheStatus: 'KV-HIT' | 'FRESH' }> {
-  const cached = await getKvBootstrapCache(env);
-  if (cached) {
-    return { version: cached.version, payload: cached.payload, cacheStatus: 'KV-HIT' };
+): Promise<{ version: number; payload: string; cacheStatus: 'L1-HIT' | 'KV-HIT' | 'FRESH' }> {
+  const l1Hit = getL1BootstrapSnapshot();
+  if (l1Hit) {
+    return {
+      version: l1Hit.version,
+      payload: l1Hit.payload,
+      cacheStatus: 'L1-HIT',
+    };
   }
 
-  const db = await loadState(env);
+  return coalesceInFlight('public-bootstrap-v2', async () => {
+    const cached = await getKvBootstrapCache(env);
+    if (cached) {
+      setL1BootstrapSnapshot(cached.version, cached.payload, L1_BOOTSTRAP_TTL_MS);
+      return { version: cached.version, payload: cached.payload, cacheStatus: 'KV-HIT' };
+    }
+
+    const db = await loadState(env);
   const levelVis = sanitizeLevelVisibility(db.levelVisibility);
   const hasEnvPass = Boolean(env.ADMIN_PASSCODE && env.ADMIN_PASSCODE.trim());
   const visibleCourses = [...(db.courses || [])]
@@ -248,12 +272,14 @@ export async function getOrBuildPublicBootstrapJson(
   };
 
   const payload = JSON.stringify(bootstrapPayload);
+  setL1BootstrapSnapshot(ver, payload, L1_BOOTSTRAP_TTL_MS);
   if (ctx?.waitUntil) {
     ctx.waitUntil(setKvBootstrapCache(env, ver, payload));
   } else {
     await setKvBootstrapCache(env, ver, payload);
   }
   return { version: ver, payload, cacheStatus: 'FRESH' };
+  });
 }
 
 interface HomeBootstrapPreview {
@@ -331,6 +357,19 @@ export async function serveHomeSsrShell(
   if (request.method !== 'GET' && request.method !== 'HEAD') return null;
   if (!env.ASSETS) return null;
 
+  // Only serve 3-tier cached home HTML for clean root URLs (skip when query params like ?report= or ?invite= are present)
+  const isCacheableCleanHome = !url.search || url.search === '?';
+  if (isCacheableCleanHome) {
+    const cachedHome = await getEdgeCachedTextOrHtml(
+      request,
+      env,
+      ['public', 'bootstrap', 'seo'],
+      'text/html; charset=utf-8',
+      { browserMaxAgeSec: 60, edgeMaxAgeSec: 300, l1TtlMs: 20_000 },
+    );
+    if (cachedHome) return cachedHome;
+  }
+
   const assetReq = new Request(new URL('/index.html', request.url).toString(), {
     method: 'GET',
     headers: { Accept: 'text/html' },
@@ -340,7 +379,7 @@ export async function serveHomeSsrShell(
 
   let html = await assetRes.text();
   let bootstrapJson: string | null = null;
-  let cacheStatus: 'KV-HIT' | 'FRESH' | 'FALLBACK' = 'FALLBACK';
+  let cacheStatus: 'L1-HIT' | 'KV-HIT' | 'FRESH' | 'FALLBACK' = 'FALLBACK';
   try {
     const built = await getOrBuildPublicBootstrapJson(env, ctx, loadState);
     bootstrapJson = built.payload;
@@ -351,7 +390,7 @@ export async function serveHomeSsrShell(
   }
 
   if (bootstrapJson) {
-    const inlineScript = `<script>window.__INITIAL_BOOTSTRAP__=${safeJsonForScript(bootstrapJson)};</script>`;
+    const inlineScript = `<script>window.__INITIAL_BOOTSTRAP__=${safeJsonForScript(bootstrapJson)};window.__INITIAL_BOOTSTRAP_AT__=${Date.now()};</script>`;
     if (html.includes('</head>')) {
       html = html.replace('</head>', `${inlineScript}\n  </head>`);
     } else {
@@ -362,6 +401,23 @@ export async function serveHomeSsrShell(
   const semanticFallback = buildHomeSemanticFallbackHtml(bootstrapJson);
   if (html.includes('<div id="root"></div>')) {
     html = html.replace('<div id="root"></div>', `<div id="root">${semanticFallback}</div>`);
+  }
+
+  if (isCacheableCleanHome && bootstrapJson) {
+    return putEdgeCachedTextOrHtml(
+      request,
+      env,
+      ['public', 'bootstrap', 'seo'],
+      html,
+      'text/html; charset=utf-8',
+      {
+        browserMaxAgeSec: 60,
+        edgeMaxAgeSec: 300,
+        l1TtlMs: 20_000,
+        extraHeaders: { 'X-Edge-SSR': 'home-shell' },
+      },
+      ctx,
+    );
   }
 
   const headers = new Headers();

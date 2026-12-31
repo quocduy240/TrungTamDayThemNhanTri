@@ -14,22 +14,34 @@ import { DEFAULT_PROMO_BANNERS, ensureDefaultReusableBlocks, sanitizeRichHtml, s
 import type { PricingRulesConfig, Room } from '../../src/types.ts';
 import { buildDynamicTokensPayload, DEFAULT_PRICING_RULES, restoreMissingDefaultCourses } from '../../src/lib/dynamicTokensEngine.ts';
 import { SECURITY_HEADERS } from '../lib/security.ts';
-import { getDynamicTokensFromKv } from '../lib/storage.ts';
+import { getDynamicTokensFromKv, loadStateReadOnly } from '../lib/storage.ts';
+import { getEdgeCachedJson, putEdgeCachedJson } from '../lib/edgeCache.ts';
+import { buildWeakEtag, isEtagMatched } from '../lib/threeTierCache.ts';
 
 export async function handleBootstrapAndConfigRoutes(c: WorkerRouteContext): Promise<Response | null> {
   const { request, method, pathname, url, env, ctx, user, requireRole, readJson, json, loadState, saveState } = c;
 
-  // 1. BOOTSTRAP (STRICTLY PUBLIC — KV EDGE CACHED + ETAG 304)
+  // 1. BOOTSTRAP (STRICTLY PUBLIC — 3-TIER L1/L2/L3 CACHED + ETAG 304)
   if (method === 'GET' && pathname === '/api/v1/bootstrap') {
-    const built = await getOrBuildPublicBootstrapJson(env, ctx, loadState);
-    const etag = `W/"v${built.version}"`;
-    if (request.headers.get('If-None-Match') === etag) {
+    const built = await getOrBuildPublicBootstrapJson(env, ctx, (e) => loadStateReadOnly(e, ctx));
+    const etag = buildWeakEtag(built.payload, `v${built.version}`);
+    const cacheControl = 'public, max-age=60, s-maxage=300, stale-while-revalidate=600';
+    const tierHeader =
+      built.cacheStatus === 'L1-HIT'
+        ? 'L1-MEMORY'
+        : built.cacheStatus === 'KV-HIT'
+          ? 'L2-KV'
+          : 'MISS';
+    if (isEtagMatched(request, etag)) {
       return new Response(null, {
         status: 304,
         headers: {
           ETag: etag,
-          'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=120',
+          'Cache-Control': cacheControl,
+          'Cache-Tag': 'public,bootstrap',
           'X-Edge-Cache': built.cacheStatus,
+          'X-Cache-Tier': tierHeader,
+          Vary: 'Accept-Encoding',
           ...SECURITY_HEADERS,
         },
       });
@@ -38,9 +50,12 @@ export async function handleBootstrapAndConfigRoutes(c: WorkerRouteContext): Pro
       status: 200,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=120',
+        'Cache-Control': cacheControl,
         ETag: etag,
+        'Cache-Tag': 'public,bootstrap',
         'X-Edge-Cache': built.cacheStatus,
+        'X-Cache-Tier': tierHeader,
+        Vary: 'Accept-Encoding',
         ...SECURITY_HEADERS,
       },
     });
@@ -400,18 +415,29 @@ export async function handleBootstrapAndConfigRoutes(c: WorkerRouteContext): Pro
   }
 
   if (method === 'GET' && pathname === '/api/v1/courses') {
-    const db = await loadState(env);
     const isAdminCaller = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
+    if (!isAdminCaller) {
+      const cachedCourses = await getEdgeCachedJson(request, env, ['courses', 'bootstrap'], {
+        browserMaxAgeSec: 60,
+        edgeMaxAgeSec: 300,
+      });
+      if (cachedCourses) return cachedCourses;
+    }
+    const db = isAdminCaller ? await loadState(env) : await loadStateReadOnly(env, ctx);
     const sorted = [...(db.courses || [])].sort(
       (a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999),
     );
     const courses = isAdminCaller ? sorted : sorted.filter((c) => c.isActive !== false);
-    return json({
+    const bodyPayload = {
       ok: true,
       courses,
       dynamicTokens: buildDynamicTokensPayload(db),
       stateVersion: db.stateVersion,
-    });
+    };
+    if (!isAdminCaller) {
+      return putEdgeCachedJson(request, env, ['courses', 'bootstrap'], JSON.stringify(bodyPayload), 300, ctx);
+    }
+    return json(bodyPayload);
   }
 
   if (method === 'POST' && pathname === '/api/v1/courses') {
@@ -494,9 +520,21 @@ export async function handleBootstrapAndConfigRoutes(c: WorkerRouteContext): Pro
 
   // MASTER CMS: DYNAMIC TOKENS, LIVE PRICING RULES, 60-ARTICLES & PROTECTED LIBRARY
   if (method === 'GET' && pathname === '/api/v1/dynamic-tokens') {
-    const db = await loadState(env);
+    const cachedTokens = await getEdgeCachedJson(request, env, ['courses', 'bootstrap'], {
+      browserMaxAgeSec: 60,
+      edgeMaxAgeSec: 300,
+    });
+    if (cachedTokens) return cachedTokens;
+    const db = await loadStateReadOnly(env, ctx);
     const tokens = await getDynamicTokensFromKv(env, db);
-    return json({ tokens, pricingRules: db.pricingRules || DEFAULT_PRICING_RULES });
+    return putEdgeCachedJson(
+      request,
+      env,
+      ['courses', 'bootstrap'],
+      JSON.stringify({ tokens, pricingRules: db.pricingRules || DEFAULT_PRICING_RULES }),
+      300,
+      ctx,
+    );
   }
 
 

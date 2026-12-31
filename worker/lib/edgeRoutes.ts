@@ -19,6 +19,8 @@ import {
   purgeEdgeCacheTags,
   type EdgeCacheTag,
 } from './edgeCache.ts';
+import { clearL1BootstrapCache } from './homeSsrShell.ts';
+import { getL1ResponseStats, invalidateL1StateCache } from './threeTierCache.ts';
 import { buildCenterEmailTemplate, dispatchCenterEmail, type EmailTemplateKind } from './emailService.ts';
 import { enqueueEdgeJob, listEdgeJobs, processPendingEdgeJobs } from './jobQueue.ts';
 import { renderOfficialA4ReportHtml, type OfficialReportType } from './pdfGenerator.ts';
@@ -324,6 +326,7 @@ export async function handleEdgePlatformRoutes(
         activeConnections: 0,
         activeInvoiceLocks: 0,
       },
+      l1Cache: getL1ResponseStats(),
       timestamp: new Date().toISOString(),
     });
   }
@@ -331,24 +334,26 @@ export async function handleEdgePlatformRoutes(
   if (pathname === '/api/v1/edge/cache/purge' && method === 'POST') {
     if (!isAdminRole(user.role)) return deps.json({ error: 'Chỉ Admin/SuperAdmin được xóa Edge Cache.' }, 403);
     const body = (await request.json().catch(() => ({}))) as { tags?: EdgeCacheTag[] };
-    const allowed: EdgeCacheTag[] = ['public', 'bootstrap', 'timetable', 'courses', 'news', 'community'];
+    const allowed: EdgeCacheTag[] = ['public', 'bootstrap', 'timetable', 'courses', 'news', 'community', 'exams', 'seo'];
     const tags =
       Array.isArray(body.tags) && body.tags.length > 0
         ? body.tags.filter((t) => allowed.includes(t))
         : allowed;
+    clearL1BootstrapCache();
+    invalidateL1StateCache();
     const purged = await purgeEdgeCacheTags(env, tags, ctx);
     await appendAuditLogD1(env.DB, {
       actorName: user.name,
       actorRole: user.role,
       action: 'EDGE_CACHE_PURGE',
       targetType: 'CACHE',
-      detail: `Xóa Edge Cache tags: ${purged.purgedTags.join(', ')}`,
+      detail: `Xóa Edge Cache 3 tầng (L1/L2/KV) tags: ${purged.purgedTags.join(', ')}`,
       ipAddress: getClientIp(request),
     });
     return deps.json({
       ok: true,
       ...purged,
-      message: `Đã xóa tức thời ${purged.purgedTags.length} nhóm Edge Cache trên toàn cầu Cloudflare.`,
+      message: `Đã xóa tức thời ${purged.purgedTags.length} nhóm Cache 3 tầng (L1 + Edge + KV) trên toàn cầu Cloudflare.`,
     });
   }
 

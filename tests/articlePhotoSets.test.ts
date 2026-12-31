@@ -12,15 +12,16 @@ import { resolveArticleCoverDisplayUrl } from '../src/lib/brandGalleryConfig';
 
 const PUBLIC_DIR = path.resolve(process.cwd(), 'public');
 
-describe('4-Photo Editorial Rollout Registry (Batches 1–11: A-01..F-05)', () => {
-  it('completes Batches 1–11 (A-01..F-05) with 55 articles and 220 unique photos', () => {
+describe('4-Photo Editorial Rollout Registry (Complete 12/12 Batches: A-01..F-10)', () => {
+  it('completes all 12 batches (A-01..F-10) with 60/60 articles and 240/240 unique photos (100%)', () => {
     const stats = getArticlePhotoRolloutStats();
-    expect(stats.completedArticles).toBeGreaterThanOrEqual(55);
-    expect(stats.completedPhotos).toBe(stats.completedArticles * 4);
+    expect(stats.completedArticles).toBe(60);
+    expect(stats.completedPhotos).toBe(240);
     expect(stats.totalArticles).toBe(60);
     expect(stats.targetPhotos).toBe(240);
-    expect(stats.completedBatches).toBeGreaterThanOrEqual(11);
+    expect(stats.completedBatches).toBe(12);
     expect(stats.totalBatches).toBe(12);
+    expect(stats.percentComplete).toBe(100);
     expect(stats.centerRealPhotosCount).toBeGreaterThanOrEqual(22);
 
     const expectedBatches: Array<[number, string[]]> = [
@@ -35,6 +36,7 @@ describe('4-Photo Editorial Rollout Registry (Batches 1–11: A-01..F-05)', () =
       [9, ['E-01', 'E-02', 'E-03', 'E-04', 'E-05']],
       [10, ['E-06', 'E-07', 'E-08', 'E-09', 'E-10']],
       [11, ['F-01', 'F-02', 'F-03', 'F-04', 'F-05']],
+      [12, ['F-06', 'F-07', 'F-08', 'F-09', 'F-10']],
     ];
     for (const [batchNum, codes] of expectedBatches) {
       for (const code of codes) {
@@ -43,6 +45,16 @@ describe('4-Photo Editorial Rollout Registry (Batches 1–11: A-01..F-05)', () =
         expect(set?.batchNumber).toBe(batchNum);
         expect(set?.inlinePhotos).toHaveLength(3);
       }
+    }
+
+    // Every single article in MASTER_60_ARTICLES must have a curated 4-photo set
+    for (const article of MASTER_60_ARTICLES) {
+      const set = getArticlePhotoSet({
+        articleCode: article.brandCoverCode,
+        articleId: article.id,
+        slug: article.slug,
+      });
+      expect(set).not.toBeNull();
     }
   });
 
@@ -116,30 +128,7 @@ describe('4-Photo Editorial Rollout Registry (Batches 1–11: A-01..F-05)', () =
     }
   });
 
-  it('resolves curated 16:9 covers for Batches 1–11 while preserving explicit Admin R2 overrides and SVG fallback', () => {
-    const artF01 = MASTER_60_ARTICLES.find((a) => a.brandCoverCode === 'F-01')!;
-    const resolvedCurated = resolveArticleCoverDisplayUrl({
-      coverImageUrl: artF01.coverImageUrl,
-      coverR2Key: artF01.coverR2Key,
-      coverCode: artF01.brandCoverCode,
-      slug: artF01.slug,
-      pillar: artF01.pillar,
-    });
-    expect(resolvedCurated.primaryUrl).toContain('https://images.unsplash.com/photo-');
-    expect(resolvedCurated.secondaryFallbackUrl).toMatch(/^\/assets\//);
-    expect(resolvedCurated.fallbackUrl).toMatch(/^\/api\/v1\/media\/articles\/F-01-.*\.svg$/);
-
-    // Explicit Admin upload (?v=timestamp) must override curated stock cover
-    const resolvedAdminOverride = resolveArticleCoverDisplayUrl({
-      coverImageUrl: `${artF01.coverImageUrl}?v=1735555555`,
-      coverR2Key: artF01.coverR2Key,
-      coverCode: artF01.brandCoverCode,
-      slug: artF01.slug,
-      pillar: artF01.pillar,
-    });
-    expect(resolvedAdminOverride.primaryUrl).toBe(`${artF01.coverImageUrl}?v=1735555555`);
-
-    // Unmigrated Batch 12 article continues using Phase 5 R2/SVG path untouched
+  it('resolves curated 16:9 covers across all 12 batches (including F-06..F-10) while preserving explicit Admin R2 overrides and SVG fallback', () => {
     const artF06 = MASTER_60_ARTICLES.find((a) => a.brandCoverCode === 'F-06')!;
     const resolvedF06 = resolveArticleCoverDisplayUrl({
       coverImageUrl: artF06.coverImageUrl,
@@ -148,7 +137,30 @@ describe('4-Photo Editorial Rollout Registry (Batches 1–11: A-01..F-05)', () =
       slug: artF06.slug,
       pillar: artF06.pillar,
     });
-    expect(resolvedF06.primaryUrl).toBe(artF06.coverImageUrl);
+    expect(resolvedF06.primaryUrl).toContain('https://images.unsplash.com/photo-');
+    expect(resolvedF06.secondaryFallbackUrl).toMatch(/^\/assets\//);
     expect(resolvedF06.fallbackUrl).toMatch(/^\/api\/v1\/media\/articles\/F-06-.*\.svg$/);
+
+    const artF10 = MASTER_60_ARTICLES.find((a) => a.brandCoverCode === 'F-10')!;
+    const resolvedF10 = resolveArticleCoverDisplayUrl({
+      coverImageUrl: artF10.coverImageUrl,
+      coverR2Key: artF10.coverR2Key,
+      coverCode: artF10.brandCoverCode,
+      slug: artF10.slug,
+      pillar: artF10.pillar,
+    });
+    expect(resolvedF10.primaryUrl).toContain('https://images.unsplash.com/photo-');
+    expect(resolvedF10.secondaryFallbackUrl).toMatch(/^\/assets\//);
+    expect(resolvedF10.fallbackUrl).toMatch(/^\/api\/v1\/media\/articles\/F-10-.*\.svg$/);
+
+    // Explicit Admin upload (?v=timestamp) must override curated stock cover
+    const resolvedAdminOverride = resolveArticleCoverDisplayUrl({
+      coverImageUrl: `${artF10.coverImageUrl}?v=1735555555`,
+      coverR2Key: artF10.coverR2Key,
+      coverCode: artF10.brandCoverCode,
+      slug: artF10.slug,
+      pillar: artF10.pillar,
+    });
+    expect(resolvedAdminOverride.primaryUrl).toBe(`${artF10.coverImageUrl}?v=1735555555`);
   });
 });

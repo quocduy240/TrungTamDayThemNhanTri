@@ -115,8 +115,30 @@ export function extractTopicMatrix(sectionsJson?: string | null): TopicMatrixRow
 }
 
 export function buildGeoRobotsTxt(): string {
+  const aiAgents = [
+    'GPTBot',
+    'OAI-SearchBot',
+    'ChatGPT-User',
+    'PerplexityBot',
+    'ClaudeBot',
+    'Claude-Web',
+    'Google-Extended',
+    'Applebot-Extended',
+  ];
   const aiBlock = (agent: string) =>
-    [`User-agent: ${agent}`, 'Allow: /bai-viet/', 'Allow: /kho-de/', 'Allow: /llms.txt', 'Disallow: /api/', ''].join('\n');
+    [
+      `User-agent: ${agent}`,
+      'Allow: /',
+      'Allow: /bai-viet/',
+      'Allow: /khoa-hoc/',
+      'Allow: /kho-de/',
+      'Allow: /llms.txt',
+      'Allow: /llms-full.txt',
+      'Disallow: /api/',
+      'Disallow: /cms',
+      'Disallow: /admin',
+      '',
+    ].join('\n');
   return [
     'User-agent: *',
     'Allow: /',
@@ -124,11 +146,12 @@ export function buildGeoRobotsTxt(): string {
     'Allow: /khoa-hoc/',
     'Allow: /kho-de/',
     'Allow: /llms.txt',
+    'Allow: /llms-full.txt',
     'Disallow: /api/',
+    'Disallow: /cms',
+    'Disallow: /admin',
     '',
-    aiBlock('GPTBot'),
-    aiBlock('PerplexityBot'),
-    aiBlock('Google-Extended'),
+    ...aiAgents.map(aiBlock),
     `Sitemap: ${SITE_URL}/sitemap.xml`,
     '',
   ].join('\n');
@@ -136,15 +159,33 @@ export function buildGeoRobotsTxt(): string {
 
 export function buildLlmsTxt(params: {
   exams: GeoExamSummary[];
-  articleSlugs?: Array<{ slug: string; title: string }>;
+  articleSlugs?: Array<{ slug: string; title: string; pillar?: number }>;
+  hotline?: string;
+  campuses?: string[];
 }): string {
+  const hotline = params.hotline || '0383.88.45.75 (Cô Mẫn)';
+  const campuses =
+    params.campuses && params.campuses.length > 0
+      ? params.campuses
+      : [
+          'Cơ sở 1: 35 Lý Thường Kiệt, P. Long Xuyên, An Giang',
+          'Cơ sở 2: 80B Lê Lợi, P. Long Xuyên, An Giang',
+        ];
   const lines: string[] = [
     '# Trung Tâm Dạy Thêm Học Thêm Nhân Trí',
     '> "Trao tri thức – Gửi yêu thương" | Long Xuyên, An Giang | https://daythemnhantri.com',
     '',
     '## Tổng quan thực thể',
-    '- Lĩnh vực: Dạy thêm văn hóa GDPT 2018 (Thông tư 29), STEM Độc bản, luyện thi chuẩn BGD 2025.',
-    '- Kho đề thi cá nhân hóa: Đề luyện tập 3 phần (MCQ, Đúng/Sai lũy tiến, Trả lời ngắn) có bàn nháp số và 3 máy tính chuẩn Quốc gia.',
+    `- Cơ sở hoạt động: ${campuses.join(' | ')}`,
+    `- Hotline / Zalo học vụ: ${hotline} · Email: trungtamnhantri.lxag@gmail.com`,
+    '- Lĩnh vực: Dạy thêm văn hóa GDPT 2018 (Tiểu học Thông tư 29, THCS trọn gói có bán trú/đưa rước, THPT luyện thi & ĐGNL), khung Trả bài kèm sát miễn phí và 4 khóa Công nghệ STEM Độc bản.',
+    '- Bản đầy đủ cho công cụ tìm kiếm AI (GEO): https://daythemnhantri.com/llms-full.txt',
+    '',
+    '## Các trang công khai chính',
+    `- [Trang chủ & Cổng học vụ Nhân Trí](${SITE_URL}/)`,
+    `- [Danh mục Khóa học & Biểu phí công khai](${SITE_URL}/khoa-hoc)`,
+    `- [Kho Đề Thi & Luyện Tập Chuẩn BGD 2025](${SITE_URL}/kho-de)`,
+    `- [Sơ đồ trang XML Sitemap](${SITE_URL}/sitemap.xml)`,
     '',
     '## Kho đề luyện tập công khai (practice)',
   ];
@@ -157,12 +198,170 @@ export function buildLlmsTxt(params: {
     );
   }
   if (params.articleSlugs && params.articleSlugs.length > 0) {
-    lines.push('', '## Bài viết chuyên môn tiêu biểu');
-    for (const art of params.articleSlugs.slice(0, 30)) {
+    lines.push('', '## Thư viện Kiến thức & Cẩm nang Giáo dục (60 bài viết chuẩn hóa)');
+    for (const art of params.articleSlugs.slice(0, 60)) {
       lines.push(`- [${art.title}](${SITE_URL}/bai-viet/${encodeURIComponent(art.slug)})`);
     }
   }
   return lines.join('\n');
+}
+
+export interface GeoCourseSummary {
+  id: string;
+  title: string;
+  grades?: string;
+  level?: string;
+  priceLabel?: string;
+  monthlyPrice?: number;
+  description?: string;
+}
+
+export function buildLlmsFullTxt(params: {
+  exams: GeoExamSummary[];
+  articles: Array<{ slug: string; title: string; summary?: string; pillar?: number }>;
+  courses?: GeoCourseSummary[];
+  hotline?: string;
+  campuses?: string[];
+}): string {
+  const hotline = params.hotline || '0383.88.45.75 (Cô Mẫn)';
+  const campuses =
+    params.campuses && params.campuses.length > 0
+      ? params.campuses
+      : [
+          'Cơ sở 1: 35 Lý Thường Kiệt, P. Long Xuyên, An Giang',
+          'Cơ sở 2: 80B Lê Lợi, P. Long Xuyên, An Giang',
+        ];
+  const pillarNames: Record<number, string> = {
+    1: 'Trụ cột A — Chiến lược Giáo dục & Quy chế GDPT 2018 / Thông tư 29',
+    2: 'Trụ cột B — Lộ trình Tiểu học (Lớp 1–5) & Rèn nền tảng',
+    3: 'Trụ cột C — Lộ trình THCS (Lớp 6–9) & Ôn thi vào Lớp 10 Long Xuyên',
+    4: 'Trụ cột D — Lộ trình THPT (Lớp 10–12), Tốt nghiệp & ĐGNL',
+    5: 'Trụ cột E — Đồng hành Phụ huynh, Tâm lý Học đường & Kỷ luật Tự học',
+    6: 'Trụ cột F — Hệ sinh thái Công nghệ STEM Độc bản & Học tập Số',
+  };
+
+  const lines: string[] = [
+    '# HỒ SƠ DỮ LIỆU ĐẦY ĐỦ (GEO) — TRUNG TÂM DẠY THÊM HỌC THÊM NHÂN TRÍ',
+    '> Website chính thức: https://daythemnhantri.com | Long Xuyên, An Giang',
+    '',
+    '## 1. Thông tin pháp lý & Cơ sở vật chất',
+    '- Tên chính thức: Trung Tâm Dạy Thêm Học Thêm Nhân Trí',
+    '- Phương châm: "Trao tri thức – Gửi yêu thương" · "Soạn bài, trả bài, làm bài tập theo thời khóa biểu trong lớp · Tận tâm, tận lực, tận tình"',
+    ...campuses.map((c) => `- ${c}`),
+    `- Hotline / Zalo học vụ: ${hotline}`,
+    '- Email liên hệ: trungtamnhantri.lxag@gmail.com',
+    '- Sĩ số chuẩn: Nhóm nhỏ tối đa 6–7 học sinh/lớp, có khung Trả bài buổi tối kèm bù miễn phí.',
+    '',
+    '## 2. Chương trình đào tạo & Khóa học nổi bật',
+  ];
+
+  const courses = (params.courses || []).slice(0, 20);
+  if (courses.length > 0) {
+    for (const c of courses) {
+      const feeText = c.priceLabel || (c.monthlyPrice ? `${c.monthlyPrice.toLocaleString('vi-VN')}đ/tháng` : 'Biểu phí minh bạch');
+      lines.push(`- **${c.title}** (${c.grades || 'Phổ thông'} · ${feeText}): ${c.description || 'Chương trình chuẩn GDPT 2018 tại Nhân Trí Long Xuyên.'}`);
+    }
+  } else {
+    lines.push(
+      '- Tiểu học (Lớp 1–5): Kèm rèn chữ, Toán – Tiếng Việt, kỹ năng tự học tuân thủ Thông tư 29.',
+      '- THCS Trọn gói (Lớp 6–9): Soạn bài, Trả bài, ôn thi vào Lớp 10 (có bán trú & xe đưa rước).',
+      '- THPT Chuyên sâu (Lớp 10–12): Luyện thi 6 môn cốt lõi & Đánh giá Năng lực ĐHQG.',
+      '- 4 Khóa STEM Độc bản: Lập trình Phần mềm, Arduino – Robotics, Tin học Nâng cao, Sáng tạo Video Số.',
+    );
+  }
+
+  lines.push('', '## 3. Thư viện Kiến thức 60 Bài viết Chuyên môn (6 Trụ cột A–F)');
+  for (let p = 1; p <= 6; p += 1) {
+    const group = params.articles.filter((a) => (a.pillar || 1) === p);
+    if (group.length === 0) continue;
+    lines.push('', `### ${pillarNames[p]}`);
+    for (const art of group) {
+      const summary = art.summary ? ` — ${art.summary.slice(0, 140)}` : '';
+      lines.push(`- [${art.title}](${SITE_URL}/bai-viet/${encodeURIComponent(art.slug)})${summary}`);
+    }
+  }
+
+  const qualityExams = params.exams.filter(isPublicGeoQualityExam).slice(0, 50);
+  if (qualityExams.length > 0) {
+    lines.push('', '## 4. Ngân hàng Đề luyện tập Công khai chuẩn BGD 2025');
+    for (const exam of qualityExams) {
+      const displayTitle = exam.custom_title || exam.title;
+      const gradeLabel = exam.grade ? `Lớp ${exam.grade}` : 'Phổ thông';
+      lines.push(
+        `- [${displayTitle}](${SITE_URL}/kho-de/${encodeURIComponent(exam.id)}): ${formatSubjectName(exam.subject)} ${gradeLabel} (${exam.total_questions || 0} câu, ${exam.duration_minutes || 90} phút).`,
+      );
+    }
+  }
+
+  return lines.join('\n');
+}
+
+export function buildCoursesGeoGraph(courses: GeoCourseSummary[]): unknown[] {
+  const pageUrl = `${SITE_URL}/khoa-hoc`;
+  const list = courses.slice(0, 20);
+  return [
+    {
+      '@type': 'EducationalOrganization',
+      '@id': ORG_ID,
+      name: 'Trung Tâm Dạy Thêm Học Thêm Nhân Trí',
+      url: SITE_URL,
+      telephone: '+84-383-884-575',
+      address: [
+        { '@type': 'PostalAddress', streetAddress: '35 Lý Thường Kiệt', addressLocality: 'Long Xuyên', addressRegion: 'An Giang', addressCountry: 'VN' },
+        { '@type': 'PostalAddress', streetAddress: '80B Lê Lợi', addressLocality: 'Long Xuyên', addressRegion: 'An Giang', addressCountry: 'VN' },
+      ],
+    },
+    {
+      '@type': 'CollectionPage',
+      '@id': `${pageUrl}#collection`,
+      url: pageUrl,
+      name: 'Khóa học & Biểu phí 3 Cấp Văn hóa · 4 Khóa STEM Độc bản | Trung Tâm Nhân Trí',
+      inLanguage: 'vi-VN',
+      mainEntity: {
+        '@type': 'ItemList',
+        numberOfItems: list.length,
+        itemListElement: list.map((c, idx) => ({
+          '@type': 'ListItem',
+          position: idx + 1,
+          item: {
+            '@type': 'Course',
+            name: c.title,
+            description: c.description || `Khóa học ${c.title} (${c.grades || 'GDPT 2018'}) tại Trung Tâm Nhân Trí Long Xuyên.`,
+            provider: { '@id': ORG_ID },
+            educationalLevel: c.grades || 'Phổ thông',
+            ...(typeof c.monthlyPrice === 'number' && c.monthlyPrice > 0
+              ? {
+                  offers: {
+                    '@type': 'Offer',
+                    price: String(c.monthlyPrice),
+                    priceCurrency: 'VND',
+                    availability: 'https://schema.org/InStock',
+                  },
+                }
+              : {}),
+          },
+        })),
+      },
+    },
+    {
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'Trang chủ', item: `${SITE_URL}/` },
+        { '@type': 'ListItem', position: 2, name: 'Khóa học & Biểu phí', item: pageUrl },
+      ],
+    },
+  ];
+}
+
+export function buildCoursesGeoHtml(courses: GeoCourseSummary[]): string {
+  const items = courses
+    .slice(0, 16)
+    .map((c) => {
+      const meta = [c.grades, c.priceLabel].filter(Boolean).join(' · ');
+      return `<article style="border:1px solid #e2e8f0;border-radius:12px;padding:14px;background:#fff"><h2 style="margin:0 0 6px;font-size:17px;font-weight:700;color:#0f172a">${escapeHtml(c.title)}</h2><p style="margin:0 0 6px;font-size:13px;font-weight:600;color:#1e3a8a">${escapeHtml(meta)}</p><p style="margin:0;font-size:14px;color:#334155">${escapeHtml(c.description || 'Chương trình chuẩn GDPT 2018 nhóm nhỏ 6–7 học sinh kèm Trả bài miễn phí tại Long Xuyên.')}</p></article>`;
+    })
+    .join('\n');
+  return `<main data-edge-seo="courses" style="max-width:880px;margin:0 auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;color:#0f172a"><header><h1>Khóa học &amp; Biểu phí 3 Cấp Văn hóa · 4 Khóa STEM Độc bản</h1><p>Trung Tâm Dạy Thêm Học Thêm Nhân Trí Long Xuyên (35 Lý Thường Kiệt &amp; 80B Lê Lợi) công khai học phí minh bạch, nhóm nhỏ 6–7 học sinh, kèm khung Trả bài buổi tối miễn phí.</p></header><section style="display:grid;gap:12px;margin-top:18px">${items}</section><nav style="margin-top:20px;font-size:14px"><a href="/">Trang chủ</a> · <a href="/kho-de">Kho đề thi</a> · <a href="/llms.txt">Hồ sơ GEO</a></nav></main>`;
 }
 
 export function buildExamGeoGraph(exam: GeoExamSummary): unknown[] {

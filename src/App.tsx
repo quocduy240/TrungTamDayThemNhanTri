@@ -87,6 +87,7 @@ import {
 } from './components/ResponsiveUiKit';
 import { useSmartWorkspaceSync } from './hooks/useSmartWorkspaceSync';
 import { captureReferralFromUrl } from './lib/referralAttribution';
+import { resetHomeSeoMeta, updatePageSeoMeta } from './lib/seoMetaManager';
 
 const PublicStudentPortfolioView = lazy(() =>
   import('./components/PublicStudentPortfolioView').then((m) => ({
@@ -644,10 +645,17 @@ export default function App() {
   }, [refreshWorkspaceCoalesced]);
 
   useEffect(() => {
+    const ssrBootstrapAt =
+      typeof window !== 'undefined'
+        ? Number((window as unknown as { __INITIAL_BOOTSTRAP_AT__?: number }).__INITIAL_BOOTSTRAP_AT__ || 0)
+        : 0;
+    const hasFreshSsrBootstrap = Boolean(bootstrap && ssrBootstrapAt > 0 && Date.now() - ssrBootstrapAt < 45_000);
+    if (hasFreshSsrBootstrap) return;
     void loadBootstrap();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadBootstrap]);
 
-  // Sync SiteConfig & SEO title strictly from Cloudflare D1 / API bootstrap
+  // Sync SiteConfig & full SEO/OG metadata strictly from Cloudflare D1 / API bootstrap
   useEffect(() => {
     const mergedCfg = sanitizeSiteConfig({
       ...DEFAULT_SITE_CONFIG,
@@ -656,7 +664,24 @@ export default function App() {
       ...(bootstrap?.levelVisibility ? { levelVisibility: bootstrap.levelVisibility } : {}),
     });
     setSiteConfig(mergedCfg);
-    if (mergedCfg.seoTitle) {
+    const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+    if (pathname === '/' || pathname === '/index.html') {
+      resetHomeSeoMeta(mergedCfg.seoTitle, mergedCfg.seoDescription);
+    } else if (pathname.startsWith('/khoa-hoc')) {
+      updatePageSeoMeta({
+        title: 'Khóa học & Biểu phí 3 Cấp Văn hóa · 4 Khóa STEM Độc bản | Trung Tâm Nhân Trí',
+        description:
+          'Biểu phí minh bạch Tiểu học (Thông tư 29), THCS trọn gói, THPT luyện thi và 4 khóa Công nghệ STEM Độc bản nhóm nhỏ 6–7 học sinh tại Long Xuyên, An Giang.',
+        canonicalPath: '/khoa-hoc',
+      });
+    } else if (pathname === '/kho-de' || pathname === '/kho-de/') {
+      updatePageSeoMeta({
+        title: 'Kho Đề Thi & Luyện Tập Chuẩn BGD 2025 (GDPT 2018) | Trung Tâm Nhân Trí',
+        description:
+          'Kho đề thi và luyện tập trực tuyến miễn phí chuẩn cấu trúc 3 phần BGD 2025 (MCQ, Đúng/Sai lũy tiến, Trả lời ngắn) tại Long Xuyên, An Giang.',
+        canonicalPath: '/kho-de',
+      });
+    } else if (mergedCfg.seoTitle) {
       document.title = mergedCfg.seoTitle;
     }
   }, [bootstrap?.siteConfigOverrides, bootstrap?.authPolicy, bootstrap?.levelVisibility]);

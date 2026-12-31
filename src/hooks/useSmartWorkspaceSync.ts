@@ -203,7 +203,7 @@ export function useSmartWorkspaceSync(options: {
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         const elapsed = Date.now() - lastSyncedRef.current;
-        if (elapsed > 45_000) {
+        if (elapsed > 120_000) {
           scheduleDebouncedSync(true);
         }
       }

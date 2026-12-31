@@ -18,18 +18,22 @@ import {
   splitHtmlByH2Sections,
 } from '../../src/lib/articlePhotoSets.ts';
 import {
+  buildCoursesGeoGraph,
+  buildCoursesGeoHtml,
   buildExamGeoGraph,
   buildExamGeoLandingHtml,
   buildGeoRobotsTxt,
   buildKhoDeDirectoryGraph,
   buildKhoDeDirectoryHtml,
+  buildLlmsFullTxt,
   buildLlmsTxt,
   findPublishedPracticeExamByIdFromD1,
   isPublicGeoQualityExam,
   listPublishedPracticeExamsFromD1,
 } from './geoSeoBuilder.ts';
+import { getEdgeCachedTextOrHtml, putEdgeCachedTextOrHtml } from './edgeCache.ts';
 import { SECURITY_HEADERS } from './security.ts';
-import type { WorkerEnv } from './types.ts';
+import type { WorkerEnv, WorkerExecutionContext } from './types.ts';
 
 const SITE_ORIGIN = 'https://daythemnhantri.com';
 const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/assets/activities/classroom_review.jpg`;
@@ -164,19 +168,25 @@ function buildArticleSsrHtml(
 async function listPublishedSlugs(
   env: WorkerEnv,
   loadState: (env: WorkerEnv) => Promise<DatabaseState>,
-): Promise<Array<{ slug: string; title: string; publishedAt: string }>> {
+): Promise<Array<{ slug: string; title: string; summary?: string; pillar?: number; coverImageUrl?: string; publishedAt: string }>> {
   if (env.DB) {
     try {
       const res = await env.DB.prepare(
-        `SELECT slug, title, published_at FROM articles WHERE status = 'PUBLISHED' ORDER BY order_num ASC, published_at DESC`,
-      ).all<{ slug: string; title?: string; published_at?: string }>();
+        `SELECT id, slug, title, summary, pillar, cover_r2_key, published_at FROM articles WHERE status = 'PUBLISHED' ORDER BY order_num ASC, published_at DESC`,
+      ).all<{ id?: string; slug: string; title?: string; summary?: string; pillar?: number; cover_r2_key?: string; published_at?: string }>();
       const rows = (res.results || []).filter((r) => r.slug && SLUG_REGEX.test(r.slug));
       if (rows.length > 0) {
-        return rows.map((r) => ({
-          slug: r.slug,
-          title: stripTemplateTokens(r.title || r.slug),
-          publishedAt: toIsoDate(r.published_at),
-        }));
+        return rows.map((r) => {
+          const photoSet = getArticlePhotoSet({ articleId: r.id, slug: r.slug });
+          return {
+            slug: r.slug,
+            title: stripTemplateTokens(r.title || r.slug),
+            summary: r.summary ? stripTemplateTokens(r.summary) : undefined,
+            pillar: Number(r.pillar || 1),
+            coverImageUrl: toAbsoluteMediaUrl(photoSet?.cover.url || r.cover_r2_key),
+            publishedAt: toIsoDate(r.published_at),
+          };
+        });
       }
     } catch {
       // Fallback to state / master catalog below
@@ -187,15 +197,31 @@ async function listPublishedSlugs(
     const merged = mergeWithMaster60Articles(db.editorialArticles).filter(
       (a) => a.status === 'PUBLISHED' && a.slug && SLUG_REGEX.test(a.slug),
     );
-    return merged.map((a) => ({
-      slug: a.slug,
-      title: stripTemplateTokens(a.title || a.slug),
-      publishedAt: toIsoDate(a.updatedAt || a.publishedAt),
-    }));
+    return merged.map((a) => {
+      const photoSet = getArticlePhotoSet({ articleCode: a.brandCoverCode, articleId: a.id, slug: a.slug });
+      return {
+        slug: a.slug,
+        title: stripTemplateTokens(a.title || a.slug),
+        summary: a.excerpt ? stripTemplateTokens(a.excerpt) : undefined,
+        pillar: Number(a.pillar || 1),
+        coverImageUrl: toAbsoluteMediaUrl(photoSet?.cover.url || a.coverImageUrl),
+        publishedAt: toIsoDate(a.updatedAt || a.publishedAt),
+      };
+    });
   } catch {
     return mergeWithMaster60Articles([])
       .filter((a) => a.status === 'PUBLISHED' && a.slug)
-      .map((a) => ({ slug: a.slug, title: stripTemplateTokens(a.title || a.slug), publishedAt: toIsoDate(a.publishedAt) }));
+      .map((a) => {
+        const photoSet = getArticlePhotoSet({ articleCode: a.brandCoverCode, articleId: a.id, slug: a.slug });
+        return {
+          slug: a.slug,
+          title: stripTemplateTokens(a.title || a.slug),
+          summary: a.excerpt ? stripTemplateTokens(a.excerpt) : undefined,
+          pillar: Number(a.pillar || 1),
+          coverImageUrl: toAbsoluteMediaUrl(photoSet?.cover.url || a.coverImageUrl),
+          publishedAt: toIsoDate(a.publishedAt),
+        };
+      });
   }
 }
 
@@ -303,26 +329,45 @@ function applySeoRewrite(
     description: string;
     canonicalUrl: string;
     ogImage: string;
-    ogType: 'article' | 'website';
+    ogImageAlt?: string;
+    ogType: 'article' | 'website' | 'profile';
+    publishedTime?: string;
+    articleSection?: string;
     jsonLdGraph?: unknown[];
     rootInnerHtml?: string;
   },
 ): Response {
   const safeTitle = meta.title.slice(0, 140);
-  const safeDesc = meta.description.slice(0, 260);
+  const safeDesc = meta.description.slice(0, 220);
   const safeCanonical = meta.canonicalUrl;
   const safeImage = meta.ogImage;
+  const safeImageAlt = (meta.ogImageAlt || safeTitle).slice(0, 160);
 
   const extraHeadParts = [
     `<title>${escapeHtmlAttr(safeTitle)}</title>`,
     `<meta name="description" content="${escapeHtmlAttr(safeDesc)}" />`,
+    `<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />`,
     `<link rel="canonical" href="${escapeHtmlAttr(safeCanonical)}" />`,
+    `<link rel="alternate" hreflang="vi-VN" href="${escapeHtmlAttr(safeCanonical)}" />`,
+    `<link rel="alternate" hreflang="x-default" href="${escapeHtmlAttr(safeCanonical)}" />`,
+    `<meta property="og:site_name" content="Trung Tâm Dạy Thêm Học Thêm Nhân Trí" />`,
+    `<meta property="og:locale" content="vi_VN" />`,
     `<meta property="og:type" content="${meta.ogType}" />`,
     `<meta property="og:url" content="${escapeHtmlAttr(safeCanonical)}" />`,
     `<meta property="og:title" content="${escapeHtmlAttr(safeTitle)}" />`,
     `<meta property="og:description" content="${escapeHtmlAttr(safeDesc)}" />`,
     `<meta property="og:image" content="${escapeHtmlAttr(safeImage)}" />`,
+    `<meta property="og:image:width" content="1200" />`,
+    `<meta property="og:image:height" content="675" />`,
+    `<meta property="og:image:alt" content="${escapeHtmlAttr(safeImageAlt)}" />`,
+    ...(meta.ogType === 'article' && meta.publishedTime
+      ? [`<meta property="article:published_time" content="${escapeHtmlAttr(meta.publishedTime)}" />`]
+      : []),
+    ...(meta.ogType === 'article' && meta.articleSection
+      ? [`<meta property="article:section" content="${escapeHtmlAttr(meta.articleSection)}" />`]
+      : []),
     `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:url" content="${escapeHtmlAttr(safeCanonical)}" />`,
     `<meta name="twitter:title" content="${escapeHtmlAttr(safeTitle)}" />`,
     `<meta name="twitter:description" content="${escapeHtmlAttr(safeDesc)}" />`,
     `<meta name="twitter:image" content="${escapeHtmlAttr(safeImage)}" />`,
@@ -342,7 +387,7 @@ function applySeoRewrite(
     headers.set(k, v);
   }
   headers.set('Content-Type', 'text/html; charset=utf-8');
-  headers.set('Cache-Control', 'public, max-age=300, s-maxage=1800');
+  headers.set('Cache-Control', 'public, max-age=300, s-maxage=1800, stale-while-revalidate=3600');
 
   const baseResponse = new Response(shellRes.body, {
     status: 200,
@@ -352,9 +397,12 @@ function applySeoRewrite(
   if (typeof HTMLRewriter !== 'undefined') {
     const removeEl = { element(el: { remove(): void }) { el.remove(); } };
     const rewriter = new HTMLRewriter()
-      .on('title, meta[name="description"], link[rel="canonical"], meta[name^="twitter:"]', removeEl)
       .on(
-        'meta[property="og:type"], meta[property="og:url"], meta[property="og:image"], meta[property="og:title"], meta[property="og:description"]',
+        'title, meta[name="description"], meta[name="robots"], link[rel="canonical"], link[rel="alternate"][hreflang], meta[name^="twitter:"]',
+        removeEl,
+      )
+      .on(
+        'meta[property^="og:"], meta[property^="article:"]',
         removeEl,
       )
       .on('head', {
@@ -382,63 +430,139 @@ export async function handleSeoEdgeRoutes(
   request: Request,
   env: WorkerEnv,
   loadState: (env: WorkerEnv) => Promise<DatabaseState>,
+  ctx?: WorkerExecutionContext,
 ): Promise<Response | null> {
   if (request.method !== 'GET' && request.method !== 'HEAD') return null;
 
   const url = new URL(request.url);
   const pathname = url.pathname;
 
-  // 1. Dynamic /robots.txt (GEO AI crawler allowlist)
+  // 1. Dynamic /robots.txt (GEO AI crawler allowlist — 3-tier cached)
   if (pathname === '/robots.txt') {
-    const body = buildGeoRobotsTxt();
-    return new Response(request.method === 'HEAD' ? null : body, {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/plain; charset=utf-8',
-        'Cache-Control': 'public, max-age=86400',
-        ...SECURITY_HEADERS,
-      },
+    const cached = await getEdgeCachedTextOrHtml(request, env, ['seo'], 'text/plain; charset=utf-8', {
+      browserMaxAgeSec: 3600,
+      edgeMaxAgeSec: 86400,
+      l1TtlMs: 60_000,
     });
+    if (cached) return cached;
+    return putEdgeCachedTextOrHtml(
+      request,
+      env,
+      ['seo'],
+      buildGeoRobotsTxt(),
+      'text/plain; charset=utf-8',
+      { browserMaxAgeSec: 3600, edgeMaxAgeSec: 86400, l1TtlMs: 60_000 },
+      ctx,
+    );
   }
 
-  // 1b. Dynamic /llms.txt (GEO entity & published practice exam index from D1)
+  // 1b. Dynamic /llms.txt (GEO entity & published practice exam index — 3-tier cached)
   if (pathname === '/llms.txt') {
-    const [rawExams, articles] = await Promise.all([
+    const cached = await getEdgeCachedTextOrHtml(
+      request,
+      env,
+      ['seo', 'news', 'exams'],
+      'text/plain; charset=utf-8',
+      { browserMaxAgeSec: 600, edgeMaxAgeSec: 3600, kvKey: 'geo:llms:v2', l1TtlMs: 60_000 },
+    );
+    if (cached) return cached;
+    const [rawExams, articles, dbState] = await Promise.all([
       listPublishedPracticeExamsFromD1(env, 150),
       listPublishedSlugs(env, loadState),
+      loadState(env).catch(() => null),
     ]);
     const exams = rawExams.filter(isPublicGeoQualityExam).slice(0, 50);
     const body = buildLlmsTxt({
       exams,
-      articleSlugs: articles.map((a) => ({ slug: a.slug, title: a.title })),
+      articleSlugs: articles.map((a) => ({ slug: a.slug, title: a.title, pillar: a.pillar })),
+      hotline: dbState?.siteConfigOverrides?.hotlineZalo,
+      campuses: dbState?.campuses?.filter((c) => c.active !== false).map((c) => `${c.name}: ${c.address}`),
     });
-    return new Response(request.method === 'HEAD' ? null : body, {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/plain; charset=utf-8',
-        'Cache-Control': 'public, max-age=3600',
-        ...SECURITY_HEADERS,
-      },
-    });
+    return putEdgeCachedTextOrHtml(
+      request,
+      env,
+      ['seo', 'news', 'exams'],
+      body,
+      'text/plain; charset=utf-8',
+      { browserMaxAgeSec: 600, edgeMaxAgeSec: 3600, kvKey: 'geo:llms:v2', kvTtlSec: 3600, l1TtlMs: 60_000 },
+      ctx,
+    );
   }
 
-  // 2. Dynamic /sitemap.xml from D1 `articles` + quality-gated published `practice` exams
+  // 1c. Dynamic /llms-full.txt (Full GEO dossier: courses + 60 articles + practice exams — 3-tier cached)
+  if (pathname === '/llms-full.txt') {
+    const cached = await getEdgeCachedTextOrHtml(
+      request,
+      env,
+      ['seo', 'news', 'courses', 'exams'],
+      'text/plain; charset=utf-8',
+      { browserMaxAgeSec: 600, edgeMaxAgeSec: 3600, kvKey: 'geo:llms-full:v2', l1TtlMs: 60_000 },
+    );
+    if (cached) return cached;
+    const [rawExams, articles, dbState] = await Promise.all([
+      listPublishedPracticeExamsFromD1(env, 150),
+      listPublishedSlugs(env, loadState),
+      loadState(env).catch(() => null),
+    ]);
+    const body = buildLlmsFullTxt({
+      exams: rawExams.filter(isPublicGeoQualityExam).slice(0, 50),
+      articles,
+      courses: (dbState?.courses || [])
+        .filter((c) => c.isActive !== false)
+        .map((c) => ({
+          id: c.id,
+          title: c.title,
+          grades: c.grades,
+          level: c.level,
+          priceLabel:
+            c.monthlyPrice > 0
+              ? `${c.monthlyPrice.toLocaleString('vi-VN')}đ${c.unitLabel ? ` / ${c.unitLabel}` : '/tháng'}`
+              : undefined,
+          monthlyPrice: c.monthlyPrice,
+          description: c.highlights?.slice(0, 2).join(' · ') || c.teacherSummary || undefined,
+        })),
+      hotline: dbState?.siteConfigOverrides?.hotlineZalo,
+      campuses: dbState?.campuses?.filter((c) => c.active !== false).map((c) => `${c.name}: ${c.address}`),
+    });
+    return putEdgeCachedTextOrHtml(
+      request,
+      env,
+      ['seo', 'news', 'courses', 'exams'],
+      body,
+      'text/plain; charset=utf-8',
+      { browserMaxAgeSec: 600, edgeMaxAgeSec: 3600, kvKey: 'geo:llms-full:v2', kvTtlSec: 3600, l1TtlMs: 60_000 },
+      ctx,
+    );
+  }
+
+  // 2. Dynamic /sitemap.xml with Image Sitemap extensions (3-tier cached)
   if (pathname === '/sitemap.xml') {
+    const cached = await getEdgeCachedTextOrHtml(
+      request,
+      env,
+      ['seo', 'news', 'exams'],
+      'application/xml; charset=utf-8',
+      { browserMaxAgeSec: 600, edgeMaxAgeSec: 3600, kvKey: 'geo:sitemap:v2', l1TtlMs: 60_000 },
+    );
+    if (cached) return cached;
     const [articles, rawExams] = await Promise.all([
       listPublishedSlugs(env, loadState),
       listPublishedPracticeExamsFromD1(env, 600),
     ]);
     const exams = rawExams.filter(isPublicGeoQualityExam);
     const today = new Date().toISOString().slice(0, 10);
-    const urls: Array<{ loc: string; lastmod: string; changefreq: string; priority: string }> = [
-      { loc: `${SITE_ORIGIN}/`, lastmod: today, changefreq: 'daily', priority: '1.0' },
+    const urls: Array<{ loc: string; lastmod: string; changefreq: string; priority: string; imageLoc?: string; imageTitle?: string }> = [
+      { loc: `${SITE_ORIGIN}/`, lastmod: today, changefreq: 'daily', priority: '1.0', imageLoc: DEFAULT_OG_IMAGE, imageTitle: 'Trung Tâm Dạy Thêm Học Thêm Nhân Trí Long Xuyên' },
       { loc: `${SITE_ORIGIN}/khoa-hoc`, lastmod: today, changefreq: 'weekly', priority: '0.9' },
       { loc: `${SITE_ORIGIN}/kho-de`, lastmod: today, changefreq: 'daily', priority: '0.9' },
+      { loc: `${SITE_ORIGIN}/llms.txt`, lastmod: today, changefreq: 'weekly', priority: '0.5' },
       ...articles.map((a) => ({
         loc: `${SITE_ORIGIN}/bai-viet/${encodeURIComponent(a.slug)}`,
         lastmod: a.publishedAt,
         changefreq: 'weekly',
         priority: '0.8',
+        imageLoc: a.coverImageUrl,
+        imageTitle: a.title,
       })),
       ...exams.map((ex) => ({
         loc: `${SITE_ORIGIN}/kho-de/${encodeURIComponent(ex.id)}`,
@@ -450,29 +574,41 @@ export async function handleSeoEdgeRoutes(
 
     const xml = [
       '<?xml version="1.0" encoding="UTF-8"?>',
-      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
-      ...urls.map(
-        (u) =>
-          `  <url><loc>${escapeXml(u.loc)}</loc><lastmod>${escapeXml(
-            u.lastmod,
-          )}</lastmod><changefreq>${u.changefreq}</changefreq><priority>${u.priority}</priority></url>`,
-      ),
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">',
+      ...urls.map((u) => {
+        const imgXml = u.imageLoc
+          ? `<image:image><image:loc>${escapeXml(u.imageLoc)}</image:loc>${u.imageTitle ? `<image:title>${escapeXml(u.imageTitle)}</image:title>` : ''}</image:image>`
+          : '';
+        return `  <url><loc>${escapeXml(u.loc)}</loc><lastmod>${escapeXml(
+          u.lastmod,
+        )}</lastmod><changefreq>${u.changefreq}</changefreq><priority>${u.priority}</priority>${imgXml}</url>`;
+      }),
       '</urlset>',
     ].join('\n');
 
-    return new Response(request.method === 'HEAD' ? null : xml, {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/xml; charset=utf-8',
-        'Cache-Control': 'public, max-age=600, s-maxage=3600',
-        ...SECURITY_HEADERS,
-      },
-    });
+    return putEdgeCachedTextOrHtml(
+      request,
+      env,
+      ['seo', 'news', 'exams'],
+      xml,
+      'application/xml; charset=utf-8',
+      { browserMaxAgeSec: 600, edgeMaxAgeSec: 3600, kvKey: 'geo:sitemap:v2', kvTtlSec: 3600, l1TtlMs: 60_000 },
+      ctx,
+    );
   }
 
-  // 3. Dynamic OG + JSON-LD + Decoded [[embed:...]] Semantic SSR for /bai-viet/:slug
+  // 3. Dynamic OG + JSON-LD + Decoded [[embed:...]] Semantic SSR for /bai-viet/:slug (3-tier cached)
   const articleMatch = pathname.match(/^\/bai-viet\/([a-z0-9-]{2,140})\/?$/i);
   if (articleMatch && env.ASSETS) {
+    const cachedArticleHtml = await getEdgeCachedTextOrHtml(
+      request,
+      env,
+      ['seo', 'news'],
+      'text/html; charset=utf-8',
+      { browserMaxAgeSec: 300, edgeMaxAgeSec: 1800, l1TtlMs: 30_000 },
+    );
+    if (cachedArticleHtml) return cachedArticleHtml;
+
     const slug = articleMatch[1].toLowerCase();
     let dbState: DatabaseState | null = null;
     try {
@@ -504,67 +640,128 @@ export async function handleSeoEdgeRoutes(
     const rootInnerHtml = buildArticleSsrHtml(article, embedCtx);
     const canonicalUrl = `${SITE_ORIGIN}/bai-viet/${encodeURIComponent(article.slug)}`;
     const fullTitle = `${article.title} | Trung Tâm Nhân Trí Long Xuyên`;
-    return applySeoRewrite(shellRes, {
+    const pillarLabel = ['Chiến lược GDPT 2018', 'Tiểu học', 'THCS & Lớp 10', 'THPT & ĐGNL', 'Đồng hành Phụ huynh', 'STEM Độc bản'][
+      Math.max(0, Math.min(5, (article.pillar || 1) - 1))
+    ];
+    const rewritten = applySeoRewrite(shellRes, {
       title: fullTitle,
       description: article.summary,
       canonicalUrl,
       ogImage: article.coverImageUrl,
+      ogImageAlt: article.title,
       ogType: 'article',
+      publishedTime: article.publishedAt,
+      articleSection: pillarLabel,
       rootInnerHtml,
       jsonLdGraph: [
         {
           '@type': 'Article',
           headline: article.title,
           description: article.summary,
-          image: [article.coverImageUrl],
+          inLanguage: 'vi-VN',
+          articleSection: pillarLabel,
+          image: [{ '@type': 'ImageObject', url: article.coverImageUrl, width: 1200, height: 675 }],
           datePublished: article.publishedAt,
           dateModified: article.publishedAt,
           mainEntityOfPage: { '@type': 'WebPage', '@id': canonicalUrl },
           author: { '@type': 'Organization', name: 'Trung Tâm Dạy Thêm Học Thêm Nhân Trí', url: SITE_ORIGIN },
-          publisher: { '@type': 'Organization', name: 'Trung Tâm Dạy Thêm Học Thêm Nhân Trí', logo: { '@type': 'ImageObject', url: `${SITE_ORIGIN}/favicon.svg` } },
+          publisher: {
+            '@type': 'Organization',
+            '@id': `${SITE_ORIGIN}/#organization`,
+            name: 'Trung Tâm Dạy Thêm Học Thêm Nhân Trí',
+            logo: { '@type': 'ImageObject', url: `${SITE_ORIGIN}/pwa-192x192.png` },
+          },
         },
         {
           '@type': 'BreadcrumbList',
           itemListElement: [
             { '@type': 'ListItem', position: 1, name: 'Trang chủ', item: `${SITE_ORIGIN}/` },
-            { '@type': 'ListItem', position: 2, name: 'Cẩm nang & Bản tin', item: `${SITE_ORIGIN}/#hoat-dong-nhantri` },
+            { '@type': 'ListItem', position: 2, name: 'Thư viện Kiến thức', item: `${SITE_ORIGIN}/#hoat-dong-nhantri` },
             { '@type': 'ListItem', position: 3, name: article.title, item: canonicalUrl },
           ],
         },
       ],
     });
+    const html = await rewritten.text();
+    return putEdgeCachedTextOrHtml(
+      request,
+      env,
+      ['seo', 'news'],
+      html,
+      'text/html; charset=utf-8',
+      { browserMaxAgeSec: 300, edgeMaxAgeSec: 1800, l1TtlMs: 30_000 },
+      ctx,
+    );
   }
 
-  // 4. SEO Metadata for /khoa-hoc and /khoa-hoc/*
+  // 4. SEO + Dynamic Course JSON-LD + Semantic SSR for /khoa-hoc and /khoa-hoc/* (3-tier cached)
   if ((pathname === '/khoa-hoc' || pathname.startsWith('/khoa-hoc/')) && env.ASSETS) {
-    const shellRes = await env.ASSETS.fetch(new Request(new URL('/', request.url)));
+    const cachedCoursesHtml = await getEdgeCachedTextOrHtml(
+      request,
+      env,
+      ['seo', 'courses'],
+      'text/html; charset=utf-8',
+      { browserMaxAgeSec: 300, edgeMaxAgeSec: 1800, l1TtlMs: 30_000 },
+    );
+    if (cachedCoursesHtml) return cachedCoursesHtml;
+
+    const [shellRes, dbState] = await Promise.all([
+      env.ASSETS.fetch(new Request(new URL('/', request.url))),
+      loadState(env).catch(() => null),
+    ]);
+    const activeCourses = (dbState?.courses || [])
+      .filter((c) => c.isActive !== false)
+      .map((c) => ({
+        id: c.id,
+        title: c.title,
+        grades: c.grades,
+        level: c.level,
+        priceLabel:
+          c.monthlyPrice > 0
+            ? `${c.monthlyPrice.toLocaleString('vi-VN')}đ${c.unitLabel ? ` / ${c.unitLabel}` : '/tháng'}`
+            : undefined,
+        monthlyPrice: c.monthlyPrice,
+        description: c.highlights?.slice(0, 2).join(' · ') || c.teacherSummary || undefined,
+      }));
     const canonicalUrl = `${SITE_ORIGIN}${pathname.replace(/\/+$/, '') || '/khoa-hoc'}`;
-    return applySeoRewrite(shellRes, {
+    const rewritten = applySeoRewrite(shellRes, {
       title: 'Khóa học & Biểu phí 3 Cấp Văn hóa · 4 Khóa STEM Độc bản | Trung Tâm Nhân Trí',
       description: 'Biểu phí minh bạch Tiểu học (Thông tư 29), THCS trọn gói, THPT luyện thi và 4 khóa Công nghệ STEM Độc bản nhóm nhỏ 6–7 học sinh tại Long Xuyên, An Giang.',
       canonicalUrl,
       ogImage: DEFAULT_OG_IMAGE,
       ogType: 'website',
-      jsonLdGraph: [
-        {
-          '@type': 'BreadcrumbList',
-          itemListElement: [
-            { '@type': 'ListItem', position: 1, name: 'Trang chủ', item: `${SITE_ORIGIN}/` },
-            { '@type': 'ListItem', position: 2, name: 'Khóa học & Biểu phí', item: canonicalUrl },
-          ],
-        },
-      ],
+      jsonLdGraph: buildCoursesGeoGraph(activeCourses),
+      rootInnerHtml: buildCoursesGeoHtml(activeCourses),
     });
+    const html = await rewritten.text();
+    return putEdgeCachedTextOrHtml(
+      request,
+      env,
+      ['seo', 'courses'],
+      html,
+      'text/html; charset=utf-8',
+      { browserMaxAgeSec: 300, edgeMaxAgeSec: 1800, l1TtlMs: 30_000 },
+      ctx,
+    );
   }
 
-  // 4b. GEO Edge SSR Directory for /kho-de and /kho-de/
+  // 4b. GEO Edge SSR Directory for /kho-de and /kho-de/ (3-tier cached)
   if ((pathname === '/kho-de' || pathname === '/kho-de/') && env.ASSETS) {
+    const cachedKhoDe = await getEdgeCachedTextOrHtml(
+      request,
+      env,
+      ['seo', 'exams'],
+      'text/html; charset=utf-8',
+      { browserMaxAgeSec: 300, edgeMaxAgeSec: 1800, l1TtlMs: 30_000 },
+    );
+    if (cachedKhoDe) return cachedKhoDe;
+
     const [shellRes, rawExams] = await Promise.all([
       env.ASSETS.fetch(new Request(new URL('/', request.url))),
       listPublishedPracticeExamsFromD1(env, 120),
     ]);
     const qualityExams = rawExams.filter(isPublicGeoQualityExam).slice(0, 30);
-    return applySeoRewrite(shellRes, {
+    const rewritten = applySeoRewrite(shellRes, {
       title: 'Kho Đề Thi & Luyện Tập Chuẩn BGD 2025 (GDPT 2018) | Trung Tâm Nhân Trí',
       description:
         'Kho đề thi và luyện tập trực tuyến miễn phí chuẩn cấu trúc 3 phần BGD 2025 (Trắc nghiệm MCQ, Đúng/Sai lũy tiến, Trả lời ngắn) tại Long Xuyên, An Giang.',
@@ -574,17 +771,36 @@ export async function handleSeoEdgeRoutes(
       jsonLdGraph: buildKhoDeDirectoryGraph(qualityExams),
       rootInnerHtml: buildKhoDeDirectoryHtml(qualityExams),
     });
+    const html = await rewritten.text();
+    return putEdgeCachedTextOrHtml(
+      request,
+      env,
+      ['seo', 'exams'],
+      html,
+      'text/html; charset=utf-8',
+      { browserMaxAgeSec: 300, edgeMaxAgeSec: 1800, l1TtlMs: 30_000 },
+      ctx,
+    );
   }
 
-  // 5. GEO Edge Landing Page for published practice exams: /kho-de/:id
+  // 5. GEO Edge Landing Page for published practice exams: /kho-de/:id (3-tier cached)
   const examMatch = pathname.match(/^\/kho-de\/([a-z0-9_-]{2,100})\/?$/i);
   if (examMatch && env.ASSETS) {
+    const cachedExamHtml = await getEdgeCachedTextOrHtml(
+      request,
+      env,
+      ['seo', 'exams'],
+      'text/html; charset=utf-8',
+      { browserMaxAgeSec: 300, edgeMaxAgeSec: 1800, l1TtlMs: 30_000 },
+    );
+    if (cachedExamHtml) return cachedExamHtml;
+
     const exam = await findPublishedPracticeExamByIdFromD1(env, examMatch[1]);
     const shellRes = await env.ASSETS.fetch(new Request(new URL('/', request.url)));
     if (!exam) return shellRes;
     const displayTitle = exam.custom_title || exam.title;
     const canonicalUrl = `${SITE_ORIGIN}/kho-de/${encodeURIComponent(exam.id)}`;
-    return applySeoRewrite(shellRes, {
+    const rewritten = applySeoRewrite(shellRes, {
       title: `${displayTitle} | Kho Đề Nhân Trí`,
       description: `Đề luyện tập ${displayTitle} (${exam.total_questions || 0} câu, ${exam.duration_minutes || 90} phút) chuẩn cấu trúc BGD 2025 tại Trung Tâm Nhân Trí Long Xuyên, An Giang.`,
       canonicalUrl,
@@ -593,6 +809,16 @@ export async function handleSeoEdgeRoutes(
       jsonLdGraph: buildExamGeoGraph(exam),
       rootInnerHtml: buildExamGeoLandingHtml(exam),
     });
+    const html = await rewritten.text();
+    return putEdgeCachedTextOrHtml(
+      request,
+      env,
+      ['seo', 'exams'],
+      html,
+      'text/html; charset=utf-8',
+      { browserMaxAgeSec: 300, edgeMaxAgeSec: 1800, l1TtlMs: 30_000 },
+      ctx,
+    );
   }
 
   // 6. Edge SSR OpenGraph preview for Public Digital Portfolio: /ho-so/:studentCode (STRICT ZERO PII)
@@ -613,12 +839,13 @@ export async function handleSeoEdgeRoutes(
       description: `Hồ sơ Năng lực Số xác thực QR của ${studentLabel} tại Trung Tâm Nhân Trí Long Xuyên: biểu đồ tiến bộ TT22, chuyên cần, dự án STEM và huy hiệu khen thưởng.`,
       canonicalUrl,
       ogImage: DEFAULT_OG_IMAGE,
-      ogType: 'website',
+      ogType: 'profile',
       jsonLdGraph: [
         {
           '@type': 'ProfilePage',
           name: `Hồ sơ Năng lực Số — ${studentLabel}`,
           url: canonicalUrl,
+          inLanguage: 'vi-VN',
           isPartOf: { '@type': 'WebSite', name: 'Trung Tâm Dạy Thêm Học Thêm Nhân Trí', url: SITE_ORIGIN },
         },
       ],

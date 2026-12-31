@@ -338,13 +338,23 @@ export async function handleContentAndCommunityRoutes(c: WorkerRouteContext): Pr
 
 
   if (method === 'GET' && pathname === '/api/v1/lesson-preps') {
-    const db = await loadState(env);
     const isStaff = Boolean(user && ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TEACHER'].includes(user.role));
+    if (!isStaff) {
+      const cachedPreps = await getEdgeCachedJson(request, env, ['news'], {
+        browserMaxAgeSec: 60,
+        edgeMaxAgeSec: 300,
+      });
+      if (cachedPreps) return cachedPreps;
+    }
+    const db = await loadState(env);
     const items = isStaff
       ? (db.lessonPreps || [])
       : (db.lessonPreps || [])
           .filter((p) => p.isPublished)
           .map(({ updatedBy: _ub, r2FileKey: _rk, ...pub }) => pub);
+    if (!isStaff) {
+      return putEdgeCachedJson(request, env, ['news'], JSON.stringify({ items, total: items.length }), 300, ctx);
+    }
     return json({ items, total: items.length });
   }
 
